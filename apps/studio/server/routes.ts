@@ -38,7 +38,21 @@ export interface StudioContext {
   hub: RunEventHub;
   skipPlaywrightDefault?: boolean;
   monteCarloRunsPerStrategy?: number;
+  apiKeyOverride?: string;
   activeRun: { slug: string; controller: AbortController } | null;
+}
+
+function resolveApiKey(ctx: StudioContext, requestKey?: string): string | undefined {
+  const trimmed = requestKey?.trim();
+  if (trimmed) return trimmed;
+  if (ctx.apiKeyOverride) return ctx.apiKeyOverride;
+  return process.env.OPENAI_API_KEY || undefined;
+}
+
+function getApiKeySource(ctx: StudioContext): "session" | "env" | "none" {
+  if (ctx.apiKeyOverride) return "session";
+  if (process.env.OPENAI_API_KEY) return "env";
+  return "none";
 }
 
 function safeTokenEquals(a: string, b: string): boolean {
@@ -226,28 +240,106 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (req.method === "GET") {
         return Response.json({
           config: readProviderSettings(ctx.rootDir),
-          hasApiKey: Boolean(process.env.OPENAI_API_KEY),
+          hasApiKey: Boolean(resolveApiKey(ctx)),
+          apiKeySource: getApiKeySource(ctx),
         });
       }
       if (req.method === "PUT") {
-        const body = await req.json();
-        const parsed = ProviderConfigSchema.safeParse(body);
+        const body = (await req.json()) as Record<string, unknown>;
+        const { apiKey, clearApiKey, ...configFields } = body;
+        const parsed = ProviderConfigSchema.safeParse(configFields);
         if (!parsed.success) {
           return Response.json({ error: parsed.error.message }, { status: 400 });
         }
         writeProviderSettings(ctx.rootDir, parsed.data);
+        if (clearApiKey === true) {
+          ctx.apiKeyOverride = undefined;
+        } else if (typeof apiKey === "string" && apiKey.trim().length > 0) {
+          ctx.apiKeyOverride = apiKey.trim();
+        }
         return Response.json({
           config: parsed.data,
-          hasApiKey: Boolean(process.env.OPENAI_API_KEY),
+          hasApiKey: Boolean(resolveApiKey(ctx)),
+          apiKeySource: getApiKeySource(ctx),
         });
+      }
+    }
+
+    // Provider model discovery (fast /models fetch without completion call)
+    if (url.pathname === "/api/provider/models" && req.method === "POST") {
+      const saved = readProviderSettings(ctx.rootDir);
+      let baseUrl = saved.baseUrl;
+      let timeoutMs = Math.min(saved.timeoutMs, 15_000);
+      let requestApiKey: string | undefined;
+
+      const rawBody = await req.text().catch(() => "");
+      if (rawBody.trim().length > 0) {
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(rawBody);
+        } catch {
+          return Response.json({ models: [], error: "Invalid JSON body" }, { status: 400 });
+        }
+        if (typeof parsedJson === "object" && parsedJson !== null) {
+          const obj = parsedJson as Record<string, unknown>;
+          if (typeof obj.baseUrl === "string" && obj.baseUrl.trim().length > 0) {
+            try {
+              new URL(obj.baseUrl.trim());
+              baseUrl = obj.baseUrl.trim();
+            } catch {
+              return Response.json({ models: [], error: "Invalid Base URL" }, { status: 400 });
+            }
+          }
+          if (typeof obj.apiKey === "string") {
+            requestApiKey = obj.apiKey;
+          }
+          if (typeof obj.timeoutMs === "number" && obj.timeoutMs > 0) {
+            timeoutMs = Math.min(obj.timeoutMs, 15_000);
+          }
+        }
+      }
+
+      try {
+        const client = new LlmClient({
+          config: { ...saved, baseUrl, timeoutMs },
+          apiKey: resolveApiKey(ctx, requestApiKey),
+        });
+        const models = await client.listModels();
+        return Response.json({ models });
+      } catch (err) {
+        return Response.json(
+          { models: [], error: err instanceof Error ? err.message : String(err) },
+          { status: 502 },
+        );
       }
     }
 
     // Provider connection test
     if (url.pathname === "/api/provider/test" && req.method === "POST") {
-      const config = readProviderSettings(ctx.rootDir);
+      let config = readProviderSettings(ctx.rootDir);
+      let requestApiKey: string | undefined;
+      const rawBody = await req.text().catch(() => "");
+      if (rawBody.trim().length > 0) {
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(rawBody);
+        } catch {
+          return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+        }
+        if (typeof parsedJson === "object" && parsedJson !== null) {
+          const { apiKey, ...configFields } = parsedJson as Record<string, unknown>;
+          if (typeof apiKey === "string") {
+            requestApiKey = apiKey;
+          }
+          const parsed = ProviderConfigSchema.safeParse(configFields);
+          if (!parsed.success) {
+            return Response.json({ ok: false, error: parsed.error.message }, { status: 400 });
+          }
+          config = parsed.data;
+        }
+      }
       try {
-        const client = new LlmClient({ config, apiKey: process.env.OPENAI_API_KEY });
+        const client = new LlmClient({ config, apiKey: resolveApiKey(ctx, requestApiKey) });
         const result = await client.testConnection();
         return Response.json(result);
       } catch (err) {
@@ -343,7 +435,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         void runForgePipeline({
           recipe,
           provider,
-          apiKey: process.env.OPENAI_API_KEY,
+          apiKey: resolveApiKey(ctx),
           worldDir,
           cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
           shellDir: ctx.shellDir,

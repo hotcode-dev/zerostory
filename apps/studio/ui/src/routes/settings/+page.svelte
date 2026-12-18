@@ -2,23 +2,133 @@
 import { studioApi } from "$lib/api";
 import Icon from "$lib/components/Icon.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
+
+const CUSTOM_MODEL_VALUE = "__custom__";
 
 let baseUrl = $state("http://127.0.0.1:8000/v1");
 let model = $state("qwen4-35B-A3B");
+let apiKeyInput = $state("");
+let showApiKey = $state(false);
 let structuredOutputMode = $state<"json_schema" | "json_object">("json_schema");
 let extraBodyText = $state("");
 let timeoutMs = $state(120000);
 let maxCalls = $state<number | undefined>(undefined);
 let hasApiKey = $state(false);
+let apiKeySource = $state<"session" | "env" | "none">("none");
+
 let loading = $state(true);
 let saving = $state(false);
 let testing = $state(false);
+let fetchingModels = $state(false);
+let useCustomModel = $state(false);
 let models = $state<string[]>([]);
+let modelsFetchError = $state("");
 let tokensPerSec = $state<number | null>(null);
 let testSummary = $state("");
 let status = $state("");
 let error = $state("");
+
+let fetchingUrl = $state("");
+let fetchDebounce: ReturnType<typeof setTimeout> | null = null;
+let fetchSeq = 0;
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function buildConfigFromForm() {
+  const extraBody = extraBodyText.trim()
+    ? (JSON.parse(extraBodyText) as Record<string, unknown>)
+    : undefined;
+  return {
+    baseUrl: baseUrl.trim(),
+    model: model.trim(),
+    structuredOutputMode,
+    extraBody,
+    timeoutMs: Number(timeoutMs),
+    maxCalls: maxCalls ? Number(maxCalls) : undefined,
+    ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+  };
+}
+
+async function fetchModelsNow(
+  autoSelectIfMissing = false,
+  urlOverride?: string,
+  keyOverride?: string,
+): Promise<void> {
+  const trimmedUrl = (urlOverride ?? baseUrl).trim();
+  const trimmedKey = (keyOverride ?? apiKeyInput).trim();
+  if (!isValidHttpUrl(trimmedUrl)) {
+    modelsFetchError = "";
+    fetchingUrl = "";
+    return;
+  }
+  const seq = ++fetchSeq;
+  fetchingModels = true;
+  fetchingUrl = `${trimmedUrl.replace(/\/+$/, "")}/models`;
+  modelsFetchError = "";
+  try {
+    const res = await studioApi.fetchModels({
+      baseUrl: trimmedUrl,
+      apiKey: trimmedKey || undefined,
+      timeoutMs: Math.min(Number(timeoutMs) || 15000, 15000),
+    });
+    if (seq !== fetchSeq) return;
+    models = res.models;
+    if (res.models.length > 0) {
+      if (res.models.includes(model)) {
+        useCustomModel = false;
+      } else if (autoSelectIfMissing || !model.trim()) {
+        model = res.models[0] ?? model;
+        useCustomModel = false;
+      }
+    }
+  } catch (err) {
+    if (seq !== fetchSeq) return;
+    models = [];
+    const msg = err instanceof Error ? err.message : String(err);
+    modelsFetchError =
+      msg === "Not found" || msg.includes("404")
+        ? "Studio server needs a restart (`bun run studio`) to enable /api/provider/models."
+        : msg;
+  } finally {
+    if (seq === fetchSeq) {
+      fetchingModels = false;
+    }
+  }
+}
+
+function scheduleModelFetch(urlOverride?: string, keyOverride?: string): void {
+  if (fetchDebounce) clearTimeout(fetchDebounce);
+  fetchSeq++;
+  fetchingModels = false;
+  const targetUrl = (urlOverride ?? baseUrl).trim();
+  if (!isValidHttpUrl(targetUrl)) {
+    models = [];
+    modelsFetchError = "";
+    fetchingUrl = "";
+    return;
+  }
+  fetchDebounce = setTimeout(() => {
+    void fetchModelsNow(true, targetUrl, keyOverride);
+  }, 450);
+}
+
+function handleModelSelectChange(e: Event): void {
+  const val = (e.currentTarget as HTMLSelectElement).value;
+  if (val === CUSTOM_MODEL_VALUE) {
+    useCustomModel = true;
+  } else {
+    useCustomModel = false;
+    model = val;
+  }
+}
 
 onMount(async () => {
   try {
@@ -30,11 +140,19 @@ onMount(async () => {
     timeoutMs = res.config.timeoutMs;
     maxCalls = res.config.maxCalls;
     hasApiKey = res.hasApiKey;
+    apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   } finally {
     loading = false;
   }
+  if (isValidHttpUrl(baseUrl)) {
+    void fetchModelsNow(false);
+  }
+});
+
+onDestroy(() => {
+  if (fetchDebounce) clearTimeout(fetchDebounce);
 });
 
 async function save(e: Event): Promise<void> {
@@ -43,18 +161,38 @@ async function save(e: Event): Promise<void> {
   status = "";
   saving = true;
   try {
-    const extraBody = extraBodyText.trim()
-      ? (JSON.parse(extraBodyText) as Record<string, unknown>)
-      : undefined;
-    await studioApi.saveSettings({
-      baseUrl: baseUrl.trim(),
-      model: model.trim(),
-      structuredOutputMode,
-      extraBody,
-      timeoutMs: Number(timeoutMs),
-      maxCalls: maxCalls ? Number(maxCalls) : undefined,
+    const res = await studioApi.saveSettings(buildConfigFromForm());
+    hasApiKey = res.hasApiKey;
+    apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
+    if (apiKeyInput.trim()) {
+      apiKeyInput = "";
+      status =
+        "Settings saved to .zerostory/settings.json. API key stored in server memory for this session only.";
+    } else {
+      status = "Saved to .zerostory/settings.json. API keys are never written to disk.";
+    }
+    await workspace.refreshSettings();
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  } finally {
+    saving = false;
+  }
+}
+
+async function clearSessionKey(): Promise<void> {
+  error = "";
+  status = "";
+  saving = true;
+  try {
+    const res = await studioApi.saveSettings({
+      ...buildConfigFromForm(),
+      apiKey: undefined,
+      clearApiKey: true,
     });
-    status = "Saved to .zerostory/settings.json. API keys remain read-only from server env.";
+    apiKeyInput = "";
+    hasApiKey = res.hasApiKey;
+    apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
+    status = "Cleared in-memory session API key.";
     await workspace.refreshSettings();
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
@@ -69,8 +207,11 @@ async function testConnection(): Promise<void> {
   tokensPerSec = null;
   testing = true;
   try {
-    const res = await studioApi.testProvider();
+    const res = await studioApi.testProvider(buildConfigFromForm());
     models = res.models;
+    if (res.models.includes(model)) {
+      useCustomModel = false;
+    }
     tokensPerSec = res.tokensPerSec;
     testSummary = `Connected — ${res.models.length} model(s) discovered.`;
   } catch (err) {
@@ -79,6 +220,14 @@ async function testConnection(): Promise<void> {
     testing = false;
   }
 }
+
+const keyBadgeLabel = $derived(
+  apiKeySource === "session"
+    ? "API Key: Active (session)"
+    : apiKeySource === "env"
+      ? "API Key: OPENAI_API_KEY env"
+      : "API Key: Not set (optional for local)",
+);
 </script>
 
 <div class="page">
@@ -90,7 +239,7 @@ async function testConnection(): Promise<void> {
       </p>
     </div>
     <span class="badge" class:badge-success={hasApiKey}>
-      OPENAI_API_KEY: {hasApiKey ? "Configured in env" : "Not set (optional for local)"}
+      {keyBadgeLabel}
     </span>
   </header>
 
@@ -121,20 +270,122 @@ async function testConnection(): Promise<void> {
                 id="provider-url"
                 class="input mono"
                 type="url"
+                placeholder="https://spark.ntsd.dev:8001/v1"
                 bind:value={baseUrl}
+                oninput={(e) => scheduleModelFetch((e.currentTarget as HTMLInputElement).value)}
                 required
               />
+              <span class="field-hint">
+                Models are fetched automatically from <code class="mono">/models</code> when the URL changes.
+              </span>
             </div>
 
             <div class="field">
-              <label class="field-label" for="provider-model">Model ID</label>
-              <input
-                id="provider-model"
-                class="input mono"
-                type="text"
-                bind:value={model}
-                required
-              />
+              <div class="label-row">
+                <label class="field-label" for="provider-key">API Key (optional)</label>
+                {#if apiKeySource === "session"}
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost"
+                    onclick={clearSessionKey}
+                    disabled={saving}
+                  >
+                    Clear session key
+                  </button>
+                {/if}
+              </div>
+              <div class="key-input-row">
+                <input
+                  id="provider-key"
+                  class="input mono"
+                  type={showApiKey ? "text" : "password"}
+                  autocomplete="off"
+                  placeholder={apiKeySource === "session"
+                    ? "Session key active — enter a new key to replace"
+                    : apiKeySource === "env"
+                      ? "Using OPENAI_API_KEY env var — enter to override"
+                      : "sk-... (optional for local vLLM / sglang)"}
+                  bind:value={apiKeyInput}
+                  oninput={(e) =>
+                    scheduleModelFetch(baseUrl, (e.currentTarget as HTMLInputElement).value)}
+                />
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  onclick={() => (showApiKey = !showApiKey)}
+                >
+                  {showApiKey ? "Hide" : "Show"}
+                </button>
+              </div>
+              <span class="field-hint">
+                Stored in Studio server memory for this session only — never written to
+                <code class="mono">.zerostory/settings.json</code>.
+              </span>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label class="field-label" for="provider-model">Model ID</label>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  onclick={() => fetchModelsNow(true)}
+                  disabled={fetchingModels || !isValidHttpUrl(baseUrl)}
+                >
+                  <Icon name="refresh" size={13} />
+                  <span>{fetchingModels ? "Fetching..." : "Fetch Models"}</span>
+                </button>
+              </div>
+
+              {#if models.length > 0 && !useCustomModel}
+                <select
+                  id="provider-model"
+                  class="select mono"
+                  value={models.includes(model) ? model : CUSTOM_MODEL_VALUE}
+                  onchange={handleModelSelectChange}
+                >
+                  {#if !models.includes(model) && model.trim()}
+                    <option value={model}>{model} (saved)</option>
+                  {/if}
+                  {#each models as m}
+                    <option value={m}>{m}</option>
+                  {/each}
+                  <option value={CUSTOM_MODEL_VALUE}>Custom model ID...</option>
+                </select>
+              {:else}
+                <div class="custom-model-row">
+                  <input
+                    id="provider-model"
+                    class="input mono"
+                    type="text"
+                    bind:value={model}
+                    required
+                  />
+                  {#if models.length > 0}
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onclick={() => (useCustomModel = false)}
+                    >
+                      Use list
+                    </button>
+                  {/if}
+                </div>
+              {/if}
+
+              {#if fetchingModels}
+                <span class="field-hint">
+                  Fetching models from <code class="mono">{fetchingUrl}</code>...
+                </span>
+              {:else if models.length > 0}
+                <span class="field-hint ok-hint">
+                  {models.length} model(s) loaded from <code class="mono">{fetchingUrl}</code>.
+                </span>
+              {:else if modelsFetchError}
+                <span class="field-hint warn-hint">
+                  Could not auto-fetch from <code class="mono">{fetchingUrl}</code> ({modelsFetchError}).
+                </span>
+              {/if}
             </div>
 
             <div class="field-row">
@@ -219,21 +470,24 @@ async function testConnection(): Promise<void> {
           <div class="banner banner-success">{testSummary}</div>
         {:else}
           <p class="diag-hint">
-            Save your endpoint settings, then run <strong>Test Connection</strong> to verify
-            reachability, measure generation throughput, and list available models.
+            Run <strong>Test Connection</strong> to verify completion latency and throughput using
+            the current form values before saving.
           </p>
         {/if}
 
         {#if models.length > 0}
           <div class="models-block">
-            <div class="field-label">Discovered Models (click to select)</div>
+            <div class="field-label">Discovered Models ({models.length})</div>
             <div class="model-list">
               {#each models as m}
                 <button
                   type="button"
                   class="model-item mono"
                   class:selected={model === m}
-                  onclick={() => (model = m)}
+                  onclick={() => {
+                    model = m;
+                    useCustomModel = false;
+                  }}
                 >
                   <span>{m}</span>
                   {#if model === m}
@@ -290,6 +544,28 @@ async function testConnection(): Promise<void> {
     display: flex;
     flex-direction: column;
     gap: 15px;
+  }
+
+  .label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .key-input-row,
+  .custom-model-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ok-hint {
+    color: var(--success);
+  }
+
+  .warn-hint {
+    color: var(--warning);
   }
 
   .field-row {

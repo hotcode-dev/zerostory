@@ -74,7 +74,7 @@ describe("@zerostory/studio server", () => {
   });
 
   test("supports settings CRUD, provider test, project/recipe CRUD, live WS run, report, preview, and zip export", async () => {
-    // 1. Update provider settings to point at mockLlm
+    // 1. Update provider settings to point at mockLlm (with session API key never written to disk)
     const putSettings = await fetch(`${studio.url}/api/settings`, {
       method: "PUT",
       headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
@@ -83,9 +83,28 @@ describe("@zerostory/studio server", () => {
         model: "mock-qwen4-35b",
         structuredOutputMode: "json_schema",
         timeoutMs: 15_000,
+        apiKey: "sk-session-only-secret",
       }),
     });
     expect(putSettings.status).toBe(200);
+    const savedSettings = (await putSettings.json()) as {
+      hasApiKey: boolean;
+      apiKeySource: string;
+    };
+    expect(savedSettings.hasApiKey).toBe(true);
+    expect(savedSettings.apiKeySource).toBe("session");
+
+    const diskSettings = await Bun.file(join(tmpRoot, ".zerostory/settings.json")).text();
+    expect(diskSettings).not.toContain("sk-session-only-secret");
+
+    const modelsRes = await fetch(`${studio.url}/api/provider/models`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: mockLlm.baseUrl }),
+    });
+    expect(modelsRes.status).toBe(200);
+    const modelsData = (await modelsRes.json()) as { models: string[] };
+    expect(modelsData.models).toContain("mock-qwen4-35b");
 
     const testProv = await fetch(`${studio.url}/api/provider/test`, {
       method: "POST",

@@ -10,7 +10,17 @@ export interface ProjectSummary {
 export interface SettingsResponse {
   config: ProviderConfig;
   hasApiKey: boolean;
+  apiKeySource?: "session" | "env" | "none";
 }
+
+export type SaveSettingsPayload = ProviderConfig & {
+  apiKey?: string;
+  clearApiKey?: boolean;
+};
+
+export type TestProviderPayload = ProviderConfig & {
+  apiKey?: string;
+};
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -30,14 +40,20 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const studioApi = {
   getSettings: () => apiJson<SettingsResponse>("/api/settings"),
-  saveSettings: (config: ProviderConfig) =>
+  saveSettings: (payload: SaveSettingsPayload) =>
     apiJson<SettingsResponse>("/api/settings", {
       method: "PUT",
-      body: JSON.stringify(config),
+      body: JSON.stringify(payload),
     }),
-  testProvider: () =>
+  fetchModels: (payload: { baseUrl: string; apiKey?: string; timeoutMs?: number }) =>
+    apiJson<{ models: string[] }>("/api/provider/models", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  testProvider: (payload?: TestProviderPayload) =>
     apiJson<{ ok: boolean; models: string[]; tokensPerSec: number }>("/api/provider/test", {
       method: "POST",
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
     }),
   listProjects: () => apiJson<{ projects: ProjectSummary[] }>("/api/projects"),
   createProject: (slug: string, title: string) =>

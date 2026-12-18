@@ -23,8 +23,7 @@ function closeDrawer(): void {
 <div class="studio-shell">
   <header class="mobile-bar">
     <a class="mobile-brand" href="/" onclick={closeDrawer}>
-      <span class="brand-mark">Z</span>
-      <span>ZeroStory Studio</span>
+      <span>ZeroStory</span><span class="brand-slash" aria-hidden="true">/</span><span>Studio</span>
     </a>
     <button
       type="button"
@@ -49,8 +48,7 @@ function closeDrawer(): void {
   <aside class="rail" class:open={drawerOpen} aria-label="Studio navigation">
     <div class="rail-brand">
       <a class="brand-link" href="/" onclick={closeDrawer}>
-        <span class="brand-mark">Z</span>
-        <span class="brand-text">ZeroStory Studio</span>
+        <span>ZeroStory</span><span class="brand-slash" aria-hidden="true">/</span><span>Studio</span>
       </a>
     </div>
 
@@ -170,26 +168,18 @@ function closeDrawer(): void {
   .mobile-brand {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     text-decoration: none;
     color: var(--rail-ink);
-    font-weight: 700;
-    font-size: 15px;
-    letter-spacing: -0.02em;
+    font-weight: 800;
+    font-size: 14px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
   }
 
-  .brand-mark {
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    background: var(--accent);
-    color: #ffffff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 13px;
+  .brand-slash {
+    color: #e06c42;
     font-weight: 800;
-    flex-shrink: 0;
   }
 
   .rail-scroll {

@@ -112,11 +112,15 @@ export class LlmClient {
         if (res.ok) return res;
         if (res.status < 500 && res.status !== 429) {
           const text = await res.text().catch(() => "");
-          throw new Error(`LLM HTTP ${res.status}: ${text.slice(0, 300)}`);
+          const err = new Error(`LLM HTTP ${res.status}: ${text.slice(0, 300)}`);
+          err.name = "LlmHttpClientError";
+          throw err;
         }
         lastErr = new Error(`LLM HTTP ${res.status}`);
       } catch (err) {
-        if (this.signal?.aborted) throw err;
+        if (this.signal?.aborted || (err instanceof Error && err.name === "LlmHttpClientError")) {
+          throw err;
+        }
         lastErr = err;
       }
 
