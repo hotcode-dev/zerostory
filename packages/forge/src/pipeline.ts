@@ -177,7 +177,18 @@ export async function runForgePipeline(
           content: `Fix these Stage 1 validation errors from your previous draft: ${lastError}`,
         });
       }
-      const res = await llm.completeStructured("stage1_world_bible", Stage1OutputSchema, msgs);
+      let res: Awaited<
+        ReturnType<typeof llm.completeStructured<z.infer<typeof Stage1OutputSchema>>>
+      >;
+      try {
+        res = await llm.completeStructured("stage1_world_bible", Stage1OutputSchema, msgs);
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        if (attempt === 3) {
+          throw new Error(`Stage 1 failed after 3 attempts: ${lastError}`);
+        }
+        continue;
+      }
       emit({
         type: "llm_metrics",
         stage: "stage1",

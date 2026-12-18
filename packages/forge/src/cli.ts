@@ -68,7 +68,13 @@ async function main(): Promise<void> {
     onEvent: (ev) => {
       if (ev.type === "stage_start") console.log(`[forge] starting ${ev.stage}`);
       else if (ev.type === "stage_done")
-        console.log(`[forge] finished ${ev.stage} in ${ev.durationMs}ms`);
+        console.log(`[forge] finished ${ev.stage} in ${(ev.durationMs / 1000).toFixed(1)}s`);
+      else if (ev.type === "llm_metrics")
+        console.log(
+          `[forge] ${ev.stage} ${ev.itemId} (${ev.completionTokens} tok @ ${ev.tokensPerSec.toFixed(1)} tok/s)`,
+        );
+      else if (ev.type === "inner_gate" && !ev.passed)
+        console.log(`[forge] retry ${ev.itemId} attempt=${ev.attempt}: ${ev.reason ?? "gate"}`);
       else if (ev.type === "monte_carlo")
         console.log(
           `[forge] MC round ${ev.round}: winRate=${(ev.winRate * 100).toFixed(1)}%, unreachable=${ev.unreachableEndings.length}, maxShare=${(ev.maxEndingShare * 100).toFixed(1)}%`,

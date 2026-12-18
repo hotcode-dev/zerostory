@@ -15,14 +15,7 @@
   "axes": [
     { "id": "cautious_bold", "labelEn": "Cautious vs Bold", "initial": 0, "min": -100, "max": 100 }
   ],
-  "svgPalette": [
-    "#0B132B",
-    "#1C2541",
-    "#3A506B",
-    "#5BC0BE",
-    "#F4A261",
-    "#E76F51"
-  ],
+  "svgPalette": ["#0B132B", "#1C2541", "#3A506B", "#5BC0BE", "#F4A261", "#E76F51"],
   "enExemplars": [
     "Gale-force spray rattles the lantern glass as the diesel generator coughs in the basement below.",
     "Through the foghorn's groan, a red masthead light flickers briefly beyond the breaker rocks."
