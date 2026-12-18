@@ -1,0 +1,669 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  type DedupCandidate,
+  type WorldBundleData,
+  checkDuplicateAgainstCorpus,
+  generateCoverageReportHtml,
+  runMonteCarlo,
+  runPlaywrightSmoke,
+  validateEndingBounds,
+  validateStoryletAgainstBible,
+  validateWorldStatic,
+} from "@zerostory/harness";
+import {
+  ArchetypeRuleSchema,
+  BgTagBriefSchema,
+  BoundedPredicateSchema,
+  EffectSchema,
+  type Ending,
+  EndingCategorySchema,
+  type HarnessDiagnostic,
+  type LocaleChunk,
+  OutlineItemSchema,
+  type PipelineEvent,
+  type ProviderConfig,
+  SCHEMA_VERSION,
+  type Storylet,
+  type WorldBible,
+  type WorldRecipe,
+} from "@zerostory/schema";
+import { z } from "zod";
+import {
+  CheckpointStore,
+  computeStage1Hash,
+  computeStage2Hash,
+  computeStage3Hash,
+  computeStage5Hash,
+} from "./checkpoint-store.ts";
+import { exportStaticWorld } from "./exporter.ts";
+import { LlmClient } from "./llm-client.ts";
+import {
+  PROMPT_VERSION,
+  buildStage1Messages,
+  buildStage2Prefix,
+  buildStage2UserMessage,
+  buildStage3Messages,
+  buildStage4BridgeUserMessage,
+} from "./prompts.ts";
+import { sanitizeSvg } from "./svg-sanitizer.ts";
+import { translateLocaleChunk } from "./translator.ts";
+
+// Bounded-depth schemas for local LLM structured outputs (no recursive $ref)
+const BoundedActionSchema = z.object({
+  id: z.string().min(1),
+  labelKey: z.string().min(1),
+  outcomeTextKey: z.string().min(1),
+  timeCost: z.number().int().min(0),
+  condition: BoundedPredicateSchema.optional(),
+  effects: z.array(EffectSchema),
+});
+
+const BoundedStoryletSchema = z.object({
+  id: z.string().min(1),
+  chunkId: z.string().min(1),
+  titleKey: z.string().min(1),
+  bodyKey: z.string().min(1),
+  bgTag: z.string().min(1),
+  condition: BoundedPredicateSchema.optional(),
+  isBeatCheckpoint: z.boolean(),
+  priority: z.number().int(),
+  weight: z.number().positive(),
+  cooldownTurns: z.number().int().min(0),
+  repeatable: z.boolean(),
+  actions: z.array(BoundedActionSchema).min(1),
+});
+
+const BoundedEndingSchema = z.object({
+  id: z.string().min(1),
+  priority: z.number().int(),
+  category: EndingCategorySchema,
+  secret: z.boolean().optional(),
+  trigger: BoundedPredicateSchema,
+  titleKey: z.string().min(1),
+  epilogueKey: z.string().min(1),
+  bgTag: z.string().min(1),
+});
+
+const BoundedArchetypeSchema = z.object({
+  id: z.string().min(1),
+  titleKey: z.string().min(1),
+  priority: z.number().int(),
+  condition: BoundedPredicateSchema,
+});
+
+const Stage1OutputSchema = z.object({
+  bible: z.object({
+    stats: z.array(z.string().min(1)),
+    axes: z.array(z.string().min(1)),
+    flags: z.array(z.string().min(1)),
+    items: z.array(z.string().min(1)),
+    phases: z.array(z.number().int().min(1)),
+    bgTags: z.array(BgTagBriefSchema).min(1),
+    endings: z.array(BoundedEndingSchema).min(1),
+    archetypes: z.array(BoundedArchetypeSchema),
+    outline: z.array(OutlineItemSchema).min(1),
+  }),
+  globalEn: z.record(z.string(), z.string()),
+});
+
+const Stage2OutputSchema = z.object({
+  storylet: BoundedStoryletSchema,
+  enStrings: z.record(z.string(), z.string()),
+});
+
+export interface ForgePipelineOptions {
+  recipe: WorldRecipe;
+  provider: ProviderConfig;
+  apiKey?: string;
+  worldDir: string;
+  cacheRoot?: string;
+  shellDir?: string;
+  cleanCache?: boolean;
+  skipPlaywright?: boolean;
+  monteCarloRunsPerStrategy?: number;
+  maxOuterRounds?: number;
+  minStoryletsPerChunk?: number;
+  signal?: AbortSignal;
+  onEvent?: (event: PipelineEvent) => void;
+}
+
+export interface ForgePipelineResult {
+  distDir: string;
+  reportPath: string;
+  worldHash: string;
+  storyletCount: number;
+  diagnostics: HarnessDiagnostic[];
+}
+
+export async function runForgePipeline(
+  options: ForgePipelineOptions,
+): Promise<ForgePipelineResult> {
+  const { recipe, provider, worldDir } = options;
+  const distDir = join(worldDir, "dist");
+  const reportPath = join(worldDir, "report.html");
+  const emit = (ev: PipelineEvent): void => options.onEvent?.(ev);
+  const maxOuterRounds = options.maxOuterRounds ?? 5;
+  const minStoryletsPerChunk = options.minStoryletsPerChunk ?? 5;
+  const storyletCeiling = Math.ceil(recipe.targetStorylets * 1.25);
+
+  const cache = new CheckpointStore(recipe.slug, options.cacheRoot ?? ".zerostory-cache");
+  if (options.cleanCache) {
+    cache.clean();
+  }
+
+  const llm = new LlmClient({
+    config: provider,
+    apiKey: options.apiKey,
+    signal: options.signal,
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 1: World Bible + Storylet Outline
+  // ---------------------------------------------------------------------------
+  const s1Start = Date.now();
+  emit({ type: "stage_start", stage: "stage1", timestamp: s1Start });
+
+  const stage1Hash = computeStage1Hash(recipe, PROMPT_VERSION, provider.model);
+  let stage1Data = cache.read<{ bible: WorldBible; globalEn: LocaleChunk }>("stage1", stage1Hash);
+
+  if (!stage1Data) {
+    let lastError = "";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const msgs = buildStage1Messages(recipe);
+      if (lastError) {
+        msgs.push({
+          role: "user",
+          content: `Fix these Stage 1 validation errors from your previous draft: ${lastError}`,
+        });
+      }
+      const res = await llm.completeStructured("stage1_world_bible", Stage1OutputSchema, msgs);
+      emit({
+        type: "llm_metrics",
+        stage: "stage1",
+        itemId: "world_bible",
+        tokensPerSec: res.metrics.tokensPerSec,
+        promptTokens: res.metrics.promptTokens,
+        completionTokens: res.metrics.completionTokens,
+      });
+
+      const endings: Ending[] = res.data.bible.endings;
+      const boundsDiags = validateEndingBounds(endings, recipe.stats, recipe.axes);
+      if (boundsDiags.length === 0) {
+        const globalEn: LocaleChunk = {
+          "ui.world_title": recipe.title,
+          "ui.default_archetype": "Survivor",
+          "ui.free_text_disabled": "Choose one of the available actions.",
+          "ui.invalid_action": "That action is not available right now.",
+          ...Object.fromEntries(recipe.stats.map((s) => [`stat.${s.id}`, s.labelEn])),
+          ...Object.fromEntries(recipe.axes.map((a) => [`axis.${a.id}`, a.labelEn])),
+          ...res.data.globalEn,
+        };
+        stage1Data = {
+          bible: {
+            ...res.data.bible,
+            archetypes: res.data.bible.archetypes.map((a) => ArchetypeRuleSchema.parse(a)),
+          },
+          globalEn,
+        };
+        cache.write("stage1", stage1Hash, stage1Data);
+        break;
+      }
+
+      lastError = boundsDiags.map((d) => d.message).join("; ");
+      if (attempt === 3) {
+        throw new Error(`Stage 1 failed after 3 attempts: ${lastError}`);
+      }
+    }
+  }
+
+  if (!stage1Data) {
+    throw new Error("Stage 1 produced no WorldBible");
+  }
+  const { bible, globalEn } = stage1Data;
+
+  emit({
+    type: "stage_done",
+    stage: "stage1",
+    durationMs: Date.now() - s1Start,
+    timestamp: Date.now(),
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 2: Sequential 1-Worker Storylet Expansion + Inner Loop
+  // ---------------------------------------------------------------------------
+  const s2Start = Date.now();
+  emit({ type: "stage_start", stage: "stage2", timestamp: s2Start });
+
+  const prefixMsg = buildStage2Prefix(bible, recipe.enExemplars);
+  const storylets: Storylet[] = [];
+  const enByChunk: Record<string, LocaleChunk> = { global: { ...globalEn } };
+  const dedupCorpus: DedupCandidate[] = [];
+
+  const expandOneStorylet = async (
+    itemId: string,
+    chunkId: string,
+    cacheHash: string,
+    buildUserMsg: (negativeConstraint?: string) => ReturnType<typeof buildStage2UserMessage>,
+  ): Promise<void> => {
+    const cached = cache.read<{ storylet: Storylet; enStrings: LocaleChunk }>("stage2", cacheHash);
+    if (cached) {
+      storylets.push(cached.storylet);
+      enByChunk[cached.storylet.chunkId] = {
+        ...(enByChunk[cached.storylet.chunkId] ?? {}),
+        ...cached.enStrings,
+      };
+      dedupCorpus.push({
+        id: cached.storylet.id,
+        text: `${cached.enStrings[cached.storylet.titleKey] ?? ""} ${cached.enStrings[cached.storylet.bodyKey] ?? ""}`,
+      });
+      emit({ type: "inner_gate", itemId, attempt: 1, passed: true });
+      return;
+    }
+
+    let negativeConstraint: string | undefined;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await llm.completeStructured("stage2_storylet", Stage2OutputSchema, [
+          prefixMsg,
+          buildUserMsg(negativeConstraint),
+        ]);
+        emit({
+          type: "llm_metrics",
+          stage: "stage2",
+          itemId,
+          tokensPerSec: res.metrics.tokensPerSec,
+          promptTokens: res.metrics.promptTokens,
+          completionTokens: res.metrics.completionTokens,
+        });
+
+        const candidate = res.data.storylet;
+        const diags = validateStoryletAgainstBible(candidate, bible);
+        if (diags.length > 0) {
+          negativeConstraint = diags.map((d) => d.message).join("; ");
+          emit({
+            type: "inner_gate",
+            itemId,
+            attempt,
+            passed: false,
+            reason: negativeConstraint,
+          });
+          if (attempt === 3) {
+            throw new Error(`Storylet "${itemId}" failed inner gate: ${negativeConstraint}`);
+          }
+          continue;
+        }
+
+        const candidateText = `${res.data.enStrings[candidate.titleKey] ?? ""} ${res.data.enStrings[candidate.bodyKey] ?? ""}`;
+        const dup = checkDuplicateAgainstCorpus(
+          { id: candidate.id, text: candidateText },
+          dedupCorpus,
+        );
+        if (dup) {
+          negativeConstraint = `Too similar (${dup.similarity.toFixed(2)}) to "${dup.collidingId}": "${dup.collidingText.slice(0, 120)}". Write a completely different situation.`;
+          emit({
+            type: "inner_gate",
+            itemId,
+            attempt,
+            passed: false,
+            reason: negativeConstraint,
+          });
+          if (attempt === 3) {
+            throw new Error(
+              `Storylet "${itemId}" collided after 3 attempts: ${negativeConstraint}`,
+            );
+          }
+          continue;
+        }
+
+        const normalized: Storylet = { ...candidate, chunkId };
+        cache.write("stage2", cacheHash, {
+          storylet: normalized,
+          enStrings: res.data.enStrings,
+        });
+        storylets.push(normalized);
+        enByChunk[chunkId] = { ...(enByChunk[chunkId] ?? {}), ...res.data.enStrings };
+        dedupCorpus.push({ id: normalized.id, text: candidateText });
+        emit({ type: "inner_gate", itemId, attempt, passed: true });
+        return;
+      } catch (err) {
+        negativeConstraint = err instanceof Error ? err.message : String(err);
+        emit({
+          type: "inner_gate",
+          itemId,
+          attempt,
+          passed: false,
+          reason: negativeConstraint,
+        });
+        if (attempt === 3) throw err;
+      }
+    }
+  };
+
+  for (const item of bible.outline) {
+    const hash = computeStage2Hash(bible, item, recipe.enExemplars, PROMPT_VERSION, provider.model);
+    await expandOneStorylet(item.id, item.chunkId, hash, (neg) =>
+      buildStage2UserMessage(item, neg),
+    );
+  }
+
+  emit({
+    type: "stage_done",
+    stage: "stage2",
+    durationMs: Date.now() - s2Start,
+    timestamp: Date.now(),
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 3: SVG Asset Palette + fast-xml-parser Sanitizer
+  // ---------------------------------------------------------------------------
+  const s3Start = Date.now();
+  emit({ type: "stage_start", stage: "stage3", timestamp: s3Start });
+
+  const svgs: Record<string, string> = {};
+  for (const bgBrief of bible.bgTags) {
+    const svgHash = computeStage3Hash(bgBrief, recipe.svgPalette, PROMPT_VERSION, provider.model);
+    const cachedSvg = cache.read<{ svg: string }>("stage3", svgHash);
+    if (cachedSvg?.svg) {
+      svgs[bgBrief.id] = cachedSvg.svg;
+      continue;
+    }
+
+    let reason = "";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const msgs = buildStage3Messages(bgBrief, recipe.svgPalette);
+      if (reason) {
+        msgs.push({
+          role: "user",
+          content: `Your previous SVG was rejected: ${reason}. Output valid 1080x1920 SVG primitives only.`,
+        });
+      }
+      const res = await llm.completeText(msgs);
+      emit({
+        type: "llm_metrics",
+        stage: "stage3",
+        itemId: bgBrief.id,
+        tokensPerSec: res.metrics.tokensPerSec,
+        promptTokens: res.metrics.promptTokens,
+        completionTokens: res.metrics.completionTokens,
+      });
+
+      const sanitized = sanitizeSvg(res.content);
+      if (sanitized.ok) {
+        svgs[bgBrief.id] = sanitized.svg;
+        cache.write("stage3", svgHash, { svg: sanitized.svg });
+        break;
+      }
+      reason = sanitized.reason;
+      if (attempt === 3) {
+        throw new Error(`SVG "${bgBrief.id}" failed sanitization after 3 attempts: ${reason}`);
+      }
+    }
+  }
+
+  emit({
+    type: "stage_done",
+    stage: "stage3",
+    durationMs: Date.now() - s3Start,
+    timestamp: Date.now(),
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 4: Outer Harness Loop (Static Reachability + Monte Carlo + Bridges)
+  // ---------------------------------------------------------------------------
+  const s4Start = Date.now();
+  emit({ type: "stage_start", stage: "stage4", timestamp: s4Start });
+
+  const buildInMemoryBundle = (): WorldBundleData => {
+    const chunkIds = [...new Set(storylets.map((s) => s.chunkId))];
+    const chunks: WorldBundleData["chunks"] = {};
+    const manifestChunks: WorldBundleData["manifest"]["chunks"] = {};
+    for (let i = 0; i < chunkIds.length; i++) {
+      const id = chunkIds[i] as string;
+      const next = chunkIds[i + 1];
+      chunks[id] = { chunkId: id, storylets: storylets.filter((s) => s.chunkId === id) };
+      manifestChunks[id] = {
+        chunkId: id,
+        loadTrigger:
+          recipe.chunkStrategy === "by_day" || recipe.chunkStrategy === "by_phase"
+            ? { op: "cmp_phase", cmp: "gte", value: i + 1 }
+            : i === 0
+              ? { op: "cmp_phase", cmp: "gte", value: 1 }
+              : { op: "has_flag", flag: `entered_${id}` },
+        prefetchNext: next ? [next] : [],
+      };
+    }
+
+    const fallbackEnding =
+      bible.endings.find((e) => e.category === "death") ?? bible.endings[bible.endings.length - 1];
+
+    return {
+      manifest: {
+        schemaVersion: SCHEMA_VERSION,
+        worldHash: "in-memory",
+        defaultLocale: recipe.locales[0] ?? "en",
+        locales: [...recipe.locales],
+        chunkStrategy: recipe.chunkStrategy,
+        initialChunkId: chunkIds[0] ?? "chunk-1",
+        allowFreeText: false,
+        chunks: manifestChunks,
+        assets: Object.fromEntries(
+          Object.keys(svgs).map((id) => [
+            id,
+            { path: `assets/${id}.svg`, width: 1080, height: 1920 },
+          ]),
+        ),
+      },
+      globalChunk: {
+        schemaVersion: SCHEMA_VERSION,
+        worldHash: "in-memory",
+        ticksPerPhase: recipe.ticksPerPhase,
+        maxPhase: recipe.maxPhase,
+        stats: recipe.stats.map((s) => ({
+          id: s.id,
+          labelKey: `stat.${s.id}`,
+          initial: s.initial,
+          min: s.min,
+          max: s.max,
+        })),
+        axes: recipe.axes.map((a) => ({
+          id: a.id,
+          labelKey: `axis.${a.id}`,
+          initial: a.initial,
+          min: a.min,
+          max: a.max,
+        })),
+        endings: bible.endings,
+        fallbackEndingId: fallbackEnding?.id ?? "",
+        archetypes: bible.archetypes,
+        globalStorylets: [],
+      },
+      chunks,
+      locales: { en: enByChunk },
+    };
+  };
+
+  let lastStatic = validateWorldStatic(buildInMemoryBundle(), { minStoryletsPerChunk });
+  let lastMc = runMonteCarlo(buildInMemoryBundle(), {
+    runsPerStrategy: options.monteCarloRunsPerStrategy ?? 200,
+    winRateBand: recipe.winRateBand,
+    maxEndingShare: recipe.maxEndingShare,
+    minStoryletsPerChunk,
+    producerConsumerMap: lastStatic.producerConsumerMap,
+  });
+
+  const defaultBgTag = bible.bgTags[0]?.id ?? "scene_1";
+  let bridgeCounter = 0;
+
+  for (let round = 1; round <= maxOuterRounds; round++) {
+    const bundle = buildInMemoryBundle();
+    lastStatic = validateWorldStatic(bundle, { minStoryletsPerChunk });
+    lastMc = runMonteCarlo(bundle, {
+      runsPerStrategy: options.monteCarloRunsPerStrategy ?? 200,
+      winRateBand: recipe.winRateBand,
+      maxEndingShare: recipe.maxEndingShare,
+      minStoryletsPerChunk,
+      producerConsumerMap: lastStatic.producerConsumerMap,
+    });
+
+    emit({
+      type: "monte_carlo",
+      round,
+      runs: lastMc.totalRuns,
+      winRate: lastMc.winRate,
+      unreachableEndings: lastMc.unreachableNonSecretEndings,
+      maxEndingShare: lastMc.maxEndingShare,
+    });
+
+    if (lastMc.bridgeBriefs.length === 0 || round === maxOuterRounds) {
+      break;
+    }
+
+    for (const brief of lastMc.bridgeBriefs) {
+      if (storylets.length >= storyletCeiling) break;
+      bridgeCounter++;
+      const newId = `bridge_${round}_${bridgeCounter}`;
+      emit({ type: "bridge_brief", round, brief });
+
+      const syntheticOutline = {
+        id: newId,
+        chunkId: brief.chunkId,
+        bgTag: defaultBgTag,
+        isBeatCheckpoint: false,
+        premise: `Bridge for ${brief.reason}: ${brief.targetEndingId ?? brief.chunkId}`,
+        producesFlags: brief.missingFlag ? [brief.missingFlag] : [],
+        requiresFlags: [],
+      };
+      const hash = computeStage2Hash(
+        bible,
+        syntheticOutline,
+        recipe.enExemplars,
+        PROMPT_VERSION,
+        provider.model,
+      );
+      await expandOneStorylet(newId, brief.chunkId, hash, () =>
+        buildStage4BridgeUserMessage(brief, newId, defaultBgTag),
+      );
+    }
+  }
+
+  emit({
+    type: "stage_done",
+    stage: "stage4",
+    durationMs: Date.now() - s4Start,
+    timestamp: Date.now(),
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 5: Automated EN -> Target Locales Translation + i18n QA Gate
+  // ---------------------------------------------------------------------------
+  const s5Start = Date.now();
+  emit({ type: "stage_start", stage: "stage5", timestamp: s5Start });
+
+  const locales: Record<string, Record<string, LocaleChunk>> = {
+    en: enByChunk,
+  };
+
+  for (const lang of recipe.locales) {
+    if (lang === "en") continue;
+    locales[lang] = {};
+    const exemplars = lang === "th" ? recipe.thExemplars : recipe.enExemplars;
+
+    for (const [chunkId, enChunk] of Object.entries(enByChunk)) {
+      const trHash = computeStage5Hash(enChunk, exemplars, PROMPT_VERSION, provider.model);
+      const cached = cache.read<LocaleChunk>("stage5", trHash);
+      if (cached) {
+        locales[lang][chunkId] = cached;
+        continue;
+      }
+
+      const translated = await translateLocaleChunk({
+        llm,
+        sourceEn: enChunk,
+        targetLocale: lang,
+        exemplars,
+        chunkId,
+        onMetrics: (itemId, metrics) => {
+          emit({
+            type: "llm_metrics",
+            stage: "stage5",
+            itemId,
+            tokensPerSec: metrics.tokensPerSec,
+            promptTokens: metrics.promptTokens,
+            completionTokens: metrics.completionTokens,
+          });
+        },
+      });
+      cache.write("stage5", trHash, translated);
+      locales[lang][chunkId] = translated;
+    }
+  }
+
+  emit({
+    type: "stage_done",
+    stage: "stage5",
+    durationMs: Date.now() - s5Start,
+    timestamp: Date.now(),
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 6: Static Export + Playwright Smoke + HTML Coverage Report
+  // ---------------------------------------------------------------------------
+  const s6Start = Date.now();
+  emit({ type: "stage_start", stage: "stage6", timestamp: s6Start });
+
+  const exported = exportStaticWorld({
+    recipe,
+    bible,
+    storylets,
+    locales,
+    svgs,
+    distDir,
+    shellDir: options.shellDir,
+  });
+
+  const allDiagnostics: HarnessDiagnostic[] = [...lastStatic.diagnostics, ...lastMc.diagnostics];
+
+  if (!options.skipPlaywright) {
+    const smoke = await runPlaywrightSmoke({
+      distDir: exported.distDir,
+      locales: recipe.locales,
+    });
+    allDiagnostics.push(...smoke.diagnostics);
+  }
+
+  for (const diag of allDiagnostics) {
+    emit({ type: "diagnostic", diagnostic: diag });
+  }
+
+  mkdirSync(dirname(reportPath), { recursive: true });
+  const reportHtml = generateCoverageReportHtml({
+    worldTitle: recipe.title,
+    bundle: {
+      manifest: exported.manifest,
+      globalChunk: exported.globalChunk,
+      chunks: exported.chunks,
+      locales,
+    },
+    monteCarlo: lastMc,
+    producerConsumerMap: lastStatic.producerConsumerMap,
+    diagnostics: allDiagnostics,
+  });
+  writeFileSync(reportPath, reportHtml, "utf8");
+
+  emit({
+    type: "stage_done",
+    stage: "stage6",
+    durationMs: Date.now() - s6Start,
+    timestamp: Date.now(),
+  });
+  emit({ type: "complete", distDir: exported.distDir, reportPath });
+
+  return {
+    distDir: exported.distDir,
+    reportPath,
+    worldHash: exported.worldHash,
+    storyletCount: storylets.length,
+    diagnostics: allDiagnostics,
+  };
+}

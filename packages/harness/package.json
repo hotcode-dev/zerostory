@@ -1,0 +1,14 @@
+{
+  "name": "@zerostory/harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@zerostory/engine": "workspace:*",
+    "@zerostory/schema": "workspace:*",
+    "playwright": "^1.51.0"
+  }
+}

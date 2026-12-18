@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { PipelineEvent } from "@zerostory/schema";
+import { unzipSync } from "fflate";
+import {
+  type MockLlmServerHandle,
+  startMockLlmServer,
+} from "../../../packages/forge/tests/mock-llm.ts";
+import { type StudioServerHandle, startStudioServer } from "../server/index.ts";
+
+const DIST_SHELL_DIR = resolve(import.meta.dir, "../../web/dist-shell");
+
+describe("@zerostory/studio server", () => {
+  let tmpRoot = "";
+  let mockLlm: MockLlmServerHandle;
+  let studio: StudioServerHandle;
+  let cookieHeader = "";
+
+  beforeAll(async () => {
+    tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-studio-test-"));
+    mockLlm = startMockLlmServer();
+    studio = startStudioServer({
+      port: 0,
+      rootDir: tmpRoot,
+      shellDir: DIST_SHELL_DIR,
+      skipPlaywrightDefault: true,
+      monteCarloRunsPerStrategy: 20,
+    });
+
+    // Exchange launch token for HttpOnly SameSite=Strict cookie
+    const authRes = await fetch(studio.authUrl, { redirect: "manual" });
+    expect(authRes.status).toBe(302);
+    const setCookie = authRes.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Strict");
+    cookieHeader = setCookie.split(";")[0] ?? "";
+    expect(cookieHeader).toContain("zerostory_session=");
+  });
+
+  afterAll(() => {
+    studio.stop();
+    mockLlm.stop();
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  test("binds exclusively to 127.0.0.1 and rejects missing cookie, bad Origin, and path traversal", async () => {
+    expect(studio.hostname).toBe("127.0.0.1");
+
+    // Missing cookie -> 401
+    const unauth = await fetch(`${studio.url}/api/projects`);
+    expect(unauth.status).toBe(401);
+
+    // Invalid token -> 401
+    const badAuth = await fetch(`${studio.url}/auth?token=wrong`, { redirect: "manual" });
+    expect(badAuth.status).toBe(401);
+
+    // Cross-origin request -> 403
+    const badOrigin = await fetch(`${studio.url}/api/projects`, {
+      headers: { Cookie: cookieHeader, Origin: "https://evil.example" },
+    });
+    expect(badOrigin.status).toBe(403);
+
+    // Path traversal slug -> 400
+    const badSlug = await fetch(`${studio.url}/api/projects/..%2Fetc/recipe`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(badSlug.status).toBe(400);
+
+    // Unauthenticated WebSocket upgrade -> 401
+    const wsUnauth = await fetch(`${studio.url}/ws/runs`);
+    expect(wsUnauth.status).toBe(401);
+  });
+
+  test("supports settings CRUD, provider test, project/recipe CRUD, live WS run, report, preview, and zip export", async () => {
+    // 1. Update provider settings to point at mockLlm
+    const putSettings = await fetch(`${studio.url}/api/settings`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: mockLlm.baseUrl,
+        model: "mock-qwen4-35b",
+        structuredOutputMode: "json_schema",
+        timeoutMs: 15_000,
+      }),
+    });
+    expect(putSettings.status).toBe(200);
+
+    const testProv = await fetch(`${studio.url}/api/provider/test`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    expect(testProv.status).toBe(200);
+    const provData = (await testProv.json()) as { ok: boolean; models: string[] };
+    expect(provData.ok).toBe(true);
+    expect(provData.models).toContain("mock-qwen4-35b");
+
+    // 2. Create project & update 10-storylet recipe
+    const createRes = await fetch(`${studio.url}/api/projects`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ slug: "studio-island", title: "Studio Island" }),
+    });
+    expect(createRes.status).toBe(201);
+
+    const recipePayload = {
+      slug: "studio-island",
+      title: "Studio Island",
+      themePrompt: "Survive 2 days on a deserted island.",
+      locales: ["en", "th"],
+      chunkStrategy: "by_day",
+      ticksPerPhase: 12,
+      maxPhase: 2,
+      targetStorylets: 10,
+      targetEndings: 2,
+      stats: [
+        { id: "health", labelEn: "Health", initial: 80, min: 0, max: 100 },
+        { id: "hydration", labelEn: "Hydration", initial: 70, min: 0, max: 100 },
+      ],
+      axes: [{ id: "cautious_bold", labelEn: "Boldness", initial: 0, min: -100, max: 100 }],
+      svgPalette: ["#0B132B", "#5BC0BE", "#F4A261", "#E9C46A"],
+      enExemplars: ["Salt crusts your lips under the blazing sun."],
+      thExemplars: ["คราบเกลือเกาะริมฝีปากท่ามกลางแดดทะเลที่แผดเผา"],
+      winRateBand: { min: 0.2, max: 0.8 },
+      maxEndingShare: 0.8,
+    };
+
+    const putRecipe = await fetch(`${studio.url}/api/projects/studio-island/recipe`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify(recipePayload),
+    });
+    expect(putRecipe.status).toBe(200);
+
+    // Invalid recipe -> 400
+    const badRecipe = await fetch(`${studio.url}/api/projects/studio-island/recipe`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ slug: "studio-island" }),
+    });
+    expect(badRecipe.status).toBe(400);
+
+    // 3. Connect authenticated WebSocket and trigger build run
+    const wsUrl = `${studio.url.replace("http://", "ws://")}/ws/runs`;
+    const receivedEvents: PipelineEvent[] = [];
+
+    const runDone = new Promise<void>((resolveDone, rejectDone) => {
+      const ws = new WebSocket(wsUrl, {
+        headers: { Cookie: cookieHeader },
+      } as unknown as string[]);
+
+      const timeout = setTimeout(() => {
+        ws.close();
+        rejectDone(new Error("Timed out waiting for complete PipelineEvent"));
+      }, 20_000);
+
+      ws.onmessage = (event) => {
+        const parsed = JSON.parse(String(event.data)) as PipelineEvent;
+        receivedEvents.push(parsed);
+        if (parsed.type === "complete") {
+          clearTimeout(timeout);
+          ws.close();
+          resolveDone();
+        }
+      };
+
+      ws.onerror = () => {
+        clearTimeout(timeout);
+        rejectDone(new Error("WebSocket error"));
+      };
+
+      ws.onopen = async () => {
+        const startRes = await fetch(`${studio.url}/api/projects/studio-island/runs`, {
+          method: "POST",
+          headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+          body: JSON.stringify({ skipPlaywright: true }),
+        });
+        if (startRes.status !== 202) {
+          clearTimeout(timeout);
+          ws.close();
+          rejectDone(new Error(`Expected 202 starting run, got ${startRes.status}`));
+        }
+      };
+    });
+
+    await runDone;
+    expect(receivedEvents.some((e) => e.type === "stage_start")).toBe(true);
+    expect(receivedEvents.some((e) => e.type === "monte_carlo")).toBe(true);
+    expect(receivedEvents.some((e) => e.type === "complete")).toBe(true);
+
+    // 4. Verify cookie-authenticated report and 9:16 preview routes
+    const reportRes = await fetch(`${studio.url}/api/projects/studio-island/report`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(reportRes.status).toBe(200);
+    expect(await reportRes.text()).toContain("Phase/Beat Matrix");
+
+    const previewRes = await fetch(`${studio.url}/api/projects/studio-island/preview/index.html`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(previewRes.status).toBe(200);
+    expect(await previewRes.text()).toContain("app.js");
+
+    // 5. Verify .zip export archive is valid and contains manifest.json + app.js
+    const zipRes = await fetch(`${studio.url}/api/projects/studio-island/export`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers.get("content-type")).toBe("application/zip");
+    const zipBytes = new Uint8Array(await zipRes.arrayBuffer());
+    const entries = unzipSync(zipBytes);
+    expect(entries["manifest.json"]).toBeDefined();
+    expect(entries["index.html"]).toBeDefined();
+    expect(entries["app.js"]).toBeDefined();
+    expect(entries["chunks/global.json"]).toBeDefined();
+  }, 30_000);
+});

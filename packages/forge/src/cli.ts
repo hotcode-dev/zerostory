@@ -1,0 +1,90 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { type ProviderConfig, ProviderConfigSchema, WorldRecipeSchema } from "@zerostory/schema";
+import { runForgePipeline } from "./pipeline.ts";
+
+function loadSavedProviderSettings(cwd: string): Partial<ProviderConfig> {
+  const settingsPath = resolve(cwd, ".zerostory/settings.json");
+  if (!existsSync(settingsPath)) return {};
+  try {
+    return JSON.parse(readFileSync(settingsPath, "utf8")) as Partial<ProviderConfig>;
+  } catch {
+    return {};
+  }
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  let recipePath = "";
+  let cleanCache = false;
+  let skipPlaywright = false;
+  let cliBaseUrl: string | undefined;
+  let cliModel: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--world" && args[i + 1]) {
+      recipePath = resolve(args[++i] as string);
+    } else if (arg === "--clean-cache") {
+      cleanCache = true;
+    } else if (arg === "--skip-playwright") {
+      skipPlaywright = true;
+    } else if (arg === "--base-url" && args[i + 1]) {
+      cliBaseUrl = args[++i];
+    } else if (arg === "--model" && args[i + 1]) {
+      cliModel = args[++i];
+    }
+  }
+
+  if (!recipePath || !existsSync(recipePath)) {
+    console.error(
+      "Usage: bun run forge --world <recipe.json> [--clean-cache] [--skip-playwright] [--base-url <url>] [--model <model>]",
+    );
+    process.exit(1);
+  }
+
+  const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
+  const saved = loadSavedProviderSettings(process.cwd());
+
+  // Precedence: CLI flags > env vars > .zerostory/settings.json > defaults
+  const provider = ProviderConfigSchema.parse({
+    baseUrl:
+      cliBaseUrl ?? process.env.ZEROSTORY_BASE_URL ?? saved.baseUrl ?? "http://127.0.0.1:8000/v1",
+    model: cliModel ?? process.env.ZEROSTORY_MODEL ?? saved.model ?? "qwen4-35B-A3B",
+    structuredOutputMode: saved.structuredOutputMode ?? "json_schema",
+    extraBody: saved.extraBody,
+    timeoutMs: saved.timeoutMs ?? 120_000,
+    maxCalls: saved.maxCalls,
+  });
+
+  const worldDir = dirname(recipePath);
+  const result = await runForgePipeline({
+    recipe,
+    provider,
+    apiKey: process.env.OPENAI_API_KEY,
+    worldDir,
+    cleanCache,
+    skipPlaywright,
+    onEvent: (ev) => {
+      if (ev.type === "stage_start") console.log(`[forge] starting ${ev.stage}`);
+      else if (ev.type === "stage_done")
+        console.log(`[forge] finished ${ev.stage} in ${ev.durationMs}ms`);
+      else if (ev.type === "monte_carlo")
+        console.log(
+          `[forge] MC round ${ev.round}: winRate=${(ev.winRate * 100).toFixed(1)}%, unreachable=${ev.unreachableEndings.length}, maxShare=${(ev.maxEndingShare * 100).toFixed(1)}%`,
+        );
+      else if (ev.type === "complete")
+        console.log(`[forge] complete -> ${ev.distDir} (report: ${ev.reportPath})`);
+    },
+  });
+
+  const errors = result.diagnostics.filter((d) => d.severity === "error");
+  if (errors.length > 0) {
+    console.error(`[forge] completed with ${errors.length} error(s)`);
+    process.exit(1);
+  }
+}
+
+if (import.meta.main) {
+  void main();
+}

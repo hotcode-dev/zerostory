@@ -1,0 +1,167 @@
+{
+  "chunkId": "chunk-2",
+  "storylets": [
+    {
+      "id": "s6_nightfall",
+      "chunkId": "chunk-2",
+      "titleKey": "s6_nightfall.title",
+      "bodyKey": "s6_nightfall.body",
+      "bgTag": "jungle_night",
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 2 },
+      "isBeatCheckpoint": true,
+      "priority": 1,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_fire_flare",
+          "labelKey": "s6_nightfall.a1.label",
+          "outcomeTextKey": "s6_nightfall.a1.outcome",
+          "timeCost": 4,
+          "condition": { "op": "has_item", "item": "flare_gun" },
+          "effects": [
+            { "op": "set_flag", "flag": "flare_fired" },
+            { "op": "add_milestone", "milestoneKey": "m.signal" }
+          ]
+        },
+        {
+          "id": "a2_shelter_jungle",
+          "labelKey": "s6_nightfall.a2.label",
+          "outcomeTextKey": "s6_nightfall.a2.outcome",
+          "timeCost": 4,
+          "effects": [
+            { "op": "stat_delta", "stat": "health", "delta": 5 },
+            { "op": "stat_delta", "stat": "hydration", "delta": -10 },
+            { "op": "set_flag", "flag": "jungle_camp" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s7_ridge",
+      "chunkId": "chunk-2",
+      "titleKey": "s7_ridge.title",
+      "bodyKey": "s7_ridge.body",
+      "bgTag": "jungle_night",
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 2 },
+      "isBeatCheckpoint": false,
+      "priority": 10,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_light_beacon",
+          "labelKey": "s7_ridge.a1.label",
+          "outcomeTextKey": "s7_ridge.a1.outcome",
+          "timeCost": 4,
+          "effects": [
+            { "op": "set_flag", "flag": "flare_fired" },
+            { "op": "add_milestone", "milestoneKey": "m.signal" }
+          ]
+        },
+        {
+          "id": "a2_descend",
+          "labelKey": "s7_ridge.a2.label",
+          "outcomeTextKey": "s7_ridge.a2.outcome",
+          "timeCost": 4,
+          "effects": [{ "op": "stat_delta", "stat": "hydration", "delta": -15 }]
+        }
+      ]
+    },
+    {
+      "id": "s8_ruins",
+      "chunkId": "chunk-2",
+      "titleKey": "s8_ruins.title",
+      "bodyKey": "s8_ruins.body",
+      "bgTag": "jungle_night",
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 2 },
+      "isBeatCheckpoint": false,
+      "priority": 10,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_explore_ruins",
+          "labelKey": "s8_ruins.a1.label",
+          "outcomeTextKey": "s8_ruins.a1.outcome",
+          "timeCost": 4,
+          "effects": [
+            { "op": "add_item", "item": "ancient_map" },
+            { "op": "add_milestone", "milestoneKey": "m.map" }
+          ]
+        },
+        {
+          "id": "a2_leave_ruins",
+          "labelKey": "s8_ruins.a2.label",
+          "outcomeTextKey": "s8_ruins.a2.outcome",
+          "timeCost": 4,
+          "effects": [{ "op": "stat_delta", "stat": "health", "delta": 5 }]
+        }
+      ]
+    },
+    {
+      "id": "s9_monsoon",
+      "chunkId": "chunk-2",
+      "titleKey": "s9_monsoon.title",
+      "bodyKey": "s9_monsoon.body",
+      "bgTag": "jungle_night",
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 2 },
+      "isBeatCheckpoint": false,
+      "priority": 10,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_drink_rain",
+          "labelKey": "s9_monsoon.a1.label",
+          "outcomeTextKey": "s9_monsoon.a1.outcome",
+          "timeCost": 4,
+          "effects": [{ "op": "stat_delta", "stat": "hydration", "delta": 25 }]
+        },
+        {
+          "id": "a2_huddle",
+          "labelKey": "s9_monsoon.a2.label",
+          "outcomeTextKey": "s9_monsoon.a2.outcome",
+          "timeCost": 4,
+          "effects": [{ "op": "stat_delta", "stat": "health", "delta": 10 }]
+        }
+      ]
+    },
+    {
+      "id": "s10_dawn_ship",
+      "chunkId": "chunk-2",
+      "titleKey": "s10_dawn_ship.title",
+      "bodyKey": "s10_dawn_ship.body",
+      "bgTag": "beach_day",
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 2 },
+      "isBeatCheckpoint": false,
+      "priority": 20,
+      "weight": 10,
+      "cooldownTurns": 2,
+      "repeatable": true,
+      "actions": [
+        {
+          "id": "a1_wave_fire",
+          "labelKey": "s10_dawn_ship.a1.label",
+          "outcomeTextKey": "s10_dawn_ship.a1.outcome",
+          "timeCost": 4,
+          "effects": [
+            { "op": "set_flag", "flag": "flare_fired" },
+            { "op": "add_milestone", "milestoneKey": "m.signal" }
+          ]
+        },
+        {
+          "id": "a2_wait_out",
+          "labelKey": "s10_dawn_ship.a2.label",
+          "outcomeTextKey": "s10_dawn_ship.a2.outcome",
+          "timeCost": 8,
+          "effects": [{ "op": "stat_delta", "stat": "hydration", "delta": -25 }]
+        }
+      ]
+    }
+  ]
+}

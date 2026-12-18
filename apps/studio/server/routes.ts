@@ -1,0 +1,455 @@
+import { timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join, normalize, resolve } from "node:path";
+import { LlmClient, runForgePipeline } from "@zerostory/forge";
+import {
+  type ProviderConfig,
+  ProviderConfigSchema,
+  type WorldRecipe,
+  WorldRecipeSchema,
+} from "@zerostory/schema";
+import { zipSync } from "fflate";
+import type { RunEventHub } from "./ws.ts";
+
+const SLUG_REGEX = /^[a-z0-9-]+$/;
+export const SESSION_COOKIE_NAME = "zerostory_session";
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml; charset=utf-8",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+
+function getMimeType(filePath: string): string {
+  const dot = filePath.lastIndexOf(".");
+  if (dot === -1) return "application/octet-stream";
+  return MIME_TYPES[filePath.slice(dot)] ?? "application/octet-stream";
+}
+
+export interface StudioContext {
+  rootDir: string;
+  uiBuildDir: string;
+  shellDir: string;
+  launchSecret: string;
+  hub: RunEventHub;
+  skipPlaywrightDefault?: boolean;
+  monteCarloRunsPerStrategy?: number;
+  activeRun: { slug: string; controller: AbortController } | null;
+}
+
+function safeTokenEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+export function isLocalHostHeader(host: string | null): boolean {
+  if (!host) return false;
+  const hostname = host.split(":")[0]?.toLowerCase() ?? "";
+  return hostname === "127.0.0.1" || hostname === "localhost";
+}
+
+export function isLocalOriginHeader(origin: string | null): boolean {
+  if (!origin) return true;
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  } catch {
+    return false;
+  }
+}
+
+export function parseCookie(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const [rawKey, ...rest] = part.trim().split("=");
+    if (rawKey === name) {
+      return decodeURIComponent(rest.join("="));
+    }
+  }
+  return null;
+}
+
+export function isAuthenticatedRequest(req: Request, launchSecret: string): boolean {
+  if (!isLocalHostHeader(req.headers.get("host"))) return false;
+  if (!isLocalOriginHeader(req.headers.get("origin"))) return false;
+  const cookie = parseCookie(req.headers.get("cookie"), SESSION_COOKIE_NAME);
+  if (!cookie) return false;
+  return safeTokenEquals(cookie, launchSecret);
+}
+
+function getSettingsPath(rootDir: string): string {
+  return join(rootDir, ".zerostory/settings.json");
+}
+
+function readProviderSettings(rootDir: string): ProviderConfig {
+  const path = getSettingsPath(rootDir);
+  if (existsSync(path)) {
+    try {
+      return ProviderConfigSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    } catch {
+      // Fall through to defaults
+    }
+  }
+  return ProviderConfigSchema.parse({
+    baseUrl: process.env.ZEROSTORY_BASE_URL ?? "http://127.0.0.1:8000/v1",
+    model: process.env.ZEROSTORY_MODEL ?? "qwen4-35B-A3B",
+    structuredOutputMode: "json_schema",
+    timeoutMs: 120_000,
+  });
+}
+
+function writeProviderSettings(rootDir: string, config: ProviderConfig): void {
+  const dir = join(rootDir, ".zerostory");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(getSettingsPath(rootDir), JSON.stringify(config, null, 2), "utf8");
+}
+
+function validateSlug(rawSlug: string): string | null {
+  let decoded = rawSlug;
+  try {
+    decoded = decodeURIComponent(rawSlug);
+  } catch {
+    return null;
+  }
+  if (!SLUG_REGEX.test(decoded)) return null;
+  return decoded;
+}
+
+function collectFilesForZip(
+  baseDir: string,
+  currentDir: string,
+  out: Record<string, Uint8Array>,
+): void {
+  for (const entry of readdirSync(currentDir)) {
+    const full = join(currentDir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      collectFilesForZip(baseDir, full, out);
+    } else {
+      const rel = full.slice(baseDir.length + 1).replace(/\\/g, "/");
+      out[rel] = new Uint8Array(readFileSync(full));
+    }
+  }
+}
+
+function listProjects(rootDir: string): Array<{
+  slug: string;
+  title: string;
+  hasDist: boolean;
+  hasReport: boolean;
+}> {
+  const worldsDir = join(rootDir, "worlds");
+  if (!existsSync(worldsDir)) return [];
+  const items: Array<{ slug: string; title: string; hasDist: boolean; hasReport: boolean }> = [];
+  for (const entry of readdirSync(worldsDir)) {
+    if (!SLUG_REGEX.test(entry)) continue;
+    const recipePath = join(worldsDir, entry, "recipe.json");
+    if (!existsSync(recipePath)) continue;
+    let title = entry;
+    try {
+      const parsed = JSON.parse(readFileSync(recipePath, "utf8")) as { title?: string };
+      if (parsed.title) title = parsed.title;
+    } catch {
+      // Keep slug as title
+    }
+    items.push({
+      slug: entry,
+      title,
+      hasDist: existsSync(join(worldsDir, entry, "dist/manifest.json")),
+      hasReport: existsSync(join(worldsDir, entry, "report.html")),
+    });
+  }
+  return items.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+function defaultRecipeForSlug(slug: string, title?: string): WorldRecipe {
+  return WorldRecipeSchema.parse({
+    slug,
+    title: title?.trim() || slug,
+    themePrompt: "Describe your interactive survival world.",
+    locales: ["en", "th"],
+    chunkStrategy: "by_day",
+    ticksPerPhase: 24,
+    maxPhase: 7,
+    targetStorylets: 60,
+    targetEndings: 12,
+    stats: [
+      { id: "health", labelEn: "Health", initial: 80, min: 0, max: 100 },
+      { id: "hydration", labelEn: "Hydration", initial: 70, min: 0, max: 100 },
+    ],
+    axes: [{ id: "cautious_bold", labelEn: "Cautious vs Bold", initial: 0, min: -100, max: 100 }],
+    svgPalette: ["#0B132B", "#1C2541", "#5BC0BE", "#F4A261", "#E76F51", "#E9C46A"],
+    enExemplars: ["Salt crusts your lips as the surf pounds the shore."],
+    thExemplars: ["คราบเกลือเกาะริมฝีปากขณะที่คลื่นซัดเข้าฝั่งไม่หยุด"],
+  });
+}
+
+export async function handleStudioRequest(req: Request, ctx: StudioContext): Promise<Response> {
+  const url = new URL(req.url);
+
+  if (
+    !isLocalHostHeader(req.headers.get("host")) ||
+    !isLocalOriginHeader(req.headers.get("origin"))
+  ) {
+    return Response.json({ error: "Forbidden host or origin" }, { status: 403 });
+  }
+
+  // Launch token exchange -> HttpOnly SameSite=Strict session cookie
+  if (url.pathname === "/auth" && req.method === "GET") {
+    const token = url.searchParams.get("token") ?? "";
+    if (!safeTokenEquals(token, ctx.launchSecret)) {
+      return Response.json({ error: "Invalid launch token" }, { status: 401 });
+    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: "/",
+        "Set-Cookie": `${SESSION_COOKIE_NAME}=${encodeURIComponent(ctx.launchSecret)}; HttpOnly; SameSite=Strict; Path=/`,
+      },
+    });
+  }
+
+  // All API and protected iframe/export routes require valid session cookie
+  if (url.pathname.startsWith("/api/")) {
+    if (!isAuthenticatedRequest(req, ctx.launchSecret)) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // Settings
+    if (url.pathname === "/api/settings") {
+      if (req.method === "GET") {
+        return Response.json({
+          config: readProviderSettings(ctx.rootDir),
+          hasApiKey: Boolean(process.env.OPENAI_API_KEY),
+        });
+      }
+      if (req.method === "PUT") {
+        const body = await req.json();
+        const parsed = ProviderConfigSchema.safeParse(body);
+        if (!parsed.success) {
+          return Response.json({ error: parsed.error.message }, { status: 400 });
+        }
+        writeProviderSettings(ctx.rootDir, parsed.data);
+        return Response.json({
+          config: parsed.data,
+          hasApiKey: Boolean(process.env.OPENAI_API_KEY),
+        });
+      }
+    }
+
+    // Provider connection test
+    if (url.pathname === "/api/provider/test" && req.method === "POST") {
+      const config = readProviderSettings(ctx.rootDir);
+      try {
+        const client = new LlmClient({ config, apiKey: process.env.OPENAI_API_KEY });
+        const result = await client.testConnection();
+        return Response.json(result);
+      } catch (err) {
+        return Response.json(
+          { ok: false, error: err instanceof Error ? err.message : String(err) },
+          { status: 502 },
+        );
+      }
+    }
+
+    // Projects list & create
+    if (url.pathname === "/api/projects") {
+      if (req.method === "GET") {
+        return Response.json({ projects: listProjects(ctx.rootDir) });
+      }
+      if (req.method === "POST") {
+        const body = (await req.json()) as { slug?: string; title?: string; recipe?: unknown };
+        const slug = validateSlug(body.slug ?? "");
+        if (!slug) {
+          return Response.json(
+            { error: "Invalid slug (must match ^[a-z0-9-]+$)" },
+            { status: 400 },
+          );
+        }
+        const worldDir = join(ctx.rootDir, "worlds", slug);
+        const recipePath = join(worldDir, "recipe.json");
+        if (existsSync(recipePath)) {
+          return Response.json({ error: `Project "${slug}" already exists` }, { status: 409 });
+        }
+        const recipe = body.recipe
+          ? WorldRecipeSchema.parse(body.recipe)
+          : defaultRecipeForSlug(slug, body.title);
+        mkdirSync(worldDir, { recursive: true });
+        writeFileSync(recipePath, JSON.stringify(recipe, null, 2), "utf8");
+        return Response.json({ slug, recipe }, { status: 201 });
+      }
+    }
+
+    // Project sub-routes: /api/projects/:slug/...
+    const projectMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/(.+)$/);
+    if (projectMatch) {
+      const slug = validateSlug(projectMatch[1] ?? "");
+      const subPath = projectMatch[2] ?? "";
+      if (!slug) {
+        return Response.json({ error: "Invalid project slug" }, { status: 400 });
+      }
+
+      const worldDir = join(ctx.rootDir, "worlds", slug);
+      const recipePath = join(worldDir, "recipe.json");
+
+      if (subPath === "recipe") {
+        if (req.method === "GET") {
+          if (!existsSync(recipePath)) {
+            return Response.json({ error: "Recipe not found" }, { status: 404 });
+          }
+          return Response.json(JSON.parse(readFileSync(recipePath, "utf8")));
+        }
+        if (req.method === "PUT") {
+          const body = await req.json();
+          const parsed = WorldRecipeSchema.safeParse(body);
+          if (!parsed.success) {
+            return Response.json({ error: parsed.error.message }, { status: 400 });
+          }
+          if (parsed.data.slug !== slug) {
+            return Response.json({ error: "Recipe slug must match URL slug" }, { status: 400 });
+          }
+          mkdirSync(worldDir, { recursive: true });
+          writeFileSync(recipePath, JSON.stringify(parsed.data, null, 2), "utf8");
+          return Response.json(parsed.data);
+        }
+      }
+
+      if (subPath === "runs" && req.method === "POST") {
+        if (!existsSync(recipePath)) {
+          return Response.json({ error: "Recipe not found" }, { status: 404 });
+        }
+        if (ctx.activeRun) {
+          return Response.json(
+            { error: `Run already active for "${ctx.activeRun.slug}"` },
+            { status: 409 },
+          );
+        }
+        const body = (await req.json().catch(() => ({}))) as {
+          cleanCache?: boolean;
+          skipPlaywright?: boolean;
+        };
+        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
+        const provider = readProviderSettings(ctx.rootDir);
+        const controller = new AbortController();
+        ctx.activeRun = { slug, controller };
+        ctx.hub.clearHistory();
+
+        void runForgePipeline({
+          recipe,
+          provider,
+          apiKey: process.env.OPENAI_API_KEY,
+          worldDir,
+          cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
+          shellDir: ctx.shellDir,
+          cleanCache: Boolean(body.cleanCache),
+          skipPlaywright: body.skipPlaywright ?? ctx.skipPlaywrightDefault ?? false,
+          monteCarloRunsPerStrategy: ctx.monteCarloRunsPerStrategy ?? 200,
+          signal: controller.signal,
+          onEvent: (ev) => ctx.hub.broadcast(ev),
+        })
+          .catch((err) => {
+            ctx.hub.broadcast({
+              type: "diagnostic",
+              diagnostic: {
+                severity: "error",
+                tier: 3,
+                code: "PIPELINE_FAILED",
+                message: err instanceof Error ? err.message : String(err),
+              },
+            });
+          })
+          .finally(() => {
+            if (ctx.activeRun?.controller === controller) {
+              ctx.activeRun = null;
+            }
+          });
+
+        return Response.json({ started: true, slug }, { status: 202 });
+      }
+
+      if (subPath === "runs/active" && req.method === "DELETE") {
+        if (!ctx.activeRun || ctx.activeRun.slug !== slug) {
+          return Response.json({ cancelled: false }, { status: 404 });
+        }
+        ctx.activeRun.controller.abort();
+        ctx.activeRun = null;
+        return Response.json({ cancelled: true });
+      }
+
+      if (subPath === "report" && req.method === "GET") {
+        const reportPath = join(worldDir, "report.html");
+        if (!existsSync(reportPath)) {
+          return new Response("Report not found. Run a build first.", { status: 404 });
+        }
+        return new Response(Bun.file(reportPath), {
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      }
+
+      if (subPath.startsWith("preview/") && req.method === "GET") {
+        const distDir = resolve(worldDir, "dist");
+        const rel = subPath.slice("preview/".length) || "index.html";
+        const target = resolve(distDir, normalize(rel).replace(/^(\.\.[/\\])+/, ""));
+        if (!target.startsWith(distDir) || !existsSync(target)) {
+          return new Response("Preview asset not found", { status: 404 });
+        }
+        return new Response(Bun.file(target), {
+          headers: { "Content-Type": getMimeType(target) },
+        });
+      }
+
+      if (subPath === "export" && req.method === "GET") {
+        const distDir = join(worldDir, "dist");
+        if (!existsSync(join(distDir, "manifest.json"))) {
+          return Response.json({ error: "No built dist/ bundle to export" }, { status: 404 });
+        }
+        const files: Record<string, Uint8Array> = {};
+        collectFilesForZip(distDir, distDir, files);
+        const zipped = zipSync(files, { level: 6 });
+        return new Response(zipped, {
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": `attachment; filename="${slug}.zip"`,
+          },
+        });
+      }
+    }
+
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Static SvelteKit SPA assets (require authenticated session)
+  if (!isAuthenticatedRequest(req, ctx.launchSecret)) {
+    return new Response(
+      "Unauthorized. Open ZeroStory Studio using the launch URL printed in your terminal.",
+      { status: 401, headers: { "Content-Type": "text/plain; charset=utf-8" } },
+    );
+  }
+
+  const relAsset = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+  const assetPath = resolve(ctx.uiBuildDir, normalize(relAsset).replace(/^(\.\.[/\\])+/, ""));
+  if (
+    assetPath.startsWith(ctx.uiBuildDir) &&
+    existsSync(assetPath) &&
+    statSync(assetPath).isFile()
+  ) {
+    return new Response(Bun.file(assetPath), {
+      headers: { "Content-Type": getMimeType(assetPath) },
+    });
+  }
+
+  const fallbackIndex = join(ctx.uiBuildDir, "index.html");
+  if (existsSync(fallbackIndex)) {
+    return new Response(Bun.file(fallbackIndex), {
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+  }
+
+  return new Response("Studio UI not built. Run `bun run build:studio`.", { status: 404 });
+}

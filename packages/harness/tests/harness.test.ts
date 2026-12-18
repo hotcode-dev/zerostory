@@ -1,0 +1,320 @@
+import { describe, expect, test } from "bun:test";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type {
+  GlobalChunk,
+  LocaleChunk,
+  Storylet,
+  StoryletChunk,
+  WorldManifest,
+} from "@zerostory/schema";
+import {
+  type WorldBundleData,
+  checkDuplicateAgainstCorpus,
+  computeStrippedThaiRatio,
+  findDuplicates,
+  generateCoverageReportHtml,
+  runMonteCarlo,
+  runPlaywrightSmoke,
+  validateAllLocales,
+  validateEndingBounds,
+  validateLocalePair,
+  validateStoryletAgainstBible,
+  validateWorldStatic,
+} from "../src/index.ts";
+
+const MINI_ISLAND_DIR = resolve(import.meta.dir, "../../engine/tests/fixtures/mini-island");
+const DIST_SHELL_DIR = resolve(import.meta.dir, "../../../apps/web/dist-shell");
+
+function loadMiniIslandBundle(): WorldBundleData {
+  const manifest = JSON.parse(
+    readFileSync(join(MINI_ISLAND_DIR, "manifest.json"), "utf8"),
+  ) as WorldManifest;
+  const globalChunk = JSON.parse(
+    readFileSync(join(MINI_ISLAND_DIR, "chunks/global.json"), "utf8"),
+  ) as GlobalChunk;
+  const chunk1 = JSON.parse(
+    readFileSync(join(MINI_ISLAND_DIR, "chunks/chunk-1.json"), "utf8"),
+  ) as StoryletChunk;
+  const chunk2 = JSON.parse(
+    readFileSync(join(MINI_ISLAND_DIR, "chunks/chunk-2.json"), "utf8"),
+  ) as StoryletChunk;
+  const loadLoc = (lang: string, name: string) =>
+    JSON.parse(
+      readFileSync(join(MINI_ISLAND_DIR, `locales/${lang}/${name}.json`), "utf8"),
+    ) as LocaleChunk;
+
+  return {
+    manifest,
+    globalChunk,
+    chunks: { "chunk-1": chunk1, "chunk-2": chunk2 },
+    locales: {
+      en: {
+        global: loadLoc("en", "global"),
+        "chunk-1": loadLoc("en", "chunk-1"),
+        "chunk-2": loadLoc("en", "chunk-2"),
+      },
+      th: {
+        global: loadLoc("th", "global"),
+        "chunk-1": loadLoc("th", "chunk-1"),
+        "chunk-2": loadLoc("th", "chunk-2"),
+      },
+    },
+  };
+}
+
+describe("@zerostory/harness", () => {
+  test("static validator passes mini-island and builds 1-hop producer/consumer map", () => {
+    const bundle = loadMiniIslandBundle();
+    const res = validateWorldStatic(bundle);
+    expect(res.valid).toBe(true);
+    expect(res.thinChunks).toEqual([]);
+    expect(res.producerConsumerMap.flags.flare_fired?.producers).toContain("s6_nightfall");
+    expect(res.producerConsumerMap.flags.flare_fired?.consumers).toContain(
+      "ending:end_signal_rescue",
+    );
+    expect(res.producerConsumerMap.items.ancient_map?.producers).toContain("s3_tidepool");
+  });
+
+  test("static validator detects missing flag/item producer and unconditional-action violation", () => {
+    const bundle = loadMiniIslandBundle();
+    const badStorylet: Storylet = {
+      id: "s_bad",
+      chunkId: "chunk-1",
+      titleKey: "s1_shore.title",
+      bodyKey: "s1_shore.body",
+      bgTag: "beach_day",
+      condition: { op: "has_flag", flag: "ghost_flag" },
+      isBeatCheckpoint: false,
+      priority: 10,
+      weight: 5,
+      cooldownTurns: 3,
+      repeatable: false,
+      actions: [
+        {
+          id: "a_only_gated",
+          labelKey: "s1_shore.a1.label",
+          outcomeTextKey: "s1_shore.a1.outcome",
+          timeCost: 2,
+          condition: { op: "has_item", item: "ghost_item" },
+          effects: [],
+        },
+      ],
+    };
+    bundle.chunks["chunk-1"] = {
+      chunkId: "chunk-1",
+      storylets: [...(bundle.chunks["chunk-1"]?.storylets ?? []), badStorylet],
+    };
+
+    const res = validateWorldStatic(bundle);
+    expect(res.valid).toBe(false);
+    const codes = res.diagnostics.map((d) => d.code);
+    expect(codes).toContain("NO_UNCONDITIONAL_ACTION");
+    expect(codes).toContain("MISSING_FLAG_PRODUCER");
+    expect(codes).toContain("MISSING_ITEM_PRODUCER");
+
+    const bibleDiags = validateStoryletAgainstBible(badStorylet, {
+      stats: ["health"],
+      axes: ["cautious_bold"],
+      flags: [],
+      items: [],
+      bgTags: [{ id: "beach_day", brief: "beach" }],
+    });
+    expect(bibleDiags.map((d) => d.code)).toContain("NO_UNCONDITIONAL_ACTION");
+    expect(bibleDiags.map((d) => d.code)).toContain("UNKNOWN_FLAG");
+    expect(bibleDiags.map((d) => d.code)).toContain("UNKNOWN_ITEM");
+  });
+
+  test("validateEndingBounds catches out-of-range thresholds and duplicate triggers", () => {
+    const bundle = loadMiniIslandBundle();
+    const diags = validateEndingBounds(
+      [
+        {
+          id: "e1",
+          priority: 1,
+          category: "death",
+          trigger: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: -50 },
+          titleKey: "t",
+          epilogueKey: "e",
+          bgTag: "beach_day",
+        },
+        {
+          id: "e2",
+          priority: 2,
+          category: "death",
+          trigger: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: -50 },
+          titleKey: "t",
+          epilogueKey: "e",
+          bgTag: "beach_day",
+        },
+      ],
+      bundle.globalChunk.stats,
+      bundle.globalChunk.axes,
+    );
+    expect(diags.map((d) => d.code)).toContain("ENDING_THRESHOLD_OUT_OF_BOUNDS");
+    expect(diags.map((d) => d.code)).toContain("DUPLICATE_ENDING_TRIGGER");
+  });
+
+  test("TF-IDF deduplicator flags near-duplicate premises and ignores distinct ones", () => {
+    const corpus = [
+      {
+        id: "s1",
+        text: "You search the shattered wooden boat hull on the sandy beach for a brass flare gun.",
+      },
+      {
+        id: "s2",
+        text: "A tropical monsoon storm drums heavy rain across the dark jungle canopy at midnight.",
+      },
+    ];
+
+    const dup = checkDuplicateAgainstCorpus(
+      {
+        id: "s3",
+        text: "You search the shattered wooden boat hull on the sandy beach to find a brass flare gun.",
+      },
+      corpus,
+      0.78,
+    );
+    expect(dup).not.toBeNull();
+    expect(dup?.collidingId).toBe("s1");
+
+    const distinct = checkDuplicateAgainstCorpus(
+      {
+        id: "s4",
+        text: "Coral tidepools glimmer with shellfish and crabs beneath the noon sun.",
+      },
+      corpus,
+      0.78,
+    );
+    expect(distinct).toBeNull();
+
+    const batch = findDuplicates([
+      ...corpus,
+      {
+        id: "s3",
+        text: "You search the shattered wooden boat hull on the sandy beach to find a brass flare gun.",
+      },
+    ]);
+    expect(batch.length).toBe(1);
+    expect(batch[0]?.candidateId).toBe("s3");
+  });
+
+  test("Monte Carlo simulation is deterministic, respects secret endings, and emits BridgeBriefs", () => {
+    const bundle = loadMiniIslandBundle();
+    const run1 = runMonteCarlo(bundle, { runsPerStrategy: 40, baseSeed: 500 });
+    const run2 = runMonteCarlo(bundle, { runsPerStrategy: 40, baseSeed: 500 });
+
+    expect(run1.totalRuns).toBe(200);
+    expect(run1.winRate).toBe(run2.winRate);
+    expect(run1.endingCoverage.end_signal_rescue?.hits).toBe(
+      run2.endingCoverage.end_signal_rescue?.hits,
+    );
+    expect(run1.softLockCount).toBe(0);
+
+    // Add an unreachable non-secret ending and an unreachable secret ending
+    bundle.globalChunk.endings.push(
+      {
+        id: "end_impossible_public",
+        priority: 3,
+        category: "rescue",
+        trigger: { op: "has_flag", flag: "built_radio" },
+        titleKey: "end.signal_rescue.title",
+        epilogueKey: "end.signal_rescue.epilogue",
+        bgTag: "beach_day",
+      },
+      {
+        id: "end_impossible_secret",
+        priority: 4,
+        category: "secret",
+        secret: true,
+        trigger: { op: "has_item", item: "golden_idol" },
+        titleKey: "end.secret_cove.title",
+        epilogueKey: "end.secret_cove.epilogue",
+        bgTag: "jungle_night",
+      },
+    );
+
+    const runWithGap = runMonteCarlo(bundle, { runsPerStrategy: 20, baseSeed: 500 });
+    // Non-secret unreachable ending triggers BridgeBrief; secret ending does NOT
+    expect(runWithGap.unreachableNonSecretEndings).toContain("end_impossible_public");
+    expect(runWithGap.unreachableNonSecretEndings).not.toContain("end_impossible_secret");
+    expect(
+      runWithGap.bridgeBriefs.some(
+        (b) => b.targetEndingId === "end_impossible_public" && b.missingFlag === "built_radio",
+      ),
+    ).toBe(true);
+  });
+
+  test("i18n-qa validates key parity, placeholder parity, stripped Thai ratio, and char budgets", () => {
+    const bundle = loadMiniIslandBundle();
+    const ok = validateAllLocales(bundle.locales, "en");
+    expect(ok.passed).toBe(true);
+
+    const ratio = computeStrippedThaiRatio("วันที่ {{phase}} พลังชีวิต 80!");
+    expect(ratio.ratio).toBe(1);
+
+    const bad = validateLocalePair(
+      {
+        "s1.title": "Beach Dawn",
+        "s1.body": "Day {{phase}} with {{stat.health}} HP.",
+        "s1.a1.label": "Run",
+      },
+      {
+        "s1.title": "A".repeat(65), // exceeds 60 + no Thai
+        "s1.body": "Mostly English text on Day {{phase}}", // missing {{stat.health}} + low Thai ratio
+        "s1.a1.label": "Run", // missing Thai char
+      },
+      "th",
+      "chunk-1",
+    );
+    expect(bad.passed).toBe(false);
+    const codes = bad.diagnostics.map((d) => d.code);
+    expect(codes).toContain("I18N_CHAR_BUDGET_EXCEEDED");
+    expect(codes).toContain("I18N_TOKEN_MISMATCH");
+    expect(codes).toContain("I18N_THAI_RATIO_LOW");
+    expect(codes).toContain("I18N_THAI_MISSING");
+  });
+
+  test("generateCoverageReportHtml produces self-contained HTML with matrix and inspector", () => {
+    const bundle = loadMiniIslandBundle();
+    const staticRes = validateWorldStatic(bundle);
+    const mcRes = runMonteCarlo(bundle, {
+      runsPerStrategy: 20,
+      producerConsumerMap: staticRes.producerConsumerMap,
+    });
+    const html = generateCoverageReportHtml({
+      worldTitle: "Mini Island",
+      bundle,
+      monteCarlo: mcRes,
+      producerConsumerMap: staticRes.producerConsumerMap,
+      diagnostics: [...staticRes.diagnostics, ...mcRes.diagnostics],
+    });
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain("s1_shore");
+    expect(html).toContain("end_signal_rescue");
+    expect(html).toContain("1-Hop Inspector");
+  });
+
+  test("runPlaywrightSmoke passes against mini-island bundled with dist-shell", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerostory-harness-smoke-"));
+    try {
+      cpSync(DIST_SHELL_DIR, tmpDir, { recursive: true });
+      cpSync(MINI_ISLAND_DIR, tmpDir, { recursive: true });
+
+      const result = await runPlaywrightSmoke({
+        distDir: tmpDir,
+        locales: ["en", "th"],
+        viewports: [
+          { width: 360, height: 640 },
+          { width: 390, height: 844 },
+        ],
+      });
+      expect(result.passed).toBe(true);
+      expect(result.checkedCases).toBe(4);
+      expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

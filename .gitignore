@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-shell/
+.svelte-kit/
+apps/studio/ui/build/
+.zerostory-cache/
+.zerostory/settings.json
+.env
+playwright-report/
+test-results/

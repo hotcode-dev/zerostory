@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+  <defs>
+    <linearGradient id="nightSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B132B" />
+      <stop offset="65%" stop-color="#1C2541" />
+      <stop offset="100%" stop-color="#3A506B" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1080" height="1920" fill="url(#nightSky)" />
+  <circle cx="260" cy="320" r="72" fill="#E9C46A" opacity="0.9" />
+  <circle cx="520" cy="210" r="6" fill="#E9C46A" />
+  <circle cx="740" cy="340" r="5" fill="#E9C46A" />
+  <circle cx="910" cy="240" r="7" fill="#E9C46A" />
+  <polygon points="0,1280 340,900 680,1280" fill="#1C2541" />
+  <polygon points="440,1340 820,860 1080,1340" fill="#0B132B" />
+  <rect x="0" y="1260" width="1080" height="660" fill="#0B132B" />
+  <circle cx="540" cy="1440" r="90" fill="#E76F51" opacity="0.75" />
+  <circle cx="540" cy="1440" r="46" fill="#F4A261" opacity="0.95" />
+</svg>

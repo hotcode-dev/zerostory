@@ -1,0 +1,16 @@
+{
+  "name": "@zerostory/forge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@zerostory/engine": "workspace:*",
+    "@zerostory/harness": "workspace:*",
+    "@zerostory/schema": "workspace:*",
+    "fast-xml-parser": "^4.5.0",
+    "zod": "^4.0.0"
+  }
+}

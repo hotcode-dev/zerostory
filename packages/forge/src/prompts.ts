@@ -1,0 +1,146 @@
+import type {
+  BgTagBrief,
+  BridgeBrief,
+  OutlineItem,
+  WorldBible,
+  WorldRecipe,
+} from "@zerostory/schema";
+import type { ChatMessage } from "./llm-client.ts";
+
+export const PROMPT_VERSION = "v1";
+
+export function buildStage1Messages(recipe: WorldRecipe): ChatMessage[] {
+  return [
+    {
+      role: "system",
+      content:
+        "You are ZeroStory Forge Stage 1. Design a complete, coherent Quality-Based Narrative (QBN) WorldBible JSON with stats, axes, flags, items, phases, bgTags, endings, archetypes, and a storylet outline. Every ending trigger must use only declared stats, axes, flags, and items, with numeric thresholds inside stat/axis bounds and zero duplicate triggers.",
+    },
+    {
+      role: "user",
+      content: JSON.stringify(
+        {
+          title: recipe.title,
+          themePrompt: recipe.themePrompt,
+          chunkStrategy: recipe.chunkStrategy,
+          ticksPerPhase: recipe.ticksPerPhase,
+          maxPhase: recipe.maxPhase,
+          targetStorylets: recipe.targetStorylets,
+          targetEndings: recipe.targetEndings,
+          stats: recipe.stats,
+          axes: recipe.axes,
+          enExemplars: recipe.enExemplars,
+        },
+        null,
+        2,
+      ),
+    },
+  ];
+}
+
+/**
+ * Byte-identical System + World Bible prefix shared across every Stage 2 & Stage 4 call
+ * so local vLLM/SGLang servers achieve high KV-cache prefix reuse.
+ */
+export function buildStage2Prefix(
+  bible: WorldBible,
+  enExemplars: ReadonlyArray<string>,
+): ChatMessage {
+  const structuralBible = {
+    stats: bible.stats,
+    axes: bible.axes,
+    flags: bible.flags,
+    items: bible.items,
+    phases: bible.phases,
+    bgTagIds: bible.bgTags.map((b) => b.id),
+  };
+
+  return {
+    role: "system",
+    content: [
+      "You are ZeroStory Forge Stage 2. Expand a single QBN storylet and its English locale strings.",
+      "Rules:",
+      "1. Use ONLY stats, axes, flags, items, and bgTagIds declared in WORLD_BIBLE.",
+      "2. Include at least 1 unconditional action (no condition field).",
+      "3. Keep titles <= 60 chars, bodies <= 320 chars, button labels <= 48 chars.",
+      "4. Match the voice and pacing of EN_EXEMPLARS.",
+      "",
+      `WORLD_BIBLE=${JSON.stringify(structuralBible)}`,
+      `EN_EXEMPLARS=${JSON.stringify(enExemplars)}`,
+    ].join("\n"),
+  };
+}
+
+export function buildStage2UserMessage(
+  outlineItem: OutlineItem,
+  negativeConstraint?: string,
+): ChatMessage {
+  const lines = [
+    "Expand this storylet outline item into a full Storylet + English strings:",
+    JSON.stringify(outlineItem),
+  ];
+  if (negativeConstraint) {
+    lines.push(
+      `IMPORTANT: Your previous draft failed validation or collided with another premise. Fix this issue: ${negativeConstraint}`,
+    );
+  }
+  return { role: "user", content: lines.join("\n\n") };
+}
+
+export function buildStage3Messages(
+  bgTagBrief: BgTagBrief,
+  svgPalette: ReadonlyArray<string>,
+): ChatMessage[] {
+  return [
+    {
+      role: "system",
+      content: [
+        "You are ZeroStory Forge Stage 3. Output ONLY a clean 1080x1920 SVG document (no markdown fences, no <script>, no <style>, no <foreignObject>, no external URLs).",
+        "Use only standard SVG vector primitives: svg, g, path, rect, circle, ellipse, polygon, polyline, line, defs, linearGradient, radialGradient, stop.",
+        `Use colors primarily from this palette: ${svgPalette.join(", ")}.`,
+      ].join("\n"),
+    },
+    {
+      role: "user",
+      content: `Create a 1080x1920 vertical scene SVG for bgTag "${bgTagBrief.id}": ${bgTagBrief.brief}`,
+    },
+  ];
+}
+
+export function buildStage4BridgeUserMessage(
+  brief: BridgeBrief,
+  newStoryletId: string,
+  defaultBgTag: string,
+): ChatMessage {
+  return {
+    role: "user",
+    content: [
+      `Create a bridge Storylet with id "${newStoryletId}" in chunk "${brief.chunkId}" (bgTag "${defaultBgTag}") to resolve this harness gap:`,
+      JSON.stringify(brief),
+      "Ensure an unconditional action produces the missing flag or item if specified.",
+    ].join("\n\n"),
+  };
+}
+
+export function buildStage5Messages(
+  batch: Record<string, string>,
+  targetLocale: string,
+  exemplars: ReadonlyArray<string>,
+  retryFeedback?: string,
+): ChatMessage[] {
+  const lines = [
+    `Translate the following JSON key-value map from English to "${targetLocale}".`,
+    "Rules:",
+    "1. Preserve every key exactly.",
+    "2. Preserve every {{token}} placeholder verbatim (do not translate or drop tokens).",
+    "3. Keep titles <= 60 chars, button labels <= 48 chars, bodies <= 360 chars.",
+    `4. Match the tone of these ${targetLocale} exemplars: ${JSON.stringify(exemplars)}`,
+  ];
+  if (retryFeedback) {
+    lines.push(`Fix these QA errors from the previous attempt: ${retryFeedback}`);
+  }
+  return [
+    { role: "system", content: lines.join("\n") },
+    { role: "user", content: JSON.stringify(batch, null, 2) },
+  ];
+}

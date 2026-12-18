@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "worldHash": "mini-island-v1",
+  "ticksPerPhase": 12,
+  "maxPhase": 2,
+  "stats": [
+    { "id": "health", "labelKey": "stat.health", "initial": 80, "min": 0, "max": 100 },
+    { "id": "hydration", "labelKey": "stat.hydration", "initial": 70, "min": 0, "max": 100 }
+  ],
+  "axes": [
+    {
+      "id": "cautious_bold",
+      "labelKey": "axis.cautious_bold",
+      "initial": 0,
+      "min": -100,
+      "max": 100
+    }
+  ],
+  "endings": [
+    {
+      "id": "end_signal_rescue",
+      "priority": 1,
+      "category": "rescue",
+      "trigger": { "op": "has_flag", "flag": "flare_fired" },
+      "titleKey": "end.signal_rescue.title",
+      "epilogueKey": "end.signal_rescue.epilogue",
+      "bgTag": "beach_day"
+    },
+    {
+      "id": "end_secret_cove",
+      "priority": 2,
+      "category": "secret",
+      "secret": true,
+      "trigger": {
+        "op": "and",
+        "predicates": [
+          { "op": "has_item", "item": "ancient_map" },
+          { "op": "cmp_phase", "cmp": "gte", "value": 2 }
+        ]
+      },
+      "titleKey": "end.secret_cove.title",
+      "epilogueKey": "end.secret_cove.epilogue",
+      "bgTag": "jungle_night"
+    },
+    {
+      "id": "end_dehydration",
+      "priority": 50,
+      "category": "death",
+      "trigger": { "op": "cmp", "target": "stat", "id": "hydration", "cmp": "lte", "value": 0 },
+      "titleKey": "end.dehydration.title",
+      "epilogueKey": "end.dehydration.epilogue",
+      "bgTag": "beach_day"
+    },
+    {
+      "id": "end_exhaustion",
+      "priority": 100,
+      "category": "death",
+      "trigger": {
+        "op": "or",
+        "predicates": [
+          { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 0 },
+          { "op": "cmp_phase", "cmp": "gte", "value": 3 }
+        ]
+      },
+      "titleKey": "end.exhaustion.title",
+      "epilogueKey": "end.exhaustion.epilogue",
+      "bgTag": "jungle_night"
+    }
+  ],
+  "fallbackEndingId": "end_exhaustion",
+  "archetypes": [
+    {
+      "id": "arch_bold",
+      "titleKey": "arch.bold",
+      "priority": 1,
+      "condition": {
+        "op": "cmp",
+        "target": "axis",
+        "id": "cautious_bold",
+        "cmp": "gte",
+        "value": 10
+      }
+    },
+    {
+      "id": "arch_cautious",
+      "titleKey": "arch.cautious",
+      "priority": 2,
+      "condition": {
+        "op": "cmp",
+        "target": "axis",
+        "id": "cautious_bold",
+        "cmp": "lte",
+        "value": -10
+      }
+    },
+    {
+      "id": "arch_survivor",
+      "titleKey": "arch.survivor",
+      "priority": 10,
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 1 }
+    }
+  ],
+  "globalStorylets": []
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@zerostory/studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:ui": "cd ui && bunx svelte-kit sync && bunx vite build",
+    "check:ui": "cd ui && bunx svelte-kit sync && bunx svelte-check --tsconfig ./tsconfig.json",
+    "dev:ui": "cd ui && bunx vite dev",
+    "start": "bun run server/index.ts"
+  },
+  "dependencies": {
+    "@zerostory/forge": "workspace:*",
+    "@zerostory/harness": "workspace:*",
+    "@zerostory/schema": "workspace:*",
+    "fflate": "^0.8.2"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "^3.0.8",
+    "@sveltejs/kit": "^2.20.0",
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "svelte": "^5.25.0",
+    "svelte-check": "^4.1.6",
+    "vite": "^6.2.0"
+  }
+}

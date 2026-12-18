@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "worldHash": "mini-island-v1",
+  "defaultLocale": "en",
+  "locales": ["en", "th"],
+  "chunkStrategy": "by_day",
+  "initialChunkId": "chunk-1",
+  "allowFreeText": false,
+  "chunks": {
+    "chunk-1": {
+      "chunkId": "chunk-1",
+      "loadTrigger": { "op": "cmp_phase", "cmp": "gte", "value": 1 },
+      "prefetchNext": ["chunk-2"]
+    },
+    "chunk-2": {
+      "chunkId": "chunk-2",
+      "loadTrigger": { "op": "cmp_phase", "cmp": "gte", "value": 2 },
+      "prefetchNext": []
+    }
+  },
+  "assets": {
+    "beach_day": { "path": "assets/beach_day.svg", "width": 1080, "height": 1920 },
+    "jungle_night": { "path": "assets/jungle_night.svg", "width": 1080, "height": 1920 }
+  }
+}

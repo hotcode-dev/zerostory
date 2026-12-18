@@ -1,0 +1,9 @@
+[test]
+coverageThreshold = { line = 0.85, function = 0.85 }
+coveragePathIgnorePatterns = [
+  "**/tests/**",
+  "**/cli.ts",
+  "packages/forge/**",
+  "apps/web/**",
+  "apps/studio/**",
+]

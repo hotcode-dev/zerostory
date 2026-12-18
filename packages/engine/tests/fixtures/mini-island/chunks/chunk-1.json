@@ -1,0 +1,162 @@
+{
+  "chunkId": "chunk-1",
+  "storylets": [
+    {
+      "id": "s1_shore",
+      "chunkId": "chunk-1",
+      "titleKey": "s1_shore.title",
+      "bodyKey": "s1_shore.body",
+      "bgTag": "beach_day",
+      "isBeatCheckpoint": true,
+      "priority": 1,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_search_wreck",
+          "labelKey": "s1_shore.a1.label",
+          "outcomeTextKey": "s1_shore.a1.outcome",
+          "timeCost": 6,
+          "effects": [
+            { "op": "add_item", "item": "flare_gun" },
+            { "op": "set_flag", "flag": "searched_wreck" },
+            { "op": "axis_delta", "axis": "cautious_bold", "delta": 15 },
+            { "op": "add_milestone", "milestoneKey": "m.wreck" }
+          ]
+        },
+        {
+          "id": "a2_rest_shade",
+          "labelKey": "s1_shore.a2.label",
+          "outcomeTextKey": "s1_shore.a2.outcome",
+          "timeCost": 6,
+          "effects": [
+            { "op": "stat_delta", "stat": "health", "delta": 10 },
+            { "op": "stat_delta", "stat": "hydration", "delta": -10 },
+            { "op": "axis_delta", "axis": "cautious_bold", "delta": -15 },
+            { "op": "add_milestone", "milestoneKey": "m.shade" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s2_palms",
+      "chunkId": "chunk-1",
+      "titleKey": "s2_palms.title",
+      "bodyKey": "s2_palms.body",
+      "bgTag": "beach_day",
+      "isBeatCheckpoint": false,
+      "priority": 10,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_climb_palm",
+          "labelKey": "s2_palms.a1.label",
+          "outcomeTextKey": "s2_palms.a1.outcome",
+          "timeCost": 6,
+          "effects": [
+            { "op": "stat_delta", "stat": "hydration", "delta": 15 },
+            { "op": "stat_delta", "stat": "health", "delta": -5 },
+            { "op": "add_milestone", "milestoneKey": "m.coconut" }
+          ]
+        },
+        {
+          "id": "a2_gather_dew",
+          "labelKey": "s2_palms.a2.label",
+          "outcomeTextKey": "s2_palms.a2.outcome",
+          "timeCost": 6,
+          "effects": [{ "op": "stat_delta", "stat": "hydration", "delta": 5 }]
+        }
+      ]
+    },
+    {
+      "id": "s3_tidepool",
+      "chunkId": "chunk-1",
+      "titleKey": "s3_tidepool.title",
+      "bodyKey": "s3_tidepool.body",
+      "bgTag": "beach_day",
+      "isBeatCheckpoint": false,
+      "priority": 10,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_forage_pool",
+          "labelKey": "s3_tidepool.a1.label",
+          "outcomeTextKey": "s3_tidepool.a1.outcome",
+          "timeCost": 6,
+          "effects": [
+            { "op": "stat_delta", "stat": "health", "delta": 10 },
+            { "op": "stat_delta", "stat": "hydration", "delta": -5 }
+          ]
+        },
+        {
+          "id": "a2_search_rocks",
+          "labelKey": "s3_tidepool.a2.label",
+          "outcomeTextKey": "s3_tidepool.a2.outcome",
+          "timeCost": 6,
+          "effects": [
+            { "op": "add_item", "item": "ancient_map" },
+            { "op": "add_milestone", "milestoneKey": "m.map" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s4_driftwood",
+      "chunkId": "chunk-1",
+      "titleKey": "s4_driftwood.title",
+      "bodyKey": "s4_driftwood.body",
+      "bgTag": "beach_day",
+      "isBeatCheckpoint": false,
+      "priority": 10,
+      "weight": 10,
+      "cooldownTurns": 3,
+      "repeatable": false,
+      "actions": [
+        {
+          "id": "a1_build_camp",
+          "labelKey": "s4_driftwood.a1.label",
+          "outcomeTextKey": "s4_driftwood.a1.outcome",
+          "timeCost": 6,
+          "effects": [
+            { "op": "set_flag", "flag": "camp_ready" },
+            { "op": "stat_delta", "stat": "health", "delta": -5 },
+            { "op": "add_milestone", "milestoneKey": "m.camp" }
+          ]
+        },
+        {
+          "id": "a2_save_energy",
+          "labelKey": "s4_driftwood.a2.label",
+          "outcomeTextKey": "s4_driftwood.a2.outcome",
+          "timeCost": 6,
+          "effects": [{ "op": "stat_delta", "stat": "health", "delta": 5 }]
+        }
+      ]
+    },
+    {
+      "id": "s5_horizon",
+      "chunkId": "chunk-1",
+      "titleKey": "s5_horizon.title",
+      "bodyKey": "s5_horizon.body",
+      "bgTag": "beach_day",
+      "isBeatCheckpoint": false,
+      "priority": 20,
+      "weight": 5,
+      "cooldownTurns": 2,
+      "repeatable": true,
+      "actions": [
+        {
+          "id": "a1_scan_sea",
+          "labelKey": "s5_horizon.a1.label",
+          "outcomeTextKey": "s5_horizon.a1.outcome",
+          "timeCost": 6,
+          "effects": [{ "op": "stat_delta", "stat": "hydration", "delta": -10 }]
+        }
+      ]
+    }
+  ]
+}
