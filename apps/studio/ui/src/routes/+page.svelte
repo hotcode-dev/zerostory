@@ -1,149 +1,362 @@
 <script lang="ts">
-import { type ProjectSummary, studioApi } from "$lib/api";
+import { goto } from "$app/navigation";
+import { studioApi } from "$lib/api";
+import Icon from "$lib/components/Icon.svelte";
+import { workspace } from "$lib/stores/workspace.svelte";
 import { onMount } from "svelte";
 
-let projects = $state<ProjectSummary[]>([]);
-let newSlug = $state("");
 let newTitle = $state("");
+let newSlug = $state("");
+let slugTouched = $state(false);
+let creating = $state(false);
 let status = $state("");
 let error = $state("");
 
-async function refresh(): Promise<void> {
-  error = "";
-  try {
-    const res = await studioApi.listProjects();
-    projects = res.projects;
-  } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function handleTitleInput(e: Event): void {
+  const val = (e.currentTarget as HTMLInputElement).value;
+  newTitle = val;
+  if (!slugTouched) {
+    newSlug = slugify(val);
   }
+}
+
+function handleSlugInput(e: Event): void {
+  slugTouched = true;
+  newSlug = (e.currentTarget as HTMLInputElement).value;
 }
 
 async function handleCreate(e: Event): Promise<void> {
   e.preventDefault();
   error = "";
   status = "";
+  const slug = newSlug.trim();
+  const title = newTitle.trim();
+  if (!slug || !title) return;
+
+  creating = true;
   try {
-    await studioApi.createProject(newSlug.trim(), newTitle.trim());
-    status = `Created project "${newSlug.trim()}"`;
-    newSlug = "";
+    await studioApi.createProject(slug, title);
+    status = `Created world "${title}" at worlds/${slug}.`;
     newTitle = "";
-    await refresh();
+    newSlug = "";
+    slugTouched = false;
+    await workspace.refreshProjects();
+    await goto(`/projects/${slug}/recipe`);
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
+  } finally {
+    creating = false;
   }
 }
 
 onMount(() => {
-  void refresh();
+  void workspace.refreshProjects();
 });
 </script>
 
-<h1>Worlds</h1>
+<div class="page">
+  <header class="page-header">
+    <div>
+      <h1>Worlds</h1>
+      <p class="page-desc">
+        Author WorldRecipe specs, run the Forge &amp; Harness pipeline, and export 9:16 mobile builds.
+      </p>
+    </div>
+    <button
+      type="button"
+      class="btn"
+      onclick={() => workspace.refreshProjects()}
+      disabled={workspace.loadingProjects}
+    >
+      <Icon name="refresh" size={14} />
+      <span>Refresh</span>
+    </button>
+  </header>
 
-<form class="create-form" onsubmit={handleCreate}>
-  <input
-    type="text"
-    placeholder="slug (e.g. cyber-metro)"
-    bind:value={newSlug}
-    pattern="^[a-z0-9-]+$"
-    required
-  />
-  <input type="text" placeholder="World Title" bind:value={newTitle} required />
-  <button type="submit">Create World</button>
-</form>
-
-{#if status}<p class="ok">{status}</p>{/if}
-{#if error}<p class="err">{error}</p>{/if}
-
-<div class="grid">
-  {#each projects as project}
-    <article class="card">
-      <h2>{project.title}</h2>
-      <p class="slug">worlds/{project.slug}</p>
-      <div class="badges">
-        <span class:ready={project.hasDist}>{project.hasDist ? "Built" : "Not Built"}</span>
-        <span class:ready={project.hasReport}>{project.hasReport ? "Report Ready" : "No Report"}</span>
+  <section class="panel create-panel" aria-label="Create new world">
+    <form class="create-form" onsubmit={handleCreate}>
+      <div class="field title-field">
+        <label class="field-label" for="new-world-title">World Title</label>
+        <input
+          id="new-world-title"
+          class="input"
+          type="text"
+          placeholder="e.g. Cyber Metro 2099"
+          value={newTitle}
+          oninput={handleTitleInput}
+          required
+        />
       </div>
-      <div class="links">
-        <a href="/projects/{project.slug}/recipe">Recipe</a>
-        <a href="/projects/{project.slug}/run">Run</a>
-        <a href="/projects/{project.slug}/coverage">Coverage</a>
-        <a href="/projects/{project.slug}/preview">Preview &amp; Export</a>
+
+      <div class="field slug-field">
+        <label class="field-label" for="new-world-slug">Directory Slug</label>
+        <input
+          id="new-world-slug"
+          class="input mono"
+          type="text"
+          placeholder="cyber-metro-2099"
+          value={newSlug}
+          oninput={handleSlugInput}
+          pattern="^[a-z0-9-]+$"
+          title="Lowercase letters, numbers, and hyphens only"
+          required
+        />
       </div>
-    </article>
-  {:else}
-    <p class="muted">No worlds found yet. Create one above.</p>
-  {/each}
+
+      <div class="create-action">
+        <button type="submit" class="btn btn-primary" disabled={creating}>
+          <Icon name="plus" size={15} />
+          <span>{creating ? "Creating..." : "Create World"}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+
+  {#if status}
+    <div class="banner banner-success" role="status">
+      <span>{status}</span>
+    </div>
+  {/if}
+
+  {#if error || workspace.projectsError}
+    <div class="banner banner-danger" role="alert">
+      <span>{error || workspace.projectsError}</span>
+    </div>
+  {/if}
+
+  <section class="panel" aria-label="World inventory">
+    <div class="panel-header">
+      <h2>Local Workspace</h2>
+      <span class="inventory-count tabular">
+        {workspace.projects.length} {workspace.projects.length === 1 ? "world" : "worlds"}
+      </span>
+    </div>
+
+    {#if workspace.loadingProjects && workspace.projects.length === 0}
+      <div class="skeleton-list">
+        <div class="skeleton" style="height: 58px;"></div>
+        <div class="skeleton" style="height: 58px;"></div>
+      </div>
+    {:else if workspace.projects.length === 0}
+      <div class="empty-state">
+        <Icon name="worlds" size={28} />
+        <h3>No worlds in this workspace yet</h3>
+        <p>
+          Create a world above to scaffold a starter <code class="mono">recipe.json</code> and open
+          the Recipe editor.
+        </p>
+      </div>
+    {:else}
+      <div class="world-list">
+        {#each workspace.projects as project}
+          <article class="world-row">
+            <div class="world-meta">
+              <a class="world-title" href="/projects/{project.slug}/recipe">
+                {project.title}
+              </a>
+              <div class="world-path mono">worlds/{project.slug}</div>
+            </div>
+
+            <div class="world-status">
+              <span class="badge" class:badge-success={project.hasDist}>
+                {project.hasDist ? "Built" : "Unbuilt"}
+              </span>
+              <span class="badge" class:badge-success={project.hasReport}>
+                {project.hasReport ? "Report Ready" : "No Report"}
+              </span>
+            </div>
+
+            <nav class="world-actions" aria-label="Stages for {project.title}">
+              <a class="btn btn-sm" href="/projects/{project.slug}/recipe">
+                <Icon name="recipe" size={13} />
+                <span>Recipe</span>
+              </a>
+              <a class="btn btn-sm" href="/projects/{project.slug}/run">
+                <Icon name="play" size={13} />
+                <span>Run</span>
+              </a>
+              <a class="btn btn-sm" href="/projects/{project.slug}/coverage">
+                <Icon name="coverage" size={13} />
+                <span>Coverage</span>
+              </a>
+              <a class="btn btn-sm btn-primary" href="/projects/{project.slug}/preview">
+                <Icon name="phone" size={13} />
+                <span>Preview</span>
+              </a>
+            </nav>
+          </article>
+        {/each}
+      </div>
+    {/if}
+  </section>
 </div>
 
 <style>
-  .create-form {
+  .page {
+    padding: 28px 32px 48px;
+    max-width: 1120px;
+    width: 100%;
     display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-    margin-bottom: 20px;
+    flex-direction: column;
+    gap: 20px;
   }
-  input {
-    background: #1c2541;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    color: #f8fafc;
-    padding: 8px 12px;
-    border-radius: 8px;
-    font: inherit;
-  }
-  button {
-    background: #f4a261;
-    color: #0b132b;
-    border: none;
-    padding: 8px 16px;
-    border-radius: 8px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+
+  .page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
     gap: 16px;
-  }
-  .card {
-    background: #1c2541;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 12px;
-    padding: 16px;
-  }
-  .slug {
-    color: #94a3b8;
-    font-size: 0.85rem;
-    margin: 4px 0 10px;
-  }
-  .badges {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 12px;
-    font-size: 0.78rem;
-  }
-  .badges span {
-    background: rgba(255, 255, 255, 0.08);
-    padding: 2px 8px;
-    border-radius: 99px;
-    color: #cbd5e1;
-  }
-  .badges span.ready {
-    background: rgba(91, 192, 190, 0.2);
-    color: #5bc0be;
-  }
-  .links {
-    display: flex;
-    gap: 12px;
     flex-wrap: wrap;
   }
-  .links a {
-    color: #f4a261;
-    text-decoration: none;
-    font-weight: 600;
-    font-size: 0.88rem;
+
+  .page-header h1 {
+    font-size: 1.6rem;
+    font-weight: 700;
   }
-  .ok { color: #5bc0be; }
-  .err { color: #ffb4a2; }
-  .muted { color: #94a3b8; }
+
+  .page-desc {
+    margin: 4px 0 0;
+    color: var(--ink-muted);
+    font-size: 13.5px;
+    max-width: 65ch;
+  }
+
+  .create-panel {
+    padding: 16px 18px;
+  }
+
+  .create-form {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr auto;
+    gap: 12px;
+    align-items: end;
+  }
+
+  .create-action {
+    display: flex;
+  }
+
+  .inventory-count {
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+
+  .skeleton-list {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .empty-state {
+    padding: 44px 24px;
+    text-align: center;
+    color: var(--ink-muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .empty-state h3 {
+    font-size: 15px;
+    color: var(--ink-primary);
+    margin-top: 4px;
+  }
+
+  .empty-state p {
+    margin: 0;
+    max-width: 44ch;
+    font-size: 13.5px;
+  }
+
+  .world-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .world-row {
+    display: grid;
+    grid-template-columns: minmax(200px, 1.4fr) auto auto;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-subtle);
+    transition: background var(--dur-fast) var(--ease-out);
+  }
+
+  .world-row:last-child {
+    border-bottom: none;
+  }
+
+  .world-row:hover {
+    background: var(--bg-ground);
+  }
+
+  .world-meta {
+    min-width: 0;
+  }
+
+  .world-title {
+    display: inline-block;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink-primary);
+    text-decoration: none;
+  }
+
+  .world-title:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+
+  .world-path {
+    font-size: 12px;
+    color: var(--ink-muted);
+    margin-top: 2px;
+  }
+
+  .world-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .world-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  @media (max-width: 960px) {
+    .world-row {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .page {
+      padding: 18px 16px 36px;
+    }
+
+    .create-form {
+      grid-template-columns: 1fr;
+    }
+
+    .create-action .btn {
+      width: 100%;
+    }
+  }
 </style>

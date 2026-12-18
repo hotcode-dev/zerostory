@@ -1,86 +1,186 @@
 <script lang="ts">
 import { page } from "$app/state";
+import Icon from "$lib/components/Icon.svelte";
+import WorldMeridian from "$lib/components/WorldMeridian.svelte";
+import { workspace } from "$lib/stores/workspace.svelte";
 
 const slug = $derived(page.params.slug ?? "");
+const project = $derived(workspace.findProject(slug));
+
 let viewport = $state<"360x640" | "390x844">("390x844");
 let lang = $state<"en" | "th">("en");
+let reloadKey = $state(0);
+let forceShowPreview = $state(false);
 
 const dims = $derived(viewport === "360x640" ? { w: 360, h: 640 } : { w: 390, h: 844 });
+const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !project?.hasDist);
 </script>
 
-<div class="header">
-  <h1>9:16 Preview &amp; Export: {slug}</h1>
-  <a class="export-btn" href="/api/projects/{slug}/export" download="{slug}.zip">
-    Download Static .zip Bundle
-  </a>
-</div>
+<WorldMeridian
+  {slug}
+  activeStage="preview"
+  subtitle="Static 9:16 mobile runtime &amp; bundle export"
+>
+  {#snippet actions()}
+    <div class="segmented" role="group" aria-label="Viewport size">
+      <button
+        type="button"
+        class:active={viewport === "360x640"}
+        onclick={() => (viewport = "360x640")}
+      >
+        360×640
+      </button>
+      <button
+        type="button"
+        class:active={viewport === "390x844"}
+        onclick={() => (viewport = "390x844")}
+      >
+        390×844
+      </button>
+    </div>
 
-<div class="toolbar">
-  <button type="button" class:active={viewport === "360x640"} onclick={() => (viewport = "360x640")}>
-    360×640
-  </button>
-  <button type="button" class:active={viewport === "390x844"} onclick={() => (viewport = "390x844")}>
-    390×844
-  </button>
-  <button type="button" class:active={lang === "en"} onclick={() => (lang = "en")}>EN</button>
-  <button type="button" class:active={lang === "th"} onclick={() => (lang = "th")}>TH</button>
-</div>
+    <div class="segmented" role="group" aria-label="Preview language">
+      <button type="button" class:active={lang === "en"} onclick={() => (lang = "en")}>EN</button>
+      <button type="button" class:active={lang === "th"} onclick={() => (lang = "th")}>TH</button>
+    </div>
 
-<div class="stage">
-  <iframe
-    title="ZeroStory 9:16 Game Preview"
-    src="/api/projects/{slug}/preview/index.html?lang={lang}"
-    width={dims.w}
-    height={dims.h}
-    class="phone-frame"
-  ></iframe>
+    <button type="button" class="btn" onclick={() => reloadKey++} title="Reload preview iframe">
+      <Icon name="refresh" size={14} />
+      <span>Restart</span>
+    </button>
+
+    <a
+      class="btn btn-primary"
+      href="/api/projects/{slug}/export"
+      download="{slug}.zip"
+    >
+      <Icon name="download" size={14} />
+      <span>Export .zip</span>
+    </a>
+  {/snippet}
+</WorldMeridian>
+
+<div class="page">
+  {#if showEmptyState}
+    <section class="panel empty-panel">
+      <Icon name="phone" size={30} />
+      <h2>No built bundle available yet</h2>
+      <p>
+        Run the Forge &amp; Harness pipeline for <code class="mono">{slug}</code> to compile
+        <code class="mono">worlds/{slug}/dist/</code> before previewing or exporting.
+      </p>
+      <div class="empty-actions">
+        <a class="btn btn-primary" href="/projects/{slug}/run">
+          <Icon name="play" size={14} />
+          <span>Go to Forge Run</span>
+        </a>
+        <button type="button" class="btn" onclick={() => (forceShowPreview = true)}>
+          <span>Try Loading Preview</span>
+        </button>
+      </div>
+    </section>
+  {:else}
+    <div class="stage-wrap">
+      <div class="device-shell">
+        <div class="device-meta mono tabular">
+          <span>{dims.w}×{dims.h}</span>
+          <span>·</span>
+          <span>?lang={lang}</span>
+        </div>
+        {#key `${slug}-${lang}-${reloadKey}`}
+          <iframe
+            title="ZeroStory 9:16 Game Preview"
+            src="/api/projects/{slug}/preview/index.html?lang={lang}"
+            width={dims.w}
+            height={dims.h}
+            class="phone-frame"
+          ></iframe>
+        {/key}
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
-  .header {
+  .page {
+    padding: 20px 28px 40px;
+    flex: 1;
     display: flex;
-    justify-content: space-between;
+    flex-direction: column;
     align-items: center;
-    margin-bottom: 14px;
-    flex-wrap: wrap;
-    gap: 10px;
   }
-  .export-btn {
-    background: #f4a261;
-    color: #0b132b;
-    padding: 9px 16px;
-    border-radius: 8px;
-    text-decoration: none;
-    font-weight: 700;
-  }
-  .toolbar {
+
+  .empty-panel {
+    max-width: 560px;
+    margin: 36px auto;
+    padding: 36px 28px;
+    text-align: center;
     display: flex;
-    gap: 8px;
-    margin-bottom: 16px;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    color: var(--ink-muted);
   }
-  button {
-    background: #1c2541;
-    color: #f8fafc;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    padding: 6px 14px;
-    border-radius: 8px;
-    font-weight: 600;
-    cursor: pointer;
+
+  .empty-panel h2 {
+    font-size: 1.15rem;
+    color: var(--ink-primary);
   }
-  button.active {
-    background: #5bc0be;
-    color: #0b132b;
-    border-color: #5bc0be;
+
+  .empty-panel p {
+    margin: 0;
+    font-size: 13.5px;
+    max-width: 48ch;
   }
-  .stage {
+
+  .empty-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .stage-wrap {
+    width: 100%;
     display: flex;
     justify-content: center;
-    padding: 12px;
+    padding: 8px 0 16px;
   }
+
+  .device-shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+  }
+
+  .device-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+
   .phone-frame {
-    border: 8px solid #1c2541;
-    border-radius: 24px;
+    max-width: 100%;
+    border: 10px solid var(--rail-bg);
+    border-radius: 28px;
     background: #0b132b;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 22px 50px rgba(24, 38, 46, 0.22);
+    display: block;
+  }
+
+  @media (max-width: 720px) {
+    .page {
+      padding: 16px 12px 32px;
+    }
+
+    .phone-frame {
+      border-width: 6px;
+      border-radius: 20px;
+    }
   }
 </style>

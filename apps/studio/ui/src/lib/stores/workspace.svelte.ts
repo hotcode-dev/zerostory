@@ -1,0 +1,47 @@
+import { type ProjectSummary, studioApi } from "$lib/api";
+
+class WorkspaceStore {
+  projects = $state<ProjectSummary[]>([]);
+  loadingProjects = $state(true);
+  projectsError = $state("");
+
+  providerModel = $state("");
+  providerBaseUrl = $state("");
+  hasApiKey = $state(false);
+  loadedSettings = $state(false);
+
+  async refreshProjects(): Promise<void> {
+    this.loadingProjects = true;
+    this.projectsError = "";
+    try {
+      const res = await studioApi.listProjects();
+      this.projects = res.projects;
+    } catch (err) {
+      this.projectsError = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.loadingProjects = false;
+    }
+  }
+
+  async refreshSettings(): Promise<void> {
+    try {
+      const res = await studioApi.getSettings();
+      this.providerModel = res.config.model;
+      this.providerBaseUrl = res.config.baseUrl;
+      this.hasApiKey = res.hasApiKey;
+      this.loadedSettings = true;
+    } catch {
+      // Keep rail status quiet if settings haven't loaded
+    }
+  }
+
+  async refreshAll(): Promise<void> {
+    await Promise.all([this.refreshProjects(), this.refreshSettings()]);
+  }
+
+  findProject(slug: string): ProjectSummary | undefined {
+    return this.projects.find((p) => p.slug === slug);
+  }
+}
+
+export const workspace = new WorkspaceStore();

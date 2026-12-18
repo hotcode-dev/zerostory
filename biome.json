@@ -13,6 +13,7 @@
       ".svelte-kit",
       "apps/studio/ui/build",
       ".zerostory-cache",
+      ".impeccable",
       "playwright-report",
       "test-results"
     ]

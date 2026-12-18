@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1440" />
+<title>Concourse Wayfinding Workbench — ZeroStory Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #F6F7F5; color: #141517; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .shell { display: grid; grid-template-columns: 240px 1fr; height: 900px; }
+  .rail { background: #141517; color: #F6F7F5; padding: 22px 16px; display: flex; flex-direction: column; gap: 20px; }
+  .brand { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+  .badge { background: #F2C900; color: #141517; font-size: 11px; font-weight: 900; padding: 3px 6px; border-radius: 3px; }
+  .nav { display: flex; flex-direction: column; gap: 4px; }
+  .nav-a { padding: 10px 12px; border-radius: 5px; font-size: 13.5px; color: #B4B8BF; font-weight: 500; }
+  .nav-a.on { background: #26292E; color: #FFFFFF; font-weight: 700; }
+  .main { display: flex; flex-direction: column; }
+  .wayband { background: #F2C900; color: #141517; padding: 14px 32px; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #141517; }
+  .wayband h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+  .steps { display: flex; gap: 8px; }
+  .step { padding: 7px 14px; border-radius: 4px; font-size: 13px; font-weight: 700; background: rgba(20,21,23,0.1); }
+  .step.on { background: #141517; color: #F2C900; }
+  .work { padding: 28px 32px; display: grid; grid-template-columns: 1.4fr 1fr; gap: 24px; flex: 1; }
+  .card { background: #FFFFFF; border: 1px solid #D8DCD6; border-radius: 8px; padding: 22px; display: flex; flex-direction: column; gap: 16px; }
+  .card h2 { font-size: 15px; font-weight: 800; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .kpi { background: #F6F7F5; border: 1px solid #E2E5E0; border-radius: 6px; padding: 14px; }
+  .kpi b { font-size: 24px; font-variant-numeric: tabular-nums; display: block; }
+  .kpi span { font-size: 12px; color: #555B63; }
+  .stream { background: #141517; color: #E5E7EB; border-radius: 6px; padding: 14px; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.7; flex: 1; }
+  .btn { display: inline-block; padding: 9px 16px; border-radius: 5px; background: #141517; color: #F2C900; font-weight: 700; font-size: 13px; }
+  .ok { color: #34D399; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand"><span class="badge">ZS</span> ZeroStory</div>
+    <nav class="nav">
+      <div class="nav-a">All Worlds</div>
+      <div class="nav-a on">island-7-days</div>
+      <div class="nav-a">cyber-metro</div>
+      <div class="nav-a">Provider Settings</div>
+    </nav>
+  </aside>
+  <div class="main">
+    <header class="wayband">
+      <h1>island-7-days · Forge Run</h1>
+      <div class="steps">
+        <span class="step">1 Recipe</span>
+        <span class="step on">2 Run →</span>
+        <span class="step">3 Coverage</span>
+        <span class="step">4 Preview</span>
+      </div>
+    </header>
+    <section class="work">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h2>Live Pipeline Run</h2>
+          <span class="btn">Start Forge + Harness</span>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><b>84.2</b><span>Tokens / sec</span></div>
+          <div class="kpi"><b>58 / 2</b><span>Inner Gate P/R</span></div>
+          <div class="kpi"><b>48.5%</b><span>MC Win Rate</span></div>
+        </div>
+        <div class="stream">
+          <div><span class="ok">●</span> WS Live · qwen4-35B-A3B</div>
+          <div>stage_start: storylets (60 target)</div>
+          <div>inner_gate: day_1_shore_wreck PASS</div>
+          <div>monte_carlo: winRate=48.5% maxEnding=22.0%</div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Ready Artifacts</h2>
+        <div class="kpi"><b>Built</b><span>worlds/island-7-days/dist</span></div>
+        <div class="kpi"><b>Report Ready</b><span>Coverage Heatmap &amp; Matrix</span></div>
+        <div class="kpi"><b>EN + TH</b><span>360×640 &amp; 390×844 Verified</span></div>
+      </div>
+    </section>
+  </div>
+</div>
+</body>
+</html>

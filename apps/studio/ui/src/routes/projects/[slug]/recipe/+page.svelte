@@ -1,122 +1,994 @@
 <script lang="ts">
 import { page } from "$app/state";
 import { studioApi } from "$lib/api";
-import { type WorldRecipe, WorldRecipeSchema } from "@zerostory/schema";
-import { onMount } from "svelte";
+import Icon from "$lib/components/Icon.svelte";
+import WorldMeridian from "$lib/components/WorldMeridian.svelte";
+import { workspace } from "$lib/stores/workspace.svelte";
+import {
+  type ChunkStrategy,
+  type RecipeStat,
+  type WorldRecipe,
+  WorldRecipeSchema,
+} from "@zerostory/schema";
 
 const slug = $derived(page.params.slug ?? "");
+const CHUNK_STRATEGIES: ChunkStrategy[] = ["by_day", "by_chapter", "by_region", "by_phase"];
+
+let mode = $state<"form" | "json">("form");
+let loading = $state(true);
+let saving = $state(false);
+let dirty = $state(false);
+let recipe = $state<WorldRecipe | null>(null);
 let recipeJson = $state("");
-let validationError = $state("");
+let validationIssues = $state<string[]>([]);
+let loadError = $state("");
 let status = $state("");
 
-onMount(async () => {
-  try {
-    const recipe = await studioApi.getRecipe(slug);
-    recipeJson = JSON.stringify(recipe, null, 2);
-  } catch (err) {
-    validationError = err instanceof Error ? err.message : String(err);
-  }
+const isValid = $derived(validationIssues.length === 0 && recipe !== null);
+const totalTicks = $derived(recipe ? recipe.maxPhase * recipe.ticksPerPhase : 0);
+
+$effect(() => {
+  const currentSlug = slug;
+  if (!currentSlug) return;
+  let cancelled = false;
+  loading = true;
+  loadError = "";
+  status = "";
+  dirty = false;
+
+  void studioApi
+    .getRecipe(currentSlug)
+    .then((loaded) => {
+      if (cancelled) return;
+      recipe = loaded;
+      recipeJson = JSON.stringify(loaded, null, 2);
+      validateObject(loaded);
+    })
+    .catch((err) => {
+      if (cancelled) return;
+      loadError = err instanceof Error ? err.message : String(err);
+    })
+    .finally(() => {
+      if (!cancelled) loading = false;
+    });
+
+  return () => {
+    cancelled = true;
+  };
 });
 
-function validateLive(): WorldRecipe | null {
-  try {
-    const parsed = JSON.parse(recipeJson);
-    const res = WorldRecipeSchema.safeParse(parsed);
-    if (!res.success) {
-      validationError = res.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("\n");
-      return null;
-    }
-    validationError = "";
-    return res.data;
-  } catch (err) {
-    validationError = err instanceof Error ? err.message : String(err);
+function validateObject(candidate: unknown): WorldRecipe | null {
+  const res = WorldRecipeSchema.safeParse(candidate);
+  if (!res.success) {
+    validationIssues = res.error.issues.map(
+      (i) => `${i.path.length > 0 ? i.path.join(".") : "recipe"}: ${i.message}`,
+    );
     return null;
   }
+  validationIssues = [];
+  return res.data;
+}
+
+function syncFromForm(): void {
+  if (!recipe) return;
+  dirty = true;
+  status = "";
+  recipeJson = JSON.stringify(recipe, null, 2);
+  validateObject(recipe);
+}
+
+function handleJsonInput(): void {
+  dirty = true;
+  status = "";
+  try {
+    const parsed = JSON.parse(recipeJson) as unknown;
+    const valid = validateObject(parsed);
+    if (valid) {
+      recipe = valid;
+    }
+  } catch (err) {
+    validationIssues = [err instanceof Error ? err.message : String(err)];
+  }
+}
+
+function formatJson(): void {
+  try {
+    const parsed = JSON.parse(recipeJson);
+    recipeJson = JSON.stringify(parsed, null, 2);
+    handleJsonInput();
+  } catch (err) {
+    validationIssues = [err instanceof Error ? err.message : String(err)];
+  }
+}
+
+function switchMode(next: "form" | "json"): void {
+  if (next === mode) return;
+  if (next === "json" && recipe) {
+    recipeJson = JSON.stringify(recipe, null, 2);
+  }
+  mode = next;
+}
+
+function toggleLocale(loc: string): void {
+  if (!recipe) return;
+  if (recipe.locales.includes(loc)) {
+    if (recipe.locales.length <= 1) return;
+    recipe.locales = recipe.locales.filter((l) => l !== loc);
+  } else {
+    recipe.locales = [...recipe.locales, loc];
+  }
+  syncFromForm();
+}
+
+function addStat(kind: "stats" | "axes"): void {
+  if (!recipe) return;
+  const nextIndex = recipe[kind].length + 1;
+  const item: RecipeStat =
+    kind === "stats"
+      ? { id: `stat_${nextIndex}`, labelEn: `Stat ${nextIndex}`, initial: 60, min: 0, max: 100 }
+      : { id: `axis_${nextIndex}`, labelEn: `Axis ${nextIndex}`, initial: 0, min: -100, max: 100 };
+  recipe[kind] = [...recipe[kind], item];
+  syncFromForm();
+}
+
+function removeStat(kind: "stats" | "axes", index: number): void {
+  if (!recipe) return;
+  if (kind === "stats" && recipe.stats.length <= 1) return;
+  recipe[kind] = recipe[kind].filter((_, i) => i !== index);
+  syncFromForm();
+}
+
+function statPercent(stat: RecipeStat): number {
+  const span = stat.max - stat.min;
+  if (span <= 0) return 0;
+  return Math.max(0, Math.min(100, ((stat.initial - stat.min) / span) * 100));
+}
+
+function addPaletteColor(): void {
+  if (!recipe) return;
+  recipe.svgPalette = [...recipe.svgPalette, "#2A9D8F"];
+  syncFromForm();
+}
+
+function removePaletteColor(index: number): void {
+  if (!recipe || recipe.svgPalette.length <= 1) return;
+  recipe.svgPalette = recipe.svgPalette.filter((_, i) => i !== index);
+  syncFromForm();
+}
+
+function addExemplar(kind: "enExemplars" | "thExemplars"): void {
+  if (!recipe) return;
+  recipe[kind] = [...recipe[kind], ""];
+  syncFromForm();
+}
+
+function removeExemplar(kind: "enExemplars" | "thExemplars", index: number): void {
+  if (!recipe) return;
+  if (kind === "enExemplars" && recipe.enExemplars.length <= 1) return;
+  recipe[kind] = recipe[kind].filter((_, i) => i !== index);
+  syncFromForm();
 }
 
 async function save(): Promise<void> {
   status = "";
-  const valid = validateLive();
+  let candidate: unknown = recipe;
+  if (mode === "json") {
+    try {
+      candidate = JSON.parse(recipeJson);
+    } catch (err) {
+      validationIssues = [err instanceof Error ? err.message : String(err)];
+      return;
+    }
+  }
+  const valid = validateObject(candidate);
   if (!valid) return;
+
+  saving = true;
   try {
-    await studioApi.saveRecipe(slug, valid);
-    status = "Recipe saved and validated.";
+    const saved = await studioApi.saveRecipe(slug, valid);
+    recipe = saved;
+    recipeJson = JSON.stringify(saved, null, 2);
+    dirty = false;
+    status = "Recipe validated and saved to recipe.json.";
+    await workspace.refreshProjects();
   } catch (err) {
-    validationError = err instanceof Error ? err.message : String(err);
+    validationIssues = [err instanceof Error ? err.message : String(err)];
+  } finally {
+    saving = false;
   }
 }
 </script>
 
-<div class="header">
-  <h1>World Recipe: {slug}</h1>
-  <div class="subnav">
-    <a href="/projects/{slug}/run">Run Build →</a>
-    <a href="/projects/{slug}/coverage">Coverage</a>
-    <a href="/projects/{slug}/preview">Preview</a>
-  </div>
+<WorldMeridian {slug} activeStage="recipe" subtitle="worlds/{slug}/recipe.json">
+  {#snippet actions()}
+    <div class="segmented" role="tablist" aria-label="Editor mode">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === "form"}
+        class:active={mode === "form"}
+        onclick={() => switchMode("form")}
+      >
+        <Icon name="sliders" size={13} />
+        <span>Structured Form</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === "json"}
+        class:active={mode === "json"}
+        onclick={() => switchMode("json")}
+      >
+        <Icon name="code" size={13} />
+        <span>Raw JSON</span>
+      </button>
+    </div>
+
+    <button
+      type="button"
+      class="btn btn-primary"
+      onclick={save}
+      disabled={saving || !isValid || loading}
+    >
+      <Icon name="check" size={14} />
+      <span>{saving ? "Saving..." : dirty ? "Save Changes" : "Save Recipe"}</span>
+    </button>
+  {/snippet}
+</WorldMeridian>
+
+<div class="page">
+  {#if loadError}
+    <div class="banner banner-danger" role="alert">
+      <span>Failed to load recipe: {loadError}</span>
+    </div>
+  {:else if loading || !recipe}
+    <div class="skeleton-grid">
+      <div class="skeleton" style="height: 240px;"></div>
+      <div class="skeleton" style="height: 240px;"></div>
+    </div>
+  {:else}
+    {#if status}
+      <div class="banner banner-success" role="status">
+        <span>{status}</span>
+        <a class="btn btn-sm" href="/projects/{slug}/run">
+          <Icon name="play" size={13} />
+          <span>Run Build</span>
+        </a>
+      </div>
+    {/if}
+
+    {#if validationIssues.length > 0}
+      <div class="banner banner-danger" role="alert">
+        <div>
+          <strong>WorldRecipeSchema validation failed ({validationIssues.length})</strong>
+          <ul class="issue-list mono">
+            {#each validationIssues as issue}
+              <li>{issue}</li>
+            {/each}
+          </ul>
+        </div>
+      </div>
+    {:else}
+      <div class="schema-bar">
+        <span class="schema-ok">
+          <Icon name="check" size={14} />
+          <span>WorldRecipeSchema valid</span>
+        </span>
+        <div class="schema-meta mono tabular">
+          <span>{recipe.locales.join(" + ").toUpperCase()}</span>
+          <span>·</span>
+          <span>{recipe.chunkStrategy}</span>
+          <span>·</span>
+          <span>{totalTicks} total ticks</span>
+          {#if dirty}
+            <span class="badge badge-warning">Unsaved</span>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if mode === "form"}
+      <div class="recipe-grid">
+        <div class="col-main">
+          <section class="panel">
+            <div class="panel-header">
+              <h2>World Identity &amp; Premise</h2>
+            </div>
+            <div class="panel-body stack">
+              <div class="two-col">
+                <div class="field">
+                  <label class="field-label" for="r-title">World Title</label>
+                  <input
+                    id="r-title"
+                    class="input"
+                    type="text"
+                    bind:value={recipe.title}
+                    oninput={syncFromForm}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-strategy">Chunk Strategy</label>
+                  <select
+                    id="r-strategy"
+                    class="select mono"
+                    bind:value={recipe.chunkStrategy}
+                    onchange={syncFromForm}
+                  >
+                    {#each CHUNK_STRATEGIES as strat}
+                      <option value={strat}>{strat}</option>
+                    {/each}
+                  </select>
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="r-theme">Theme Prompt</label>
+                <textarea
+                  id="r-theme"
+                  class="textarea"
+                  rows="3"
+                  bind:value={recipe.themePrompt}
+                  oninput={syncFromForm}
+                ></textarea>
+              </div>
+
+              <div class="field">
+                <span class="field-label">Target Locales</span>
+                <div class="locale-row">
+                  {#each ["en", "th"] as loc}
+                    <label class="locale-chip" class:active={recipe.locales.includes(loc)}>
+                      <input
+                        type="checkbox"
+                        checked={recipe.locales.includes(loc)}
+                        onchange={() => toggleLocale(loc)}
+                      />
+                      <span class="mono">{loc.toUpperCase()}</span>
+                      <span class="locale-name">{loc === "en" ? "English" : "Thai"}</span>
+                    </label>
+                  {/each}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Pacing &amp; Harness Budgets</h2>
+              <span class="budget-pill mono tabular">{totalTicks} ticks total</span>
+            </div>
+            <div class="panel-body stack">
+              <div class="four-col">
+                <div class="field">
+                  <label class="field-label" for="r-phases">Max Phases</label>
+                  <input
+                    id="r-phases"
+                    class="input mono tabular"
+                    type="number"
+                    min="1"
+                    bind:value={recipe.maxPhase}
+                    oninput={syncFromForm}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-ticks">Ticks / Phase</label>
+                  <input
+                    id="r-ticks"
+                    class="input mono tabular"
+                    type="number"
+                    min="1"
+                    bind:value={recipe.ticksPerPhase}
+                    oninput={syncFromForm}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-storylets">Target Storylets</label>
+                  <input
+                    id="r-storylets"
+                    class="input mono tabular"
+                    type="number"
+                    min="1"
+                    bind:value={recipe.targetStorylets}
+                    oninput={syncFromForm}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-endings">Target Endings</label>
+                  <input
+                    id="r-endings"
+                    class="input mono tabular"
+                    type="number"
+                    min="1"
+                    bind:value={recipe.targetEndings}
+                    oninput={syncFromForm}
+                  />
+                </div>
+              </div>
+
+              <div class="three-col">
+                <div class="field">
+                  <label class="field-label" for="r-win-min">Win Rate Min (0–1)</label>
+                  <input
+                    id="r-win-min"
+                    class="input mono tabular"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    bind:value={recipe.winRateBand.min}
+                    oninput={syncFromForm}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-win-max">Win Rate Max (0–1)</label>
+                  <input
+                    id="r-win-max"
+                    class="input mono tabular"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    bind:value={recipe.winRateBand.max}
+                    oninput={syncFromForm}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-max-share">Max Ending Share (0–1)</label>
+                  <input
+                    id="r-max-share"
+                    class="input mono tabular"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    bind:value={recipe.maxEndingShare}
+                    oninput={syncFromForm}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Survival Stats</h2>
+              <button type="button" class="btn btn-sm" onclick={() => addStat("stats")}>
+                <Icon name="plus" size={13} />
+                <span>Add Stat</span>
+              </button>
+            </div>
+            <div class="panel-body stack">
+              {#each recipe.stats as stat, i}
+                <div class="stat-editor">
+                  <div class="stat-inputs">
+                    <input
+                      class="input mono"
+                      aria-label="Stat ID"
+                      placeholder="id"
+                      bind:value={stat.id}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input"
+                      aria-label="Stat English label"
+                      placeholder="Label"
+                      bind:value={stat.labelEn}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input mono tabular"
+                      type="number"
+                      aria-label="Minimum"
+                      bind:value={stat.min}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input mono tabular"
+                      type="number"
+                      aria-label="Initial"
+                      bind:value={stat.initial}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input mono tabular"
+                      type="number"
+                      aria-label="Maximum"
+                      bind:value={stat.max}
+                      oninput={syncFromForm}
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      aria-label="Remove stat {stat.labelEn}"
+                      disabled={recipe.stats.length <= 1}
+                      onclick={() => removeStat("stats", i)}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                  <div class="stat-preview">
+                    <span class="mono tabular">{stat.min}</span>
+                    <div class="range-track">
+                      <div class="range-fill" style="width: {statPercent(stat)}%"></div>
+                    </div>
+                    <span class="mono tabular">init {stat.initial} / {stat.max}</span>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Personality Axes</h2>
+              <button type="button" class="btn btn-sm" onclick={() => addStat("axes")}>
+                <Icon name="plus" size={13} />
+                <span>Add Axis</span>
+              </button>
+            </div>
+            <div class="panel-body stack">
+              {#each recipe.axes as axis, i}
+                <div class="stat-editor">
+                  <div class="stat-inputs">
+                    <input
+                      class="input mono"
+                      aria-label="Axis ID"
+                      placeholder="id"
+                      bind:value={axis.id}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input"
+                      aria-label="Axis English label"
+                      placeholder="Label"
+                      bind:value={axis.labelEn}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input mono tabular"
+                      type="number"
+                      aria-label="Minimum"
+                      bind:value={axis.min}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input mono tabular"
+                      type="number"
+                      aria-label="Initial"
+                      bind:value={axis.initial}
+                      oninput={syncFromForm}
+                    />
+                    <input
+                      class="input mono tabular"
+                      type="number"
+                      aria-label="Maximum"
+                      bind:value={axis.max}
+                      oninput={syncFromForm}
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      aria-label="Remove axis {axis.labelEn}"
+                      onclick={() => removeStat("axes", i)}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                  <div class="stat-preview">
+                    <span class="mono tabular">{axis.min}</span>
+                    <div class="range-track">
+                      <div class="range-fill axis" style="width: {statPercent(axis)}%"></div>
+                    </div>
+                    <span class="mono tabular">init {axis.initial} / {axis.max}</span>
+                  </div>
+                </div>
+              {:else}
+                <p class="empty-inline">No personality axes configured. Add one to track player tendencies.</p>
+              {/each}
+            </div>
+          </section>
+        </div>
+
+        <aside class="col-side">
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Locked SVG Scene Palette</h2>
+              <button type="button" class="btn btn-sm" onclick={addPaletteColor}>
+                <Icon name="plus" size={13} />
+                <span>Color</span>
+              </button>
+            </div>
+            <div class="panel-body stack">
+              <div class="palette-strip" aria-hidden="true">
+                {#each recipe.svgPalette as hex}
+                  <div class="strip-cell" style="background: {hex}"></div>
+                {/each}
+              </div>
+
+              <div class="swatch-list">
+                {#each recipe.svgPalette as hex, i}
+                  <div class="swatch-row">
+                    <input
+                      type="color"
+                      class="color-well"
+                      aria-label="Color picker {i + 1}"
+                      value={/^#[0-9a-fA-F]{6}$/.test(hex) ? hex : "#18262e"}
+                      oninput={(e) => {
+                        if (!recipe) return;
+                        recipe.svgPalette[i] = (e.currentTarget as HTMLInputElement).value.toUpperCase();
+                        syncFromForm();
+                      }}
+                    />
+                    <input
+                      type="text"
+                      class="input mono"
+                      aria-label="Hex color {i + 1}"
+                      bind:value={recipe.svgPalette[i]}
+                      oninput={syncFromForm}
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      aria-label="Remove color {hex}"
+                      disabled={recipe.svgPalette.length <= 1}
+                      onclick={() => removePaletteColor(i)}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>English Exemplars</h2>
+              <button type="button" class="btn btn-sm" onclick={() => addExemplar("enExemplars")}>
+                <Icon name="plus" size={13} />
+                <span>Line</span>
+              </button>
+            </div>
+            <div class="panel-body stack">
+              {#each recipe.enExemplars as _, i}
+                <div class="exemplar-row">
+                  <textarea
+                    class="textarea"
+                    rows="2"
+                    aria-label="English exemplar {i + 1}"
+                    bind:value={recipe.enExemplars[i]}
+                    oninput={syncFromForm}
+                  ></textarea>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost"
+                    aria-label="Remove English exemplar {i + 1}"
+                    disabled={recipe.enExemplars.length <= 1}
+                    onclick={() => removeExemplar("enExemplars", i)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Thai Exemplars</h2>
+              <button type="button" class="btn btn-sm" onclick={() => addExemplar("thExemplars")}>
+                <Icon name="plus" size={13} />
+                <span>Line</span>
+              </button>
+            </div>
+            <div class="panel-body stack">
+              {#each recipe.thExemplars as _, i}
+                <div class="exemplar-row">
+                  <textarea
+                    class="textarea thai-input"
+                    rows="2"
+                    aria-label="Thai exemplar {i + 1}"
+                    bind:value={recipe.thExemplars[i]}
+                    oninput={syncFromForm}
+                  ></textarea>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost"
+                    aria-label="Remove Thai exemplar {i + 1}"
+                    onclick={() => removeExemplar("thExemplars", i)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+              {:else}
+                <p class="empty-inline">No Thai exemplars yet. Add one to anchor Thai tone and register.</p>
+              {/each}
+            </div>
+          </section>
+        </aside>
+      </div>
+    {:else}
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Raw recipe.json</h2>
+          <button type="button" class="btn btn-sm" onclick={formatJson}>
+            <span>Format JSON</span>
+          </button>
+        </div>
+        <div class="panel-body">
+          <textarea
+            class="json-editor mono"
+            rows="28"
+            spellcheck="false"
+            aria-label="WorldRecipe JSON editor"
+            bind:value={recipeJson}
+            oninput={handleJsonInput}
+          ></textarea>
+        </div>
+      </section>
+    {/if}
+  {/if}
 </div>
-
-<textarea
-  rows="26"
-  bind:value={recipeJson}
-  oninput={() => validateLive()}
-></textarea>
-
-<div class="actions">
-  <button type="button" onclick={save} disabled={Boolean(validationError)}>Save Recipe</button>
-</div>
-
-{#if status}<p class="ok">{status}</p>{/if}
-{#if validationError}<pre class="err">{validationError}</pre>{/if}
 
 <style>
-  .header {
+  .page {
+    padding: 20px 28px 48px;
+    max-width: 1280px;
+    width: 100%;
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 14px;
+    flex-direction: column;
+    gap: 16px;
   }
-  .subnav {
+
+  .skeleton-grid {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 20px;
+  }
+
+  .schema-bar {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 9px 14px;
+    background: var(--success-soft);
+    border: 1px solid var(--success-border);
+    border-radius: var(--radius-md);
+    font-size: 12.5px;
+  }
+
+  .schema-ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--success);
+  }
+
+  .schema-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink-secondary);
+    font-size: 12px;
+  }
+
+  .issue-list {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    font-size: 12px;
+  }
+
+  .recipe-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.95fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .col-main,
+  .col-side {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
     gap: 14px;
   }
-  .subnav a {
-    color: #5bc0be;
-    text-decoration: none;
+
+  .two-col {
+    display: grid;
+    grid-template-columns: 1.3fr 0.7fr;
+    gap: 12px;
+  }
+
+  .three-col {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .four-col {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .budget-pill {
+    font-size: 12px;
+    color: var(--ink-secondary);
+    background: var(--bg-recessed);
+    padding: 3px 9px;
+    border-radius: 99px;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .locale-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .locale-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-input);
+    cursor: pointer;
+    font-size: 12.5px;
     font-weight: 600;
   }
-  textarea {
-    width: 100%;
-    background: #1c2541;
-    color: #f8fafc;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 10px;
+
+  .locale-chip.active {
+    border-color: var(--success);
+    background: var(--success-soft);
+    color: var(--success);
+  }
+
+  .locale-name {
+    font-weight: 500;
+    color: var(--ink-secondary);
+  }
+
+  .stat-editor {
     padding: 12px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.85rem;
+    border-radius: var(--radius-md);
+    background: var(--bg-ground);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
   }
-  .actions {
-    margin-top: 12px;
+
+  .stat-inputs {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 68px 68px 68px auto;
+    gap: 8px;
+    align-items: center;
   }
-  button {
-    background: #f4a261;
-    color: #0b132b;
-    border: none;
-    padding: 10px 18px;
-    border-radius: 8px;
-    font-weight: 700;
+
+  .stat-preview {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+
+  .range-track {
+    height: 6px;
+    background: var(--border-subtle);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .range-fill {
+    height: 100%;
+    background: var(--success);
+    border-radius: 99px;
+    transition: width var(--dur-fast) var(--ease-out);
+  }
+
+  .range-fill.axis {
+    background: var(--accent);
+  }
+
+  .palette-strip {
+    display: flex;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    border: 1px solid var(--border-default);
+  }
+
+  .strip-cell {
+    flex: 1;
+  }
+
+  .swatch-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .swatch-row {
+    display: grid;
+    grid-template-columns: 38px 1fr auto;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .color-well {
+    width: 38px;
+    height: 34px;
+    padding: 2px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
     cursor: pointer;
   }
-  button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+
+  .exemplar-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    align-items: start;
   }
-  .ok { color: #5bc0be; }
-  .err {
-    color: #ffb4a2;
-    background: rgba(231, 111, 81, 0.15);
-    padding: 10px;
-    border-radius: 8px;
-    white-space: pre-wrap;
+
+  .thai-input {
+    line-height: 1.6;
+  }
+
+  .empty-inline {
+    margin: 0;
+    font-size: 13px;
+    color: var(--ink-muted);
+  }
+
+  .json-editor {
+    width: 100%;
+    background: var(--bg-code);
+    color: #e6eef4;
+    border: 1px solid #263641;
+    border-radius: var(--radius-md);
+    padding: 14px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    resize: vertical;
+  }
+
+  .json-editor:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  @media (max-width: 1080px) {
+    .recipe-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .page {
+      padding: 16px 16px 36px;
+    }
+
+    .two-col,
+    .three-col,
+    .four-col {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .stat-inputs {
+      grid-template-columns: 1fr 1fr;
+    }
   }
 </style>

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1440" />
+<title>Cartographic Atlas Workbench — ZeroStory Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #F4F2EC; color: #1A2328; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  .shell { display: grid; grid-template-columns: 248px 1fr; height: 900px; }
+  .rail { background: #18262E; color: #E8ECEE; display: flex; flex-direction: column; padding: 24px 18px; border-right: 1px solid #0F1A20; }
+  .brand { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; padding: 0 8px 24px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+  .mark { width: 22px; height: 22px; border-radius: 5px; background: #C25228; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; color: #fff; }
+  .nav-group { margin-top: 20px; display: flex; flex-direction: column; gap: 4px; }
+  .nav-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #8BA0AD; padding: 8px 10px 4px; }
+  .nav-item { padding: 9px 12px; border-radius: 6px; font-size: 13.5px; color: #C5D3DB; display: flex; justify-content: space-between; align-items: center; }
+  .nav-item.active { background: rgba(255,255,255,0.1); color: #FFFFFF; font-weight: 600; }
+  .pip { width: 7px; height: 7px; border-radius: 50%; background: #2D9C84; }
+  .rail-foot { margin-top: auto; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.1); font-size: 12px; color: #8BA0AD; }
+  .main { display: flex; flex-direction: column; height: 900px; }
+  .meridian { background: #FAF8F4; border-bottom: 1px solid #DDD7CA; padding: 16px 32px; display: flex; align-items: center; justify-content: space-between; }
+  .world-id h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #18262E; }
+  .world-id span { font-size: 12px; font-family: ui-monospace, Menlo, monospace; color: #5E6E77; }
+  .stages { display: flex; align-items: center; gap: 6px; background: #EFECE4; padding: 4px; border-radius: 8px; border: 1px solid #DDD7CA; }
+  .stage { padding: 7px 14px; border-radius: 6px; font-size: 13px; font-weight: 600; color: #4A5A63; display: flex; align-items: center; gap: 7px; }
+  .stage.current { background: #18262E; color: #FAF8F4; }
+  .stage-dot { width: 6px; height: 6px; border-radius: 50%; background: #1F7A68; }
+  .actions { display: flex; gap: 10px; }
+  .btn { padding: 8px 14px; border-radius: 6px; font-size: 13px; font-weight: 600; border: 1px solid #CFC8B8; background: #FAF8F4; color: #18262E; }
+  .btn.primary { background: #C25228; border-color: #C25228; color: #FFFFFF; }
+  .workspace { flex: 1; padding: 28px 32px; display: grid; grid-template-columns: 1.45fr 1fr; gap: 24px; overflow: hidden; }
+  .panel { background: #FAF8F4; border: 1px solid #DDD7CA; border-radius: 10px; padding: 22px 24px; display: flex; flex-direction: column; gap: 18px; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #E8E3D8; padding-bottom: 12px; }
+  .panel-head h2 { font-size: 15px; font-weight: 700; color: #18262E; }
+  .seg { display: flex; gap: 2px; background: #EFECE4; padding: 3px; border-radius: 6px; font-size: 12px; }
+  .seg span { padding: 4px 10px; border-radius: 4px; font-weight: 600; color: #52636D; }
+  .seg span.on { background: #FAF8F4; color: #18262E; box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 12px; font-weight: 600; color: #4A5A63; }
+  .input { background: #FFFFFF; border: 1px solid #D3CCBE; border-radius: 6px; padding: 9px 12px; font-size: 13.5px; color: #18262E; }
+  .budgets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .budget { background: #F4F2EC; border: 1px solid #E3DDD0; border-radius: 7px; padding: 10px 12px; }
+  .budget .num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: #18262E; }
+  .budget .lbl { font-size: 11px; color: #5E6E77; margin-top: 2px; }
+  .stat-row { display: grid; grid-template-columns: 110px 1fr 70px; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #ECE7DC; font-size: 13px; }
+  .bar-track { height: 7px; background: #E7E2D6; border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; background: #1F7A68; border-radius: 99px; }
+  .swatches { display: flex; gap: 8px; }
+  .swatch { flex: 1; height: 34px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.12); display: flex; align-items: flex-end; padding: 4px 6px; font-family: ui-monospace, monospace; font-size: 10px; color: #fff; }
+  .valid-bar { margin-top: auto; background: #E9F5F1; border: 1px solid #B7E1D6; color: #155A4C; padding: 10px 14px; border-radius: 7px; font-size: 12.5px; font-weight: 600; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand"><span class="mark">Z</span>ZeroStory Studio</div>
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <div class="nav-item">All Worlds <span>3</span></div>
+      <div class="nav-item">Provider Settings</div>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Worlds</div>
+      <div class="nav-item active">island-7-days <span class="pip"></span></div>
+      <div class="nav-item">cyber-metro</div>
+      <div class="nav-item">monsoon-rail</div>
+    </div>
+    <div class="rail-foot">Local LLM · qwen4-35B-A3B<br/>127.0.0.1:8000 · Ready</div>
+  </aside>
+  <div class="main">
+    <header class="meridian">
+      <div class="world-id">
+        <h1>Island: 7 Days</h1>
+        <span>worlds/island-7-days/recipe.json</span>
+      </div>
+      <nav class="stages">
+        <div class="stage current"><span class="stage-dot"></span>Recipe</div>
+        <div class="stage">Forge Run</div>
+        <div class="stage"><span class="stage-dot"></span>Coverage</div>
+        <div class="stage"><span class="stage-dot"></span>9:16 Preview</div>
+      </nav>
+      <div class="actions">
+        <span class="btn">Validate</span>
+        <span class="btn primary">Save Recipe</span>
+      </div>
+    </header>
+    <section class="workspace">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>World Specification</h2>
+          <div class="seg"><span class="on">Structured Form</span><span>Raw JSON</span></div>
+        </div>
+        <div class="field">
+          <label>Theme Prompt</label>
+          <div class="input">Shipwrecked on a volcanic Andaman atoll with seven days before the monsoon hits. Manage hydration, shelter, and signal fires.</div>
+        </div>
+        <div class="budgets">
+          <div class="budget"><div class="num">7</div><div class="lbl">Max Phases</div></div>
+          <div class="budget"><div class="num">24</div><div class="lbl">Ticks / Phase</div></div>
+          <div class="budget"><div class="num">60</div><div class="lbl">Target Storylets</div></div>
+          <div class="budget"><div class="num">12</div><div class="lbl">Target Endings</div></div>
+        </div>
+        <div class="field">
+          <label>Survival Stats (Initial / Range)</label>
+          <div class="stat-row"><strong>Health</strong><div class="bar-track"><div class="bar-fill" style="width:80%"></div></div><span style="text-align:right;font-family:monospace">80 / 100</span></div>
+          <div class="stat-row"><strong>Hydration</strong><div class="bar-track"><div class="bar-fill" style="width:70%"></div></div><span style="text-align:right;font-family:monospace">70 / 100</span></div>
+          <div class="stat-row"><strong>Morale</strong><div class="bar-track"><div class="bar-fill" style="width:55%;background:#B97D10"></div></div><span style="text-align:right;font-family:monospace">55 / 100</span></div>
+        </div>
+        <div class="valid-bar"><span>WorldRecipeSchema valid · 0 issues</span><span>EN + TH · by_day</span></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Palette &amp; Bilingual Exemplars</h2></div>
+        <div class="field">
+          <label>Locked 6-Color SVG Scene Palette</label>
+          <div class="swatches">
+            <div class="swatch" style="background:#0B132B">#0B132B</div>
+            <div class="swatch" style="background:#1C2541">#1C2541</div>
+            <div class="swatch" style="background:#5BC0BE;color:#0B132B">#5BC0BE</div>
+            <div class="swatch" style="background:#F4A261;color:#0B132B">#F4A261</div>
+            <div class="swatch" style="background:#E76F51">#E76F51</div>
+          </div>
+        </div>
+        <div class="field">
+          <label>English Exemplar</label>
+          <div class="input">Salt crusts your lips as the surf pounds the black basalt shore.</div>
+        </div>
+        <div class="field">
+          <label>Thai Exemplar</label>
+          <div class="input">คราบเกลือเกาะริมฝีปากขณะที่คลื่นซัดเข้าหาดหินบะซอลต์ไม่หยุด</div>
+        </div>
+        <div class="budgets" style="grid-template-columns:1fr 1fr;">
+          <div class="budget"><div class="num">35–60%</div><div class="lbl">Win Rate Band</div></div>
+          <div class="budget"><div class="num">30%</div><div class="lbl">Max Ending Share</div></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</body>
+</html>

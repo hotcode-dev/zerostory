@@ -1,37 +1,146 @@
 <script lang="ts">
 import { page } from "$app/state";
 import { connectRunEvents, studioApi } from "$lib/api";
+import Icon from "$lib/components/Icon.svelte";
+import WorldMeridian from "$lib/components/WorldMeridian.svelte";
+import { workspace } from "$lib/stores/workspace.svelte";
 import type { PipelineEvent } from "@zerostory/schema";
 import { onDestroy, onMount } from "svelte";
 
+type EventFilter = "all" | "stages" | "inner_gate" | "monte_carlo" | "diagnostics";
+
+interface StageRecord {
+  stage: string;
+  status: "running" | "done";
+  durationMs?: number;
+}
+
 const slug = $derived(page.params.slug ?? "");
 let connected = $state(false);
+let starting = $state(false);
 let activeStage = $state("idle");
 let lastTokPerSec = $state(0);
 let innerPassed = $state(0);
 let innerFailed = $state(0);
 let lastWinRate = $state<number | null>(null);
 let lastMaxShare = $state<number | null>(null);
+let unreachableCount = $state<number | null>(null);
 let cleanCache = $state(false);
+let showRawJson = $state(false);
+let filter = $state<EventFilter>("all");
+let stages = $state<StageRecord[]>([]);
 let events = $state<PipelineEvent[]>([]);
 let error = $state("");
 
 let disconnect: (() => void) | null = null;
 
+const isRunning = $derived(activeStage !== "idle" && activeStage !== "complete");
+
+const filteredEvents = $derived(
+  events.filter((ev) => {
+    if (filter === "all") return true;
+    if (filter === "stages")
+      return ev.type === "stage_start" || ev.type === "stage_done" || ev.type === "complete";
+    if (filter === "inner_gate") return ev.type === "inner_gate";
+    if (filter === "monte_carlo") return ev.type === "monte_carlo" || ev.type === "bridge_brief";
+    if (filter === "diagnostics") return ev.type === "diagnostic";
+    return true;
+  }),
+);
+
+function recordStageStart(stage: string): void {
+  const existing = stages.find((s) => s.stage === stage);
+  if (existing) {
+    stages = stages.map((s) => (s.stage === stage ? { ...s, status: "running" } : s));
+  } else {
+    stages = [...stages, { stage, status: "running" }];
+  }
+}
+
+function recordStageDone(stage: string, durationMs: number): void {
+  const existing = stages.find((s) => s.stage === stage);
+  if (existing) {
+    stages = stages.map((s) => (s.stage === stage ? { ...s, status: "done", durationMs } : s));
+  } else {
+    stages = [...stages, { stage, status: "done", durationMs }];
+  }
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function summarizeEvent(ev: PipelineEvent): { tag: string; tone: string; summary: string } {
+  switch (ev.type) {
+    case "stage_start":
+      return { tag: "STAGE", tone: "accent", summary: `Started ${ev.stage}` };
+    case "stage_done":
+      return {
+        tag: "DONE",
+        tone: "success",
+        summary: `Finished ${ev.stage} in ${formatDuration(ev.durationMs)}`,
+      };
+    case "llm_metrics":
+      return {
+        tag: "LLM",
+        tone: "neutral",
+        summary: `${ev.stage} / ${ev.itemId} · ${ev.tokensPerSec.toFixed(1)} tok/s (${ev.promptTokens}p / ${ev.completionTokens}c)`,
+      };
+    case "inner_gate":
+      return {
+        tag: ev.passed ? "PASS" : "RETRY",
+        tone: ev.passed ? "success" : "warning",
+        summary: `${ev.itemId} (attempt ${ev.attempt})${ev.reason ? ` — ${ev.reason}` : ""}`,
+      };
+    case "monte_carlo":
+      return {
+        tag: "MC",
+        tone: ev.unreachableEndings.length > 0 ? "warning" : "success",
+        summary: `Round ${ev.round} (${ev.runs} runs) · win ${(ev.winRate * 100).toFixed(1)}% · max share ${(ev.maxEndingShare * 100).toFixed(1)}% · ${ev.unreachableEndings.length} unreachable`,
+      };
+    case "bridge_brief":
+      return {
+        tag: "BRIDGE",
+        tone: "warning",
+        summary: `Round ${ev.round} · ${ev.brief.chunkId} (${ev.brief.reason})`,
+      };
+    case "diagnostic":
+      return {
+        tag: `T${ev.diagnostic.tier} ${ev.diagnostic.severity.toUpperCase()}`,
+        tone: ev.diagnostic.severity === "error" ? "danger" : "warning",
+        summary: `${ev.diagnostic.code}: ${ev.diagnostic.message}`,
+      };
+    case "complete":
+      return {
+        tag: "COMPLETE",
+        tone: "success",
+        summary: `Bundle built at ${ev.distDir}`,
+      };
+  }
+}
+
 onMount(() => {
   disconnect = connectRunEvents(
     (ev) => {
-      events = [...events.slice(-199), ev];
-      if (ev.type === "stage_start") activeStage = ev.stage;
-      else if (ev.type === "llm_metrics") lastTokPerSec = ev.tokensPerSec;
-      else if (ev.type === "inner_gate") {
+      events = [...events.slice(-249), ev];
+      if (ev.type === "stage_start") {
+        activeStage = ev.stage;
+        recordStageStart(ev.stage);
+      } else if (ev.type === "stage_done") {
+        recordStageDone(ev.stage, ev.durationMs);
+      } else if (ev.type === "llm_metrics") {
+        lastTokPerSec = ev.tokensPerSec;
+      } else if (ev.type === "inner_gate") {
         if (ev.passed) innerPassed++;
         else innerFailed++;
       } else if (ev.type === "monte_carlo") {
         lastWinRate = ev.winRate;
         lastMaxShare = ev.maxEndingShare;
+        unreachableCount = ev.unreachableEndings.length;
       } else if (ev.type === "complete") {
         activeStage = "complete";
+        void workspace.refreshProjects();
       }
     },
     (status) => {
@@ -47,72 +156,431 @@ onDestroy(() => {
 async function startRun(): Promise<void> {
   error = "";
   events = [];
+  stages = [];
   innerPassed = 0;
   innerFailed = 0;
   lastWinRate = null;
   lastMaxShare = null;
+  unreachableCount = null;
+  activeStage = "starting";
+  starting = true;
   try {
     await studioApi.startRun(slug, { cleanCache });
   } catch (err) {
+    activeStage = "idle";
     error = err instanceof Error ? err.message : String(err);
+  } finally {
+    starting = false;
   }
 }
 
 async function cancelRun(): Promise<void> {
   try {
     await studioApi.cancelRun(slug);
+    activeStage = "idle";
   } catch {
     // Ignore if no active run
   }
 }
 </script>
 
-<div class="header">
-  <h1>Forge &amp; Harness Run: {slug}</h1>
-  <span class="ws-pill" class:on={connected}>{connected ? "WS Live" : "Reconnecting..."}</span>
-</div>
+<WorldMeridian {slug} activeStage="run" subtitle="Live Forge &amp; Harness pipeline telemetry">
+  {#snippet actions()}
+    <span class="badge" class:badge-success={connected} class:badge-warning={!connected}>
+      <span class="ws-dot" class:on={connected}></span>
+      <span>{connected ? "WS Live" : "Reconnecting..."}</span>
+    </span>
 
-<div class="controls">
-  <button type="button" onclick={startRun}>Start Forge + Harness</button>
-  <button type="button" class="danger" onclick={cancelRun}>Cancel</button>
-  <label class="chk"><input type="checkbox" bind:checked={cleanCache} /> Clean cache</label>
-  <a href="/projects/{slug}/coverage">Coverage Heatmap</a>
-  <a href="/projects/{slug}/preview">9:16 Preview</a>
-</div>
+    <label class="cache-toggle">
+      <input type="checkbox" bind:checked={cleanCache} />
+      <span>Clean cache</span>
+    </label>
 
-{#if error}<p class="err">{error}</p>{/if}
+    <button type="button" class="btn btn-primary" onclick={startRun} disabled={starting}>
+      <Icon name="play" size={14} />
+      <span>{starting ? "Starting..." : "Start Forge + Harness"}</span>
+    </button>
 
-<div class="kpis">
-  <div class="kpi"><div class="val">{activeStage}</div><div class="lbl">Active Stage</div></div>
-  <div class="kpi"><div class="val">{lastTokPerSec.toFixed(1)}</div><div class="lbl">tok/s</div></div>
-  <div class="kpi"><div class="val">{innerPassed} / {innerFailed}</div><div class="lbl">Inner Gate Pass / Retry</div></div>
-  <div class="kpi"><div class="val">{lastWinRate !== null ? `${(lastWinRate * 100).toFixed(1)}%` : "—"}</div><div class="lbl">MC Win Rate</div></div>
-  <div class="kpi"><div class="val">{lastMaxShare !== null ? `${(lastMaxShare * 100).toFixed(1)}%` : "—"}</div><div class="lbl">Max Ending Share</div></div>
-</div>
+    <button type="button" class="btn btn-danger" onclick={cancelRun} disabled={!isRunning}>
+      <Icon name="stop" size={14} />
+      <span>Cancel</span>
+    </button>
+  {/snippet}
+</WorldMeridian>
 
-<div class="log">
-  {#each events as ev}
-    <div class="log-row"><code>{JSON.stringify(ev)}</code></div>
-  {:else}
-    <p class="muted">No events yet. Click "Start Forge + Harness" to begin.</p>
-  {/each}
+<div class="page">
+  {#if error}
+    <div class="banner banner-danger" role="alert">{error}</div>
+  {/if}
+
+  {#if activeStage === "complete"}
+    <div class="banner banner-success" role="status">
+      <span>Build complete. Coverage report and 9:16 mobile bundle are ready to inspect.</span>
+      <div class="complete-links">
+        <a class="btn btn-sm" href="/projects/{slug}/coverage">Inspect Coverage</a>
+        <a class="btn btn-sm btn-primary" href="/projects/{slug}/preview">Open 9:16 Preview</a>
+      </div>
+    </div>
+  {/if}
+
+  <section class="kpi-strip" aria-label="Pipeline telemetry metrics">
+    <div class="kpi">
+      <div class="kpi-val mono">{activeStage}</div>
+      <div class="kpi-lbl">Active Stage</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-val tabular">{lastTokPerSec.toFixed(1)}</div>
+      <div class="kpi-lbl">Tokens / sec</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-val tabular">
+        <span class="pass">{innerPassed}</span>
+        <span class="sep">/</span>
+        <span class="retry">{innerFailed}</span>
+      </div>
+      <div class="kpi-lbl">Inner Gate Pass / Retry</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-val tabular">
+        {lastWinRate !== null ? `${(lastWinRate * 100).toFixed(1)}%` : "—"}
+      </div>
+      <div class="kpi-lbl">MC Win Rate</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-val tabular">
+        {lastMaxShare !== null ? `${(lastMaxShare * 100).toFixed(1)}%` : "—"}
+      </div>
+      <div class="kpi-lbl">
+        Max Ending Share{unreachableCount ? ` · ${unreachableCount} unreachable` : ""}
+      </div>
+    </div>
+  </section>
+
+  {#if stages.length > 0}
+    <section class="panel" aria-label="Stage progression">
+      <div class="panel-header">
+        <h2>Pipeline Stages</h2>
+        <span class="stage-count tabular">{stages.length} stage(s)</span>
+      </div>
+      <div class="stage-strip">
+        {#each stages as s}
+          <div class="stage-chip" class:running={s.status === "running"} class:done={s.status === "done"}>
+            <span class="chip-dot"></span>
+            <span class="mono">{s.stage}</span>
+            {#if s.durationMs !== undefined}
+              <span class="chip-dur mono tabular">{formatDuration(s.durationMs)}</span>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
+  <section class="panel" aria-label="Live event stream">
+    <div class="panel-header stream-header">
+      <div class="stream-title">
+        <h2>Event Stream</h2>
+        <span class="stage-count tabular">{filteredEvents.length} / {events.length}</span>
+      </div>
+
+      <div class="stream-controls">
+        <div class="segmented" role="tablist" aria-label="Filter events">
+          <button type="button" class:active={filter === "all"} onclick={() => (filter = "all")}>
+            All
+          </button>
+          <button
+            type="button"
+            class:active={filter === "stages"}
+            onclick={() => (filter = "stages")}
+          >
+            Stages
+          </button>
+          <button
+            type="button"
+            class:active={filter === "inner_gate"}
+            onclick={() => (filter = "inner_gate")}
+          >
+            Inner Gate
+          </button>
+          <button
+            type="button"
+            class:active={filter === "monte_carlo"}
+            onclick={() => (filter = "monte_carlo")}
+          >
+            Monte Carlo
+          </button>
+          <button
+            type="button"
+            class:active={filter === "diagnostics"}
+            onclick={() => (filter = "diagnostics")}
+          >
+            Diagnostics
+          </button>
+        </div>
+
+        <label class="raw-toggle">
+          <input type="checkbox" bind:checked={showRawJson} />
+          <span>Raw JSON</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="log-container">
+      {#if filteredEvents.length === 0}
+        <div class="log-empty">
+          {events.length === 0
+            ? 'No events yet. Click "Start Forge + Harness" to launch a run.'
+            : "No events match the current filter."}
+        </div>
+      {:else}
+        {#each filteredEvents as ev}
+          {@const item = summarizeEvent(ev)}
+          <div class="log-row">
+            {#if showRawJson}
+              <code class="raw-line mono">{JSON.stringify(ev)}</code>
+            {:else}
+              <span class="log-tag mono tone-{item.tone}">{item.tag}</span>
+              <span class="log-summary">{item.summary}</span>
+            {/if}
+          </div>
+        {/each}
+      {/if}
+    </div>
+  </section>
 </div>
 
 <style>
-  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-  .ws-pill { padding: 4px 10px; border-radius: 99px; font-size: 0.78rem; background: rgba(231, 111, 81, 0.25); color: #ffb4a2; }
-  .ws-pill.on { background: rgba(91, 192, 190, 0.2); color: #5bc0be; }
-  .controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
-  .controls a { color: #5bc0be; text-decoration: none; font-weight: 600; }
-  button { background: #f4a261; color: #0b132b; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 700; cursor: pointer; }
-  button.danger { background: #e76f51; color: #fff; }
-  .chk { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
-  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
-  .kpi { background: #1c2541; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 12px; }
-  .val { font-size: 1.35rem; font-weight: 700; color: #5bc0be; }
-  .lbl { font-size: 0.78rem; color: #cbd5e1; }
-  .log { background: #050914; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 12px; max-height: 420px; overflow: auto; font-size: 0.78rem; }
-  .log-row { padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
-  .err { color: #ffb4a2; }
-  .muted { color: #94a3b8; }
+  .page {
+    padding: 20px 28px 48px;
+    max-width: 1280px;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .ws-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--warning);
+  }
+
+  .ws-dot.on {
+    background: var(--success);
+  }
+
+  .cache-toggle,
+  .raw-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .complete-links {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .kpi {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 14px 16px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .kpi-val {
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kpi-val .pass {
+    color: var(--success);
+  }
+
+  .kpi-val .sep {
+    color: var(--border-strong);
+    margin: 0 2px;
+  }
+
+  .kpi-val .retry {
+    color: var(--warning);
+  }
+
+  .kpi-lbl {
+    font-size: 12px;
+    color: var(--ink-muted);
+    margin-top: 4px;
+  }
+
+  .stage-count {
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+
+  .stage-strip {
+    padding: 14px 18px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .stage-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 11px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+    color: var(--ink-primary);
+  }
+
+  .stage-chip.running {
+    background: var(--accent-soft);
+    border-color: rgba(194, 82, 40, 0.35);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .stage-chip.done {
+    background: var(--success-soft);
+    border-color: var(--success-border);
+    color: var(--success);
+  }
+
+  .chip-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .chip-dur {
+    font-size: 11px;
+    opacity: 0.85;
+  }
+
+  .stream-header {
+    flex-wrap: wrap;
+  }
+
+  .stream-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .stream-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .log-container {
+    background: var(--bg-code);
+    color: #dce6ee;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    padding: 12px 16px;
+    max-height: 460px;
+    overflow-y: auto;
+    font-size: 12.5px;
+  }
+
+  .log-empty {
+    padding: 28px 12px;
+    text-align: center;
+    color: #8ea3b0;
+  }
+
+  .log-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .log-row:last-child {
+    border-bottom: none;
+  }
+
+  .log-tag {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #cbd5e1;
+  }
+
+  .log-tag.tone-success {
+    background: rgba(86, 203, 178, 0.18);
+    color: #6ee7ce;
+  }
+
+  .log-tag.tone-warning {
+    background: rgba(245, 185, 66, 0.18);
+    color: #fcd34d;
+  }
+
+  .log-tag.tone-danger {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+  }
+
+  .log-tag.tone-accent {
+    background: rgba(194, 82, 40, 0.28);
+    color: #fdba99;
+  }
+
+  .log-summary {
+    line-height: 1.45;
+    word-break: break-word;
+  }
+
+  .raw-line {
+    font-size: 12px;
+    word-break: break-all;
+    color: #cbd8e3;
+  }
+
+  @media (max-width: 1024px) {
+    .kpi-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 720px) {
+    .page {
+      padding: 16px 16px 36px;
+    }
+
+    .kpi-strip {
+      grid-template-columns: 1fr;
+    }
+  }
 </style>

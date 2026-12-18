@@ -1,0 +1,168 @@
+{
+  "title": "Choose the visual direction for ZeroStory Studio",
+  "question": "The roll assigned Cartographic Atlas Workbench. Pick a direction, compare the live sketches, or re-roll.",
+  "options": [
+    {
+      "id": "assigned",
+      "kind": "assigned",
+      "label": "Cartographic Atlas Workbench",
+      "kicker": "THE ROLL",
+      "lineage": "Terrain folios & maritime cartography",
+      "thesis": "A calm, warm-parchment workbench anchored by a deep Atlantic-slate rail and a persistent World Stage Meridian.",
+      "palette": ["#F4F2EC", "#18262E", "#C25228", "#1F7A68", "#B97D10"],
+      "materials": ["warm parchment surface", "deep slate rail", "crisp 1px rules"],
+      "viewport": "Persistent left rail for Worlds & Settings; project header with a 4-stage Meridian (Recipe → Run → Coverage → Preview); structured work area with live telemetry and full-height preview stage.",
+      "risk": "Can feel overly bookish if spacing gets loose or tabular metrics lose crispness.",
+      "raised": [
+        {
+          "from": "Vertical Video Feed",
+          "raise": "The 9:16 Preview stage now commands the viewport cleanly without cluttered surrounding chrome."
+        },
+        {
+          "from": "Emigre Bitmap Specimen",
+          "raise": "Primary telemetry readouts (tok/s, win rate, active stage) use decisive tabular scale contrast."
+        },
+        {
+          "from": "Cassette J-Card",
+          "raise": "Recipe capacity budgets (phases, ticks, storylets, endings) stay visible as explicit scannable counts."
+        },
+        {
+          "from": "Variable Font Specimen",
+          "raise": "Recipe fields update live stat range bars, palette swatches, and Zod validation state instantaneously."
+        }
+      ],
+      "html": ".impeccable/mocks/decision/assigned.html",
+      "comp": ".impeccable/mocks/decision/assigned.png"
+    },
+    {
+      "id": "model-pick",
+      "kind": "pick",
+      "label": "Swiss Prepress Proof Workbench",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "Swiss editorial prepress & registration sheets",
+      "thesis": "High-contrast warm-white proof sheets with a charcoal rail and calibrated signal inks reserved strictly for build states.",
+      "palette": ["#F7F5F0", "#1C222B", "#0E7490", "#D94826", "#15803D"],
+      "materials": ["matte proof stock", "charcoal navigation", "hairline grid"],
+      "viewport": "Compact left rail + crisp registration header showing Recipe/Dist/Report readiness; dense two-column Recipe editor and high-signal Run log.",
+      "risk": "Familiar developer-tool territory; relies on tight typographic discipline to stand apart.",
+      "html": ".impeccable/mocks/decision/model-pick.html",
+      "comp": ".impeccable/mocks/decision/model-pick.png"
+    },
+    {
+      "id": "challenger-reference",
+      "kind": "challenger",
+      "catalogId": "rw-centre-rail-reference-setting",
+      "label": "Rubric Reference Workbench",
+      "verdict": "competitive",
+      "lineage": "Fine scholarly reference editions & ruled apparatus",
+      "thesis": "Unbleached bone ground, iron-black ink, and a single rubric vermilion accent with razor-sharp 1px hairlines and zero radius.",
+      "palette": ["#F5F1E8", "#171614", "#C63626", "#E6DFD1"],
+      "materials": ["unbleached bone", "1px ruled hairlines", "square detents"],
+      "viewport": "Clean top nav with keyed stage detents; split workbench pairing structured Recipe controls with a live schema/palette apparatus column.",
+      "case": "Fuses cleanly into Operate mode: austere clarity and unmistakable hierarchy, though zero-radius rigor can feel stark during long debug runs.",
+      "risk": "Zero-radius severity can feel rigid if state colors (success/warning) aren't carefully tuned.",
+      "html": ".impeccable/mocks/decision/challenger-reference.html",
+      "comp": ".impeccable/mocks/decision/challenger-reference.png",
+      "hero": "https://impeccable.style/worlds/cards/rw-centre-rail-reference-setting-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/rw-centre-rail-reference-setting.webp"
+    },
+    {
+      "id": "challenger-wayfinding",
+      "kind": "challenger",
+      "catalogId": "wayfinding-cartography-signage-terminal-yellow-wayfinding",
+      "label": "Concourse Wayfinding Workbench",
+      "verdict": "competitive",
+      "lineage": "Schiphol airport wayfinding signage",
+      "thesis": "Obsidian navigation rail, crisp neutral work surface, and signal yellow reserved exclusively for active stage wayfinding and primary actions.",
+      "palette": ["#F6F7F5", "#141517", "#F2C900", "#1E7F5C", "#D63A2F"],
+      "materials": ["anodized matte black", "signal yellow bands", "humanist sans"],
+      "viewport": "Dark left rail + bold yellow active-stage sign band across the project header; crisp directional transitions between Recipe, Run, Coverage, and Preview.",
+      "case": "Strong operational scanability and instant wayfinding between the 4 world stages; slightly bolder contrast than a quiet day-long editor.",
+      "risk": "Signal yellow becomes fatiguing if it leaks beyond active stage markers and primary CTAs.",
+      "html": ".impeccable/mocks/decision/challenger-wayfinding.html",
+      "comp": ".impeccable/mocks/decision/challenger-wayfinding.png",
+      "hero": "https://impeccable.style/worlds/cards/wayfinding-cartography-signage-terminal-yellow-wayfinding-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/wayfinding-cartography-signage-terminal-yellow-wayfinding.webp"
+    },
+    {
+      "id": "challenger-vertical-feed",
+      "kind": "challenger",
+      "catalogId": "pop-culture-shelf-vertical-video-feed-surface",
+      "label": "Vertical Video Feed",
+      "verdict": "declined",
+      "lineage": "Full-bleed vertical mobile media streams",
+      "palette": ["#0B0B0D", "#FFFFFF", "#27272A"],
+      "materials": ["full-bleed media", "bottom scrim"],
+      "viewport": "Single full-screen item with a right glyph rail.",
+      "case": "Fuses poorly: single-item snap navigation hides recipe structure, telemetry, and multi-stage context.",
+      "kept": "Uncluttered full-stage presence for the 9:16 mobile Preview.",
+      "risk": "Obscures multi-field authoring and diagnostics.",
+      "hero": "https://impeccable.style/worlds/cards/pop-culture-shelf-vertical-video-feed-surface-hero.webp"
+    },
+    {
+      "id": "challenger-bitmap",
+      "kind": "challenger",
+      "catalogId": "emigre-bitmap-specimen",
+      "label": "Emigre Bitmap Specimen",
+      "verdict": "declined",
+      "lineage": "1980s Emigre pixel type specimens",
+      "palette": ["#F9F9F7", "#111111", "#E63946"],
+      "materials": ["newsprint", "pixel halftone"],
+      "viewport": "Poster-scale coarse bitmap headlines over dense columns.",
+      "case": "Fuses poorly: coarse pixel typography hurts readability in forms, logs, and Thai/English exemplars.",
+      "kept": "Decisive scale contrast on primary telemetry numbers.",
+      "risk": "Compromises legibility on dense operational screens.",
+      "hero": "https://impeccable.style/worlds/cards/emigre-bitmap-specimen-hero.webp"
+    },
+    {
+      "id": "challenger-jcard",
+      "kind": "challenger",
+      "catalogId": "vernacular-ephemera-cassette-j-card",
+      "label": "Cassette J-Card",
+      "verdict": "declined",
+      "lineage": "Hand-lettered mixtape inlay cards",
+      "palette": ["#FFFFFF", "#1D4ED8", "#DC2626"],
+      "materials": ["lined inlay stock", "ballpoint ink"],
+      "viewport": "Folded spine + Side A / Side B ruled tracklists.",
+      "case": "Fuses poorly: handwritten ephemera and folded flaps fight standard form controls and JSON editing.",
+      "kept": "Explicit capacity/budget readouts for phases, storylets, and endings.",
+      "risk": "Reads as costume rather than a reliable local developer tool.",
+      "hero": "https://impeccable.style/worlds/cards/vernacular-ephemera-cassette-j-card-hero.webp"
+    },
+    {
+      "id": "challenger-variable-font",
+      "kind": "challenger",
+      "catalogId": "variable-font-specimen",
+      "label": "Variable Font Specimen",
+      "verdict": "declined",
+      "lineage": "Interactive digital type foundries",
+      "palette": ["#FAFAFA", "#111111", "#2563EB"],
+      "materials": ["flat paper", "live axis sliders"],
+      "viewport": "Enormous live-morphing glyph over a coordinate grid.",
+      "case": "Fuses poorly: giant specimen letters don't map to world recipes, runs, or coverage reports.",
+      "kept": "Instantaneous parameter-to-readout feedback on recipe controls.",
+      "risk": "Wastes viewport space needed for authoring workflows.",
+      "hero": "https://impeccable.style/worlds/cards/variable-font-specimen-hero.webp"
+    }
+  ],
+  "reroll": {
+    "registers": ["safer", "bolder"]
+  },
+  "buildPath": {
+    "value": "code",
+    "toggle": true
+  },
+  "canon": true,
+  "canonCard": {
+    "kind": "canon",
+    "label": "Standard Developer Console",
+    "thesis": "Clean neutral gray-and-white developer dashboard with a blue primary accent and familiar sidebar + cards.",
+    "palette": ["#FFFFFF", "#F8FAFC", "#0F172A", "#2563EB"],
+    "materials": ["clean neutral surfaces", "subtle 1px borders", "system sans"],
+    "viewport": "Standard left sidebar, top breadcrumb header, neutral white cards, and blue primary buttons.",
+    "risk": "Clean and familiar, but visually indistinguishable from any generic SaaS admin console.",
+    "html": ".impeccable/mocks/decision/canon.html",
+    "comp": ".impeccable/mocks/decision/canon.png"
+  },
+  "steer": true
+}
