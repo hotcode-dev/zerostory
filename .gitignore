@@ -8,3 +8,4 @@ apps/studio/ui/build/
 .env
 playwright-report/
 test-results/
+worlds/*/report.html
