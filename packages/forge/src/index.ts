@@ -7,6 +7,7 @@ export * from "./identity-compiler.ts";
 export * from "./llm-client.ts";
 export * from "./pipeline.ts";
 export * from "./prompts.ts";
+export * from "./run-logger.ts";
 export * from "./scene-art/local-pack.ts";
 export * from "./scene-art/procedural-vector.ts";
 export * from "./scene-art/types.ts";

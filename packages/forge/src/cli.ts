@@ -105,6 +105,8 @@ async function main(): Promise<void> {
     translationApiKey: process.env.ZEROSTORY_TRANSLATION_API_KEY,
     skipTranslation,
     worldDir,
+    logsRoot: resolve(process.cwd(), ".zerostory/logs"),
+    logSource: "cli",
     cleanCache,
     skipPlaywright,
     onEvent: (ev) => {

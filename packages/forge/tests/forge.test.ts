@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -27,6 +28,7 @@ import {
   inspectForgeProgress,
   loadLocalAvatarPack,
   loadLocalScenePack,
+  logStudioChatSession,
   renderProceduralVectorScene,
   runForgePipeline,
   sanitizeSvg,
@@ -273,6 +275,7 @@ describe("@zerostory/forge", () => {
         },
         worldDir,
         cacheRoot: cacheDir,
+        logsRoot: false,
         shellDir: DIST_SHELL_DIR,
         monteCarloRunsPerStrategy: 20,
         skipPlaywright: false,
@@ -311,6 +314,7 @@ describe("@zerostory/forge", () => {
         },
         worldDir,
         cacheRoot: cacheDir,
+        logsRoot: false,
         shellDir: DIST_SHELL_DIR,
         monteCarloRunsPerStrategy: 20,
         skipPlaywright: true,
@@ -344,6 +348,7 @@ describe("@zerostory/forge", () => {
           },
           worldDir,
           cacheRoot: cacheDir,
+          logsRoot: false,
           shellDir: DIST_SHELL_DIR,
           monteCarloRunsPerStrategy: 20,
           skipPlaywright: true,
@@ -387,6 +392,7 @@ describe("@zerostory/forge", () => {
         },
         worldDir,
         cacheRoot: cacheDir,
+        logsRoot: false,
         shellDir: DIST_SHELL_DIR,
         monteCarloRunsPerStrategy: 20,
         skipPlaywright: true,
@@ -977,6 +983,7 @@ describe("@zerostory/forge", () => {
         },
         worldDir,
         cacheRoot: cacheDir,
+        logsRoot: false,
         shellDir: DIST_SHELL_DIR,
         monteCarloRunsPerStrategy: 20,
         skipPlaywright: true,
@@ -1019,6 +1026,7 @@ describe("@zerostory/forge", () => {
         skipTranslation: true,
         worldDir,
         cacheRoot: cacheDir,
+        logsRoot: false,
         shellDir: DIST_SHELL_DIR,
         monteCarloRunsPerStrategy: 20,
         skipPlaywright: true,
@@ -1045,6 +1053,7 @@ describe("@zerostory/forge", () => {
         },
         worldDir,
         cacheRoot: cacheDir,
+        logsRoot: false,
         shellDir: DIST_SHELL_DIR,
         monteCarloRunsPerStrategy: 20,
         skipPlaywright: true,
@@ -1056,6 +1065,293 @@ describe("@zerostory/forge", () => {
       expect(existsSync(join(resBilingual.distDir, "locales/th/day-1.json"))).toBe(true);
     } finally {
       translationMock.stop();
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("Stage 5 recovers from unescaped newlines, truncated JSON batches (auto-split), and single-key parse retries", async () => {
+    let callCount = 0;
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        const userMsg = body.messages.filter((m) => m.role === "user").at(-1)?.content ?? "{}";
+        const jsonPart = userMsg.split("\n\nRespond with a valid JSON object")[0] ?? "{}";
+        const inputMap = JSON.parse(jsonPart) as Record<string, string>;
+        const keys = Object.keys(inputMap);
+        callCount++;
+
+        // Case 1: Batch of 4 keys -> return truncated JSON (unterminated string + finish_reason=length)
+        if (keys.length === 4) {
+          return Response.json({
+            choices: [
+              {
+                message: { content: `{"${keys[0]}": "ข้อความที่ถูกตัดจบ` },
+                finish_reason: "length",
+              },
+            ],
+            usage: { prompt_tokens: 100, completion_tokens: 20 },
+          });
+        }
+
+        // Case 2: First half (2 keys) -> return JSON with a raw unescaped newline inside a string
+        if (keys.length === 2 && keys[0] === "k1") {
+          const rawWithNewline = `{\n  "k1": "บรรทัดแรก\nบรรทัดสอง",\n  "k2": "ข้อความสอง"\n}`;
+          return Response.json({
+            choices: [{ message: { content: rawWithNewline }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 60, completion_tokens: 30 },
+          });
+        }
+
+        // Case 3: Normal valid JSON for remaining batches
+        const out: Record<string, string> = {};
+        for (const k of keys) {
+          out[k] = `คำแปลของ ${k}`;
+        }
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify(out) }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 50, completion_tokens: 25 },
+        });
+      },
+    });
+
+    try {
+      const llm = new LlmClient({
+        config: {
+          baseUrl: `http://127.0.0.1:${server.port}`,
+          model: "mock-truncating-translator",
+          structuredOutputMode: "json_object",
+          timeoutMs: 10_000,
+        },
+      });
+
+      const seenItemIds: string[] = [];
+      const translated = await translateLocaleChunk({
+        llm,
+        sourceEn: {
+          k1: "First line",
+          k2: "Second line",
+          k3: "Third line",
+          k4: "Fourth line",
+        },
+        targetLocale: "th",
+        exemplars: ["ตัวอย่างภาษาไทย"],
+        chunkId: "day-1",
+        batchSize: 4,
+        onMetrics: (itemId) => {
+          seenItemIds.push(itemId);
+        },
+      });
+
+      expect(translated.k1).toBe("บรรทัดแรก\nบรรทัดสอง");
+      expect(translated.k2).toBe("ข้อความสอง");
+      expect(translated.k3).toBe("คำแปลของ k3");
+      expect(translated.k4).toBe("คำแปลของ k4");
+      // 1 truncated 4-key attempt + 2 split 2-key batches = 3 calls
+      expect(callCount).toBe(3);
+      expect(seenItemIds).toEqual(["day-1:th:batch-0", "day-1:th:batch-0a", "day-1:th:batch-0b"]);
+    } finally {
+      server.stop();
+    }
+
+    // Also test single-key batch retrying on malformed JSON
+    let singleCalls = 0;
+    const singleServer = Bun.serve({
+      port: 0,
+      async fetch() {
+        singleCalls++;
+        if (singleCalls === 1) {
+          return Response.json({
+            choices: [{ message: { content: '{"only": "unterminated' }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 20, completion_tokens: 10 },
+          });
+        }
+        return Response.json({
+          choices: [{ message: { content: '{"only": "คำแปลสำเร็จ"}' }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 30, completion_tokens: 15 },
+        });
+      },
+    });
+
+    try {
+      const llm = new LlmClient({
+        config: {
+          baseUrl: `http://127.0.0.1:${singleServer.port}`,
+          model: "mock-flaky-translator",
+          structuredOutputMode: "json_object",
+          timeoutMs: 10_000,
+        },
+      });
+      const res = await translateLocaleChunk({
+        llm,
+        sourceEn: { only: "Hello world" },
+        targetLocale: "th",
+        exemplars: ["ตัวอย่างภาษาไทย"],
+        chunkId: "day-1",
+        batchSize: 1,
+      });
+      expect(res.only).toBe("คำแปลสำเร็จ");
+      expect(singleCalls).toBe(2);
+    } finally {
+      singleServer.stop();
+    }
+  });
+
+  test("RunLogger persists separated project/run/event/llm/error logs and chat session logs without secrets", async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zs-run-logs-"));
+    const worldDir = join(tmpRoot, "world");
+    const cacheDir = join(tmpRoot, "cache");
+    const logsRoot = join(tmpRoot, "logs");
+
+    try {
+      const res = await runForgePipeline({
+        recipe: makeTestRecipe(),
+        provider: {
+          baseUrl: mockServer.baseUrl,
+          model: "mock-qwen4-35b",
+          structuredOutputMode: "json_schema",
+          timeoutMs: 15_000,
+        },
+        apiKey: "super-secret-primary-key",
+        translationProvider: {
+          baseUrl: mockServer.baseUrl,
+          model: "mock-translator-27b",
+          structuredOutputMode: "json_object",
+          timeoutMs: 15_000,
+        },
+        translationApiKey: "super-secret-translation-key",
+        worldDir,
+        cacheRoot: cacheDir,
+        logsRoot,
+        logSource: "studio",
+        shellDir: DIST_SHELL_DIR,
+        monteCarloRunsPerStrategy: 20,
+        skipPlaywright: true,
+      });
+
+      expect(res.logDir).toBeDefined();
+      const runDir = res.logDir as string;
+      expect(runDir).toContain(join(logsRoot, "projects", "test-island", "runs"));
+
+      const runMetaRaw = readFileSync(join(runDir, "run.json"), "utf8");
+      expect(runMetaRaw).not.toContain("super-secret-primary-key");
+      expect(runMetaRaw).not.toContain("super-secret-translation-key");
+      const runMeta = JSON.parse(runMetaRaw) as {
+        status: string;
+        slug: string;
+        source: string;
+        counts: { events: number; llmCalls: number };
+      };
+      expect(runMeta.status).toBe("completed");
+      expect(runMeta.slug).toBe("test-island");
+      expect(runMeta.source).toBe("studio");
+      expect(runMeta.counts.events).toBeGreaterThan(0);
+      expect(runMeta.counts.llmCalls).toBeGreaterThan(0);
+
+      const eventsLines = readFileSync(join(runDir, "events.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string; prompt?: unknown; response?: unknown });
+      expect(eventsLines.some((e) => e.type === "stage_start")).toBe(true);
+      expect(eventsLines.some((e) => e.type === "complete")).toBe(true);
+      // llm_metrics in events.jsonl stays compact (no prompt/response blobs)
+      const llmMetricsEvents = eventsLines.filter((e) => e.type === "llm_metrics");
+      expect(llmMetricsEvents.length).toBeGreaterThan(0);
+      expect(
+        llmMetricsEvents.every((e) => e.prompt === undefined && e.response === undefined),
+      ).toBe(true);
+
+      // llm/index.jsonl + individual call files exist and separate primary vs translation sessions
+      const llmIndex = readFileSync(join(runDir, "llm", "index.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { session: string; file: string; status: string });
+      expect(llmIndex.some((c) => c.session === "primary")).toBe(true);
+      expect(llmIndex.some((c) => c.session === "translation")).toBe(true);
+      expect(llmIndex.every((c) => c.status === "ok")).toBe(true);
+      const firstCallFile = join(runDir, "llm", llmIndex[0]?.file ?? "");
+      expect(existsSync(firstCallFile)).toBe(true);
+      const firstCallRaw = readFileSync(firstCallFile, "utf8");
+      expect(firstCallRaw).not.toContain("super-secret");
+
+      // Failing run records status=failed and writes errors.jsonl
+      const failServer = Bun.serve({
+        port: 0,
+        fetch() {
+          return Response.json({
+            choices: [
+              { message: { content: '{"broken": "unterminated' }, finish_reason: "length" },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          });
+        },
+      });
+      try {
+        let threw = false;
+        try {
+          await runForgePipeline({
+            recipe: makeTestRecipe(),
+            provider: {
+              baseUrl: `http://127.0.0.1:${failServer.port}`,
+              model: "broken-model",
+              structuredOutputMode: "json_object",
+              timeoutMs: 5_000,
+            },
+            worldDir: join(tmpRoot, "world-fail"),
+            cacheRoot: join(tmpRoot, "cache-fail"),
+            logsRoot,
+            logSource: "cli",
+            skipPlaywright: true,
+          });
+        } catch {
+          threw = true;
+        }
+        expect(threw).toBe(true);
+
+        const runFolders = readdirSync(join(logsRoot, "projects", "test-island", "runs")).sort();
+        expect(runFolders.length).toBe(2);
+        const failRunDir = join(
+          logsRoot,
+          "projects",
+          "test-island",
+          "runs",
+          runFolders[1] as string,
+        );
+        const failMeta = JSON.parse(readFileSync(join(failRunDir, "run.json"), "utf8")) as {
+          status: string;
+          error?: { message: string };
+        };
+        expect(failMeta.status).toBe("failed");
+        expect(failMeta.error?.message).toContain("truncated");
+        const errorsLines = readFileSync(join(failRunDir, "errors.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { source: string });
+        expect(errorsLines.some((e) => e.source === "llm")).toBe(true);
+        expect(errorsLines.some((e) => e.source === "pipeline")).toBe(true);
+      } finally {
+        failServer.stop();
+      }
+
+      // Studio chat session logging
+      const chatLogPath = logStudioChatSession({
+        logsRoot,
+        slug: "test-island",
+        provider: {
+          baseUrl: mockServer.baseUrl,
+          model: "mock-qwen4-35b",
+          structuredOutputMode: "json_schema",
+          timeoutMs: 15_000,
+        },
+        messages: [{ role: "user", content: "Hello" }],
+        response: { reply: "Hi!" },
+        durationMs: 42,
+      });
+      expect(existsSync(chatLogPath)).toBe(true);
+      expect(chatLogPath).toContain(join(logsRoot, "projects", "test-island", "chat"));
+    } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
   });

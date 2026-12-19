@@ -4,11 +4,13 @@ import { join, normalize, resolve } from "node:path";
 import {
   type BuiltWorldSummary,
   ForgeAbortedError,
+  type LlmCallLogEntry,
   LlmClient,
   StudioChatApplySchema,
   type StudioChatMessage,
   StudioChatRequestSchema,
   inspectForgeProgress,
+  logStudioChatSession,
   runForgePipeline,
   runStudioChatTurn,
 } from "@zerostory/forge";
@@ -659,6 +661,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           skipTranslation: Boolean(body.skipTranslation),
           worldDir,
           cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
+          logsRoot: join(ctx.rootDir, ".zerostory/logs"),
+          logSource: "studio",
           shellDir: ctx.shellDir,
           avatarsDir: ctx.avatarsDir,
           cleanCache: Boolean(body.cleanCache),
@@ -736,10 +740,14 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         const latestUser =
           [...parsedReq.data.messages].reverse().find((m) => m.role === "user")?.content ?? "";
 
+        const chatStart = performance.now();
+        const chatLlmCalls: LlmCallLogEntry[] = [];
         try {
           const llm = new LlmClient({
             config: provider,
             apiKey: resolveApiKey(ctx),
+            sessionLabel: "chat",
+            onCallLog: (entry) => chatLlmCalls.push(entry),
           });
           const result = await runStudioChatTurn({
             llm,
@@ -751,8 +759,26 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             },
             messages: parsedReq.data.messages as StudioChatMessage[],
           });
+          logStudioChatSession({
+            logsRoot: join(ctx.rootDir, ".zerostory/logs"),
+            slug,
+            provider,
+            messages: parsedReq.data.messages,
+            response: result,
+            llmCalls: chatLlmCalls,
+            durationMs: performance.now() - chatStart,
+          });
           return Response.json(result);
         } catch (err) {
+          logStudioChatSession({
+            logsRoot: join(ctx.rootDir, ".zerostory/logs"),
+            slug,
+            provider,
+            messages: parsedReq.data.messages,
+            llmCalls: chatLlmCalls,
+            error: err,
+            durationMs: performance.now() - chatStart,
+          });
           return Response.json(
             { error: err instanceof Error ? err.message : String(err) },
             { status: 502 },

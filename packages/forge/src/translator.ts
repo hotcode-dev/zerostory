@@ -1,7 +1,13 @@
 import { validateLocalePair } from "@zerostory/harness";
 import type { HarnessDiagnostic, LocaleChunk } from "@zerostory/schema";
 import { z } from "zod";
-import type { ChatMessage, LlmClient, LlmMetrics } from "./llm-client.ts";
+import {
+  type ChatMessage,
+  type LlmClient,
+  type LlmMetrics,
+  LlmStructuredParseError,
+  type LlmStructuredResponse,
+} from "./llm-client.ts";
 import { buildStage5Messages } from "./prompts.ts";
 
 export interface TranslateChunkOptions {
@@ -31,8 +37,14 @@ export async function translateLocaleChunk(options: TranslateChunkOptions): Prom
   const keys = Object.keys(sourceEn);
   const translated: LocaleChunk = {};
 
+  const queue: Array<{ id: string; keys: string[] }> = [];
   for (let i = 0; i < keys.length; i += batchSize) {
-    const batchKeys = keys.slice(i, i + batchSize);
+    queue.push({ id: String(i), keys: keys.slice(i, i + batchSize) });
+  }
+
+  while (queue.length > 0) {
+    const batch = queue.shift() as { id: string; keys: string[] };
+    const batchKeys = batch.keys;
     const sourceBatch: Record<string, string> = {};
     for (const key of batchKeys) {
       const val = sourceEn[key];
@@ -50,12 +62,44 @@ export async function translateLocaleChunk(options: TranslateChunkOptions): Prom
         feedback,
         Boolean(options.enableProseTokens),
       );
-      const res = await llm.completeStructured(
-        `translate_${targetLocale}_${chunkId}_${i}`,
-        TranslationBatchSchema,
-        messages,
-      );
-      options.onMetrics?.(`${chunkId}:${targetLocale}:batch-${i}`, res.metrics, {
+
+      let res: LlmStructuredResponse<Record<string, string>>;
+      try {
+        res = await llm.completeStructured(
+          `translate_${targetLocale}_${chunkId}_${batch.id}`,
+          TranslationBatchSchema,
+          messages,
+        );
+      } catch (err) {
+        if (!(err instanceof LlmStructuredParseError)) {
+          throw err;
+        }
+        options.onMetrics?.(`${chunkId}:${targetLocale}:batch-${batch.id}`, err.metrics, {
+          prompt: err.prompt,
+          response: err.raw,
+        });
+
+        const pendingKeys = Object.keys(pendingBatch);
+        if (err.kind === "json_parse" && pendingKeys.length > 1) {
+          const mid = Math.ceil(pendingKeys.length / 2);
+          queue.unshift(
+            { id: `${batch.id}a`, keys: pendingKeys.slice(0, mid) },
+            { id: `${batch.id}b`, keys: pendingKeys.slice(mid) },
+          );
+          break;
+        }
+
+        if (attempt === maxRetries) {
+          throw new Error(
+            `Translation failed for ${chunkId} (${targetLocale}) after ${maxRetries} retries: ${err.message}`,
+          );
+        }
+
+        feedback = `Previous output was invalid JSON or did not match the expected key-value map (${err.message}). Return ONLY a valid JSON object with properly escaped strings.`;
+        continue;
+      }
+
+      options.onMetrics?.(`${chunkId}:${targetLocale}:batch-${batch.id}`, res.metrics, {
         prompt: res.prompt,
         response: res.raw,
       });
