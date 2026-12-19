@@ -391,5 +391,31 @@ describe("@zerostory/studio server", () => {
     };
     expect(savedPackAvatar.avatar?.mode).toBe("pack");
     expect(savedPackAvatar.avatar?.packPath).toBe("packs/hero");
+
+    // 10. Verify authenticated /api/avatars/:styleId.js serving & allowlist
+    const unauthAvatar = await fetch(`${studio.url}/api/avatars/open-peeps.js`);
+    expect(unauthAvatar.status).toBe(401);
+
+    const invalidAvatar = await fetch(`${studio.url}/api/avatars/invalid-style.js`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(invalidAvatar.status).toBe(400);
+
+    const missingAvatar = await fetch(`${studio.url}/api/avatars/open-peeps.js`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(missingAvatar.status).toBe(404);
+
+    const avatarsDir = join(tmpRoot, "apps/web/dist-avatars");
+    mkdirSync(avatarsDir, { recursive: true });
+    writeFileSync(
+      join(avatarsDir, "open-peeps.js"),
+      "export function renderAvatarSvg(){return '<svg/>';}",
+    );
+    const okAvatar = await fetch(`${studio.url}/api/avatars/open-peeps.js`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(okAvatar.status).toBe(200);
+    expect(okAvatar.headers.get("content-type")).toBe("application/javascript; charset=utf-8");
   }, 30_000);
 });

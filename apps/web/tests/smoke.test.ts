@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AvatarAgeStage, AvatarMood } from "@zerostory/schema";
@@ -291,4 +291,75 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
       "assets/avatars/default.webp",
     );
   });
+
+  test("in-game Character Generator modal opens from avatar badge, rerolls seed, and applies character", async () => {
+    if (!browser) throw new Error("Browser not launched");
+    const distAvatarsDir = resolve(DIST_SHELL_DIR, "../dist-avatars");
+    const avatarBundleDir = mkdtempSync(join(tmpdir(), "zerostory-chargen-"));
+    cpSync(DIST_SHELL_DIR, avatarBundleDir, { recursive: true });
+    cpSync(MINI_ISLAND_DIR, avatarBundleDir, { recursive: true });
+    cpSync(join(distAvatarsDir, "open-peeps.js"), join(avatarBundleDir, "assets/avatar-pack.js"));
+
+    const manifestPath = join(avatarBundleDir, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    manifest.avatarAsset = {
+      mode: "vector",
+      scriptPath: "./assets/avatar-pack.js",
+      styleId: "open-peeps",
+    };
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+
+    const globalPath = join(avatarBundleDir, "chunks/global.json");
+    const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as Record<string, unknown>;
+    globalChunk.avatar = { defaultMood: "neutral", moodRules: [] };
+    writeFileSync(globalPath, JSON.stringify(globalChunk, null, 2), "utf8");
+
+    const localServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const rel = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+        const filePath = join(avatarBundleDir, rel);
+        const file = Bun.file(filePath);
+        if (!(await file.exists())) return new Response("Not Found", { status: 404 });
+        return new Response(file, { headers: { "Content-Type": getMimeType(filePath) } });
+      },
+    });
+
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    try {
+      await page.goto(`http://127.0.0.1:${localServer.port}/?lang=en&seed=42`, {
+        waitUntil: "networkidle",
+      });
+      const badgeBtn = page.locator('button[data-action="open-char-gen"]');
+      await badgeBtn.waitFor({ state: "visible", timeout: 5_000 });
+      await page.locator(".avatar-badge img").waitFor({ state: "visible", timeout: 5_000 });
+      await badgeBtn.click();
+
+      await page.locator(".char-gen-modal").waitFor({ state: "visible", timeout: 5_000 });
+      const initialSeedText = await page.locator(".char-gen-seed").textContent();
+      expect(initialSeedText).toBe("Seed #42");
+
+      await page.locator('button[data-action="char-gen-reroll"]').click();
+      const rerolledSeedText = await page.locator(".char-gen-seed").textContent();
+      expect(rerolledSeedText).not.toBe("Seed #42");
+
+      await page.locator('button[data-action="char-gen-apply"]').click();
+      await page.locator(".char-gen-modal").waitFor({ state: "detached", timeout: 5_000 });
+      await page.locator(".avatar-badge img").waitFor({ state: "visible", timeout: 5_000 });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+      localServer.stop(true);
+      rmSync(avatarBundleDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

@@ -13,6 +13,7 @@ import {
   runStudioChatTurn,
 } from "@zerostory/forge";
 import {
+  AvatarStyleIdSchema,
   type ProviderConfig,
   ProviderConfigSchema,
   type WorldRecipe,
@@ -318,6 +319,28 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
   if (url.pathname.startsWith("/api/")) {
     if (!isAuthenticatedRequest(req, ctx.launchSecret)) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // Prebuilt CC0 vector avatar ESM chunks for Studio live character generator
+    const avatarChunkMatch = url.pathname.match(/^\/api\/avatars\/([^/]+)\.js$/);
+    if (avatarChunkMatch && req.method === "GET") {
+      const parsedStyle = AvatarStyleIdSchema.safeParse(avatarChunkMatch[1]);
+      if (!parsedStyle.success) {
+        return Response.json({ error: "Unknown avatar styleId" }, { status: 400 });
+      }
+      const chunkPath = join(ctx.avatarsDir, `${parsedStyle.data}.js`);
+      if (!existsSync(chunkPath)) {
+        return Response.json(
+          { error: "Avatar chunk not built. Run bun run build:web first." },
+          { status: 404 },
+        );
+      }
+      return new Response(Bun.file(chunkPath), {
+        headers: {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
     }
 
     // Settings

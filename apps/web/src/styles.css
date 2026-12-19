@@ -77,15 +77,37 @@ body {
   z-index: 2;
   width: 56px;
   height: 56px;
+  padding: 0;
   border-radius: 50%;
   border: 2px solid var(--accent);
   background: var(--bg);
   overflow: hidden;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.avatar-badge:hover {
+  transform: scale(1.05);
+  box-shadow: 0 4px 14px rgba(244, 162, 97, 0.4);
+}
+
+.avatar-badge:active {
+  transform: scale(0.96);
 }
 
 .avatar-badge[hidden] {
   display: none;
+}
+
+.avatar-badge-static {
+  cursor: default;
+}
+
+.avatar-badge-static:hover,
+.avatar-badge-static:active {
+  transform: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 
 .avatar-img {
@@ -97,6 +119,91 @@ body {
 
 .avatar-img.pixelated {
   image-rendering: pixelated;
+}
+
+.char-gen-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(5, 9, 20, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.char-gen-modal {
+  width: 100%;
+  max-width: 340px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+.char-gen-title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.char-gen-preview {
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  border: 3px solid var(--accent);
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.char-gen-seed {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.char-gen-moods {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.char-gen-chip {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.char-gen-chip.active {
+  background: var(--teal);
+  color: var(--accent-text);
+  border-color: var(--teal);
+}
+
+.char-gen-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.char-gen-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
 .play-panel {

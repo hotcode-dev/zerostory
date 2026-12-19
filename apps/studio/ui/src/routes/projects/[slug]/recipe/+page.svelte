@@ -37,6 +37,75 @@ let recipeJson = $state("");
 let validationIssues = $state<string[]>([]);
 let loadError = $state("");
 let status = $state("");
+let previewSeed = $state(42);
+let previewMood = $state<AvatarMood>("neutral");
+let previewAge = $state<AvatarAgeStage>("adult");
+let previewDataUri = $state("");
+let previewError = $state("");
+
+type AvatarPreviewModule = {
+  renderAvatarSvg: (state: {
+    seed: number;
+    mood: AvatarMood;
+    ageStage: AvatarAgeStage;
+  }) => string;
+};
+const avatarPreviewModules = new Map<AvatarStyleId, AvatarPreviewModule>();
+
+$effect(() => {
+  const avatar = recipe?.avatar;
+  if (!avatar || avatar.mode !== "vector") {
+    previewDataUri = "";
+    previewError = "";
+    return;
+  }
+  const styleId = avatar.styleId;
+  const seed = previewSeed;
+  const mood = previewMood;
+  const ageStage = previewAge;
+  let cancelled = false;
+
+  const renderWithMod = (mod: AvatarPreviewModule) => {
+    if (cancelled) return;
+    try {
+      const derivedSeed = (seed ^ 0x41564154) >>> 0;
+      const svg = mod.renderAvatarSvg({ seed: derivedSeed, mood, ageStage });
+      previewDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      previewError = "";
+    } catch (err) {
+      previewDataUri = "";
+      previewError = err instanceof Error ? err.message : String(err);
+    }
+  };
+
+  const cached = avatarPreviewModules.get(styleId);
+  if (cached) {
+    renderWithMod(cached);
+  } else {
+    const chunkUrl = new URL(`/api/avatars/${styleId}.js`, window.location.origin).href;
+    void (import(/* @vite-ignore */ chunkUrl) as Promise<AvatarPreviewModule>)
+      .then((mod) => {
+        avatarPreviewModules.set(styleId, mod);
+        renderWithMod(mod);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        previewDataUri = "";
+        previewError =
+          err instanceof Error
+            ? `Avatar chunk unavailable (${err.message}). Run bun run build:web.`
+            : "Avatar chunk unavailable. Run bun run build:web.";
+      });
+  }
+
+  return () => {
+    cancelled = true;
+  };
+});
+
+function randomizePreviewSeed(): void {
+  previewSeed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
+}
 
 const isValid = $derived(validationIssues.length === 0 && recipe !== null);
 const totalTicks = $derived(recipe ? recipe.maxPhase * recipe.ticksPerPhase : 0);
@@ -786,6 +855,62 @@ async function save(): Promise<void> {
                       {/each}
                     </select>
                   </div>
+
+                  <div class="avatar-gen-box">
+                    <div class="avatar-gen-stage">
+                      {#if previewDataUri}
+                        <img
+                          class="avatar-gen-img"
+                          src={previewDataUri}
+                          alt="Live avatar preview"
+                        />
+                      {:else}
+                        <div class="avatar-gen-empty mono">
+                          {previewError ? "!" : "..."}
+                        </div>
+                      {/if}
+                    </div>
+                    <div class="avatar-gen-controls">
+                      <div class="swatch-row">
+                        <input
+                          class="input mono tabular"
+                          type="number"
+                          aria-label="Preview seed"
+                          bind:value={previewSeed}
+                        />
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          onclick={randomizePreviewSeed}
+                        >
+                          <span>Reroll</span>
+                        </button>
+                      </div>
+                      <div class="swatch-row">
+                        <select
+                          class="select mono"
+                          aria-label="Preview mood"
+                          bind:value={previewMood}
+                        >
+                          {#each AVATAR_MOODS as mood}
+                            <option value={mood}>{mood}</option>
+                          {/each}
+                        </select>
+                        <select
+                          class="select mono"
+                          aria-label="Preview age stage"
+                          bind:value={previewAge}
+                        >
+                          {#each AVATAR_AGE_STAGES as stage}
+                            <option value={stage}>{stage}</option>
+                          {/each}
+                        </select>
+                      </div>
+                      {#if previewError}
+                        <p class="empty-inline">{previewError}</p>
+                      {/if}
+                    </div>
+                  </div>
                 {:else}
                   <div class="field">
                     <label class="field-label" for="r-avatar-pack-path">Local Avatar Pack Path</label>
@@ -1266,6 +1391,49 @@ async function save(): Promise<void> {
     .recipe-grid {
       grid-template-columns: 1fr;
     }
+  }
+
+  .avatar-gen-box {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  }
+
+  .avatar-gen-stage {
+    flex: 0 0 88px;
+    width: 88px;
+    height: 88px;
+    border-radius: 50%;
+    border: 2px solid var(--accent, #f4a261);
+    background: var(--bg, #0b132b);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .avatar-gen-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .avatar-gen-empty {
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+
+  .avatar-gen-controls {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
   @media (max-width: 720px) {
