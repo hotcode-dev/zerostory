@@ -2,15 +2,29 @@
   "slug": "mountain-shrine",
   "title": "2-Night Mountain Shrine",
   "themePrompt": "Snowbound traveler sheltering inside an abandoned cedar mountain shrine for 2 winter nights until the pass clears. Balance body warmth and shrine incense across 2 nights (12 hours each) to reach one of 4 endings: mountain rescue bell, clear-dawn descent, hidden moon-gate spirit pact secret ending, or frostbite collapse.",
-  "locales": ["en", "th"],
+  "locales": [
+    "en"
+  ],
   "chunkStrategy": "by_day",
-  "ticksPerPhase": 12,
+  "ticksPerPhase": 4,
   "maxPhase": 2,
-  "targetStorylets": 12,
-  "targetEndings": 4,
+  "targetStorylets": 4,
+  "targetEndings": 2,
   "stats": [
-    { "id": "warmth", "labelEn": "Warmth", "initial": 85, "min": 0, "max": 100 },
-    { "id": "incense", "labelEn": "Shrine Incense", "initial": 75, "min": 0, "max": 100 }
+    {
+      "id": "warmth",
+      "labelEn": "Warmth",
+      "initial": 85,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "id": "incense",
+      "labelEn": "Shrine Incense",
+      "initial": 75,
+      "min": 0,
+      "max": 100
+    }
   ],
   "axes": [
     {
@@ -21,7 +35,13 @@
       "max": 100
     }
   ],
-  "svgPalette": ["#101D1B", "#4FA392", "#F2A65A", "#F4E8C1", "#D95D39"],
+  "svgPalette": [
+    "#101D1B",
+    "#4FA392",
+    "#F2A65A",
+    "#F4E8C1",
+    "#D95D39"
+  ],
   "enExemplars": [
     "Powder snow drifts under the vermilion torii while a single paper lantern sways above the cedar steps.",
     "The bronze bell hums faintly in the wind, as if someone struck it from the mist-choked ridge."
@@ -30,6 +50,9 @@
     "หิมะละเอียดปลิวลอดเสาโทริอิสีชาด ขณะที่โคมกระดาษดวงเดียวแกว่งไกวเหนือบันไดไม้ซีดาร์",
     "ระฆังสำริดสั่นก้องแผ่วเบาตามแรงลม ราวกับมีใครบางคนลั่นมันจากสันเขาที่ปกคลุมด้วยหมอก"
   ],
-  "winRateBand": { "min": 0.25, "max": 0.75 },
+  "winRateBand": {
+    "min": 0.25,
+    "max": 0.75
+  },
   "maxEndingShare": 0.6
 }
