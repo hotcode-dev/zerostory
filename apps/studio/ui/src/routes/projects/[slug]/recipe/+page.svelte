@@ -291,6 +291,8 @@ async function save(): Promise<void> {
           <span>·</span>
           <span>{recipe.chunkStrategy}</span>
           <span>·</span>
+          <span>{recipe.sceneArt?.packPath ? "local pack.json" : "procedural 2:1"}</span>
+          <span>·</span>
           <span>{totalTicks} total ticks</span>
           {#if dirty}
             <span class="badge badge-warning">Unsaved</span>
@@ -603,13 +605,18 @@ async function save(): Promise<void> {
         <aside class="col-side">
           <section class="panel">
             <div class="panel-header">
-              <h2>Locked SVG Scene Palette</h2>
+              <h2>Scene Art &amp; Palette (2:1)</h2>
               <button type="button" class="btn btn-sm" onclick={addPaletteColor}>
                 <Icon name="plus" size={13} />
                 <span>Color</span>
               </button>
             </div>
             <div class="panel-body stack">
+              <div class="palette-hint mono">
+                {recipe.sceneArt?.packPath
+                  ? `Mode: Local pack.json (${recipe.sceneArt.packPath})`
+                  : "Mode: Built-in Procedural Vector (1280×640 SVG)"} · [0] surface · [1] highlight · [2] accent
+              </div>
               <div class="palette-strip" aria-hidden="true">
                 {#each recipe.svgPalette as hex}
                   <div class="strip-cell" style="background: {hex}"></div>
@@ -821,6 +828,12 @@ async function save(): Promise<void> {
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .palette-hint {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    line-height: 1.45;
   }
 
   .two-col {

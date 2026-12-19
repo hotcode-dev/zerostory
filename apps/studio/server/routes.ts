@@ -614,7 +614,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           worldDir,
         });
         const checkpointSummary = progress.hasCheckpoint
-          ? `Stage 1 done, ${progress.stage2Done}/${progress.stage2Total} storylets, ${progress.stage3Done}/${progress.stage3Total} SVGs, ${progress.stage5Done}/${progress.stage5Total} translations (next: ${progress.nextStage})`
+          ? `Stage 1 done, ${progress.stage2Done}/${progress.stage2Total} storylets, ${progress.stage3Done}/${progress.stage3Total} scenes, ${progress.stage5Done}/${progress.stage5Total} translations (next: ${progress.nextStage})`
           : "No checkpoints yet";
         const latestUser =
           [...parsedReq.data.messages].reverse().find((m) => m.role === "user")?.content ?? "";

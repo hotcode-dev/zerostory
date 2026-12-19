@@ -289,7 +289,7 @@ async function stopRun(): Promise<void> {
           <span class="badge badge-success">Checkpoint Saved</span>
           <span class="checkpoint-stats mono tabular">
             Stage 1 ✓ · Storylets {runStatus.progress.stage2Done}/{runStatus.progress.stage2Total} ·
-            SVGs {runStatus.progress.stage3Done}/{runStatus.progress.stage3Total}
+            Scenes {runStatus.progress.stage3Done}/{runStatus.progress.stage3Total}
             {#if runStatus.progress.stage5Total > 0}
               · Locales {runStatus.progress.stage5Done}/{runStatus.progress.stage5Total}
             {/if}

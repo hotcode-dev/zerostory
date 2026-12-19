@@ -3,6 +3,7 @@ import { page } from "$app/state";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import type { WorldManifest } from "@zerostory/schema";
 
 const slug = $derived(page.params.slug ?? "");
 const project = $derived(workspace.findProject(slug));
@@ -11,15 +12,45 @@ let viewport = $state<"360x640" | "390x844">("390x844");
 let lang = $state<"en" | "th">("en");
 let reloadKey = $state(0);
 let forceShowPreview = $state(false);
+let manifest = $state<WorldManifest | null>(null);
 
 const dims = $derived(viewport === "360x640" ? { w: 360, h: 640 } : { w: 390, h: 844 });
 const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !project?.hasDist);
+const sceneEntries = $derived(manifest ? Object.entries(manifest.assets) : []);
+
+$effect(() => {
+  const currentSlug = slug;
+  const key = reloadKey;
+  void key;
+  if (!currentSlug || showEmptyState) {
+    manifest = null;
+    return;
+  }
+  let cancelled = false;
+  void fetch(`/api/projects/${currentSlug}/preview/manifest.json`, {
+    credentials: "same-origin",
+  })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      return (await res.json()) as WorldManifest;
+    })
+    .then((loaded) => {
+      if (!cancelled) manifest = loaded;
+    })
+    .catch(() => {
+      if (!cancelled) manifest = null;
+    });
+
+  return () => {
+    cancelled = true;
+  };
+});
 </script>
 
 <WorldMeridian
   {slug}
   activeStage="preview"
-  subtitle="Static 9:16 mobile runtime &amp; bundle export"
+  subtitle="Static 9:16 split-panel runtime, 2:1 scene gallery &amp; 4:5 card export"
 >
   {#snippet actions()}
     <div class="segmented" role="group" aria-label="Viewport size">
@@ -80,12 +111,26 @@ const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !projec
       </div>
     </section>
   {:else}
-    <div class="stage-wrap">
+    {#if manifest && manifest.schemaVersion < 2}
+      <div class="banner banner-warning stale-banner" role="status">
+        <span>
+          This bundle was built with schema v{manifest.schemaVersion}. Re-forge to upgrade to schema
+          v2 (2:1 scenes &amp; 4:5 share cards).
+        </span>
+        <a class="btn btn-sm" href="/projects/{slug}/run">Re-Forge</a>
+      </div>
+    {/if}
+
+    <div class="preview-layout">
       <div class="device-shell">
         <div class="device-meta mono tabular">
           <span>{dims.w}×{dims.h}</span>
           <span>·</span>
           <span>?lang={lang}</span>
+          {#if manifest}
+            <span>·</span>
+            <span>schema v{manifest.schemaVersion}</span>
+          {/if}
         </div>
         {#key `${slug}-${lang}-${reloadKey}`}
           <iframe
@@ -97,6 +142,36 @@ const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !projec
           ></iframe>
         {/key}
       </div>
+
+      {#if sceneEntries.length > 0}
+        <aside class="panel scene-gallery" aria-label="Compiled 2:1 scene assets">
+          <div class="panel-header">
+            <h2>Compiled Scenes (2:1)</h2>
+            <span class="badge mono tabular">{sceneEntries.length}</span>
+          </div>
+          <div class="panel-body gallery-list">
+            {#each sceneEntries as [bgTag, asset]}
+              <figure class="scene-card">
+                <div class="scene-thumb-wrap">
+                  <img
+                    class="scene-thumb"
+                    class:pixelated={Boolean(asset.pixelated)}
+                    src="/api/projects/{slug}/preview/{asset.path}?v={manifest?.worldHash ?? reloadKey}"
+                    alt={bgTag}
+                    loading="lazy"
+                  />
+                </div>
+                <figcaption class="scene-meta mono tabular">
+                  <span class="scene-tag">{bgTag}</span>
+                  <span class="scene-dims">
+                    {(asset.format ?? "svg").toUpperCase()} · {asset.width}×{asset.height}
+                  </span>
+                </figcaption>
+              </figure>
+            {/each}
+          </div>
+        </aside>
+      {/if}
     </div>
   {/if}
 </div>
@@ -108,6 +183,12 @@ const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !projec
     display: flex;
     flex-direction: column;
     align-items: center;
+    gap: 16px;
+  }
+
+  .stale-banner {
+    width: 100%;
+    max-width: 960px;
   }
 
   .empty-panel {
@@ -141,10 +222,14 @@ const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !projec
     justify-content: center;
   }
 
-  .stage-wrap {
+  .preview-layout {
     width: 100%;
+    max-width: 1040px;
     display: flex;
+    align-items: flex-start;
     justify-content: center;
+    gap: 24px;
+    flex-wrap: wrap;
     padding: 8px 0 16px;
   }
 
@@ -173,6 +258,68 @@ const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !projec
     display: block;
   }
 
+  .scene-gallery {
+    flex: 1 1 320px;
+    max-width: 440px;
+    min-width: 280px;
+  }
+
+  .gallery-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: 760px;
+    overflow-y: auto;
+  }
+
+  .scene-card {
+    margin: 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-recessed);
+  }
+
+  .scene-thumb-wrap {
+    width: 100%;
+    aspect-ratio: 2 / 1;
+    background: #050914;
+    overflow: hidden;
+  }
+
+  .scene-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .scene-thumb.pixelated {
+    image-rendering: pixelated;
+  }
+
+  .scene-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+
+  .scene-tag {
+    font-weight: 600;
+    color: var(--ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .scene-dims {
+    flex-shrink: 0;
+    color: var(--ink-muted);
+  }
+
   @media (max-width: 720px) {
     .page {
       padding: 16px 12px 32px;
@@ -181,6 +328,10 @@ const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !projec
     .phone-frame {
       border-width: 6px;
       border-radius: 20px;
+    }
+
+    .scene-gallery {
+      max-width: 100%;
     }
   }
 </style>
