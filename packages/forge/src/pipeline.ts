@@ -1037,14 +1037,21 @@ export async function runForgePipeline(
         );
       }
 
-      let negativeConstraint: string | undefined;
+      const negativeConstraints: string[] = [];
+      const addConstraint = (reason: string): void => {
+        if (!negativeConstraints.includes(reason)) {
+          negativeConstraints.push(reason);
+        }
+      };
       for (let attempt = 1; attempt <= 3; attempt++) {
         assertNotAborted(options.signal, stageName);
+        const combinedConstraint =
+          negativeConstraints.length > 0 ? negativeConstraints.join("\n- ") : undefined;
         try {
           const res = await llm.completeStructured(
             "stage2_storylet",
             Stage2OutputSchema,
-            [prefixMsg, buildUserMsg(negativeConstraint)],
+            [prefixMsg, buildUserMsg(combinedConstraint)],
             makeStreamOptions(stageName, itemId),
           );
           emit({
@@ -1068,16 +1075,21 @@ export async function runForgePipeline(
               .diagnostics,
           ];
           if (diags.length > 0) {
-            negativeConstraint = diags.map((d) => d.message).join("; ");
+            const reason = diags.map((d) => d.message).join("; ");
+            addConstraint(reason);
             emit({
               type: "inner_gate",
               itemId,
               attempt,
               passed: false,
-              reason: negativeConstraint,
+              reason,
             });
             if (attempt === 3) {
-              throw new Error(`Storylet "${itemId}" failed inner gate: ${negativeConstraint}`);
+              const errMsg = `Storylet "${itemId}" failed inner gate: ${reason}`;
+              if (stageName === "stage2") {
+                cache.recordError("stage2", errMsg, itemId);
+              }
+              throw new Error(errMsg);
             }
             continue;
           }
@@ -1088,18 +1100,21 @@ export async function runForgePipeline(
             dedupCorpus,
           );
           if (dup) {
-            negativeConstraint = `Too similar (${dup.similarity.toFixed(2)}) to "${dup.collidingId}": "${dup.collidingText.slice(0, 120)}". Write a completely different situation.`;
+            const reason = `Too similar (${dup.similarity.toFixed(2)}) to "${dup.collidingId}": "${dup.collidingText.slice(0, 120)}". Write a completely different situation.`;
+            addConstraint(reason);
             emit({
               type: "inner_gate",
               itemId,
               attempt,
               passed: false,
-              reason: negativeConstraint,
+              reason,
             });
             if (attempt === 3) {
-              throw new Error(
-                `Storylet "${itemId}" collided after 3 attempts: ${negativeConstraint}`,
-              );
+              const errMsg = `Storylet "${itemId}" collided after 3 attempts: ${reason}`;
+              if (stageName === "stage2") {
+                cache.recordError("stage2", errMsg, itemId);
+              }
+              throw new Error(errMsg);
             }
             continue;
           }
@@ -1121,17 +1136,26 @@ export async function runForgePipeline(
           return;
         } catch (err) {
           assertNotAborted(options.signal, stageName);
-          negativeConstraint = err instanceof Error ? err.message : String(err);
+          const errMsg = err instanceof Error ? err.message : String(err);
+          // Re-throw terminal inner-gate / collision failures without emitting a duplicate retry event
+          if (
+            attempt === 3 &&
+            (errMsg.startsWith(`Storylet "${itemId}" failed inner gate:`) ||
+              errMsg.startsWith(`Storylet "${itemId}" collided after 3 attempts:`))
+          ) {
+            throw err;
+          }
+          addConstraint(errMsg);
           emit({
             type: "inner_gate",
             itemId,
             attempt,
             passed: false,
-            reason: negativeConstraint,
+            reason: errMsg,
           });
           if (attempt === 3) {
             if (stageName === "stage2") {
-              cache.recordError("stage2", negativeConstraint, itemId);
+              cache.recordError("stage2", errMsg, itemId);
             }
             throw err;
           }

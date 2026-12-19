@@ -772,6 +772,7 @@ async function stopRun(): Promise<void> {
     <div class="stage-grid">
       {#each ALL_STAGES as item}
         {@const live = stages.find((s) => s.stage === item.id)}
+        {@const stageIsRunning = live?.status === "running"}
         {@const selected = selectedStages.includes(item.id)}
         {@const canEdit = item.editable && stageHasCachedArtifact(item.id)}
         {@const stats = stageStatsFor(item.id)}
@@ -825,8 +826,10 @@ async function stopRun(): Promise<void> {
                   type="button"
                   class="stage-mini-btn"
                   onclick={() => openStageEditor(item.id as EditableStage)}
-                  disabled={isRunning}
-                  title="Edit cached {item.label} JSON"
+                  disabled={stageIsRunning}
+                  title={stageIsRunning
+                    ? `${item.label} is currently running`
+                    : `Edit cached ${item.label} JSON`}
                 >
                   Edit
                 </button>
@@ -851,6 +854,9 @@ async function stopRun(): Promise<void> {
 
   {#if editingStage}
     {@const items = stageItemKeys(editingStage)}
+    {@const editingStageIsRunning = stages.some(
+      (s) => s.stage === editingStage && s.status === "running",
+    )}
     <section class="panel stage-editor-panel" aria-label="Stage artifact editor">
       <div class="panel-header stage-panel-header">
         <div class="stream-title">
@@ -883,7 +889,10 @@ async function stopRun(): Promise<void> {
             type="button"
             class="btn btn-sm"
             onclick={() => saveStageEdit(false)}
-            disabled={editorLoading || editorSaving}
+            disabled={editorLoading || editorSaving || editingStageIsRunning}
+            title={editingStageIsRunning
+              ? `${formatStageLabel(editingStage)} is currently running`
+              : "Save edited JSON to checkpoint cache"}
           >
             {editorSaving ? "Saving..." : "Save"}
           </button>

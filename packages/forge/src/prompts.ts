@@ -99,7 +99,7 @@ export function buildStage2Prefix(
   ];
   if (enableProseTokens) {
     rules.push(
-      "5. You may optionally use {{persona.name}}, {{persona.city}}, and {{persona.country}} ONLY in storylet body (*.body) prose using gender-neutral 2nd-person phrasing. NEVER use {{persona.*}} in titles (*.title), button labels (*.label), or ending epilogues.",
+      "5. You may optionally use {{persona.name}}, {{persona.city}}, and {{persona.country}} ONLY in storylet body (*.body) prose using gender-neutral 2nd-person phrasing. NEVER use {{persona.*}} in titles (*.title), button labels (*.label), outcome text (*.outcome), or ending epilogues.",
     );
   }
   rules.push(
