@@ -45,7 +45,7 @@ export const IdentityPoolCountrySchema = z
     code: IdentityCountryCodeSchema,
     weight: z.number().positive(),
     labels: z.record(z.string().min(2), z.string().min(1).max(22)),
-    names: z.array(z.string().min(1).max(24)).min(1),
+    names: z.record(z.string().min(2), z.array(z.string().min(1).max(24)).min(1)),
     cities: z.record(z.string().min(2), z.array(z.string().min(1).max(20)).min(1)),
   })
   .superRefine((val, ctx) => {
@@ -55,6 +55,24 @@ export const IdentityPoolCountrySchema = z
         path: ["labels"],
         message: 'Country labels must include the "en" locale.',
       });
+    }
+    const enNames = val.names.en;
+    if (!enNames) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["names"],
+        message: 'Country names must include the "en" locale.',
+      });
+    } else {
+      for (const [locale, list] of Object.entries(val.names)) {
+        if (list.length !== enNames.length) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["names", locale],
+            message: `Country "${val.code}" names["${locale}"] length (${list.length}) must match names.en length (${enNames.length}).`,
+          });
+        }
+      }
     }
     const enCities = val.cities.en;
     if (!enCities) {

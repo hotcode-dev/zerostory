@@ -653,14 +653,14 @@ describe("@zerostory/engine", () => {
           code: "JP",
           weight: 100,
           labels: { en: "Japan", th: "ญี่ปุ่น" },
-          names: ["Kenji Sato", "Yuki Tanaka"],
+          names: { en: ["Kenji Sato", "Yuki Tanaka"], th: ["เคนจิ ซาโตะ", "ยูกิ ทานากะ"] },
           cities: { en: ["Osaka", "Tokyo"], th: ["โอซาก้า", "โตเกียว"] },
         },
         {
           code: "TH",
           weight: 100,
           labels: { en: "Thailand", th: "ไทย" },
-          names: ["Niran Chai", "Suda Boon"],
+          names: { en: ["Niran Chai", "Suda Boon"], th: ["นิรันดร์ ชัย", "สุดา บุญ"] },
           cities: { en: ["Chiang Mai", "Bangkok"], th: ["เชียงใหม่", "กรุงเทพฯ"] },
         },
       ],
@@ -673,7 +673,7 @@ describe("@zerostory/engine", () => {
 
     const enView = resolvePersonaView(p1, pool, "en");
     const thView = resolvePersonaView(p1, pool, "th");
-    expect(enView.displayName).toBe(thView.displayName);
+    expect(enView.displayName).not.toBe(thView.displayName);
     expect(enView.country).not.toBe(thView.country);
     expect(enView.city).not.toBe(thView.city);
     expect(enView.job).not.toBe(thView.job);

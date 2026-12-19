@@ -537,7 +537,7 @@ describe("@zerostory/schema", () => {
           code: "JP",
           weight: 125,
           labels: { en: "Japan", th: "ญี่ปุ่น" },
-          names: ["Kenji Sato", "Yuki Tanaka"],
+          names: { en: ["Kenji Sato", "Yuki Tanaka"], th: ["เคนจิ ซาโตะ", "ยูกิ ทานากะ"] },
           cities: { en: ["Osaka", "Tokyo"], th: ["โอซาก้า", "โตเกียว"] },
         },
       ],

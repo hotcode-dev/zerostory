@@ -501,6 +501,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
     if (url.pathname === "/api/provider/test" && req.method === "POST") {
       let config = readProviderSettings(ctx.rootDir);
       let requestApiKey: string | undefined;
+      let useTranslationKey = false;
       const rawBody = await req.text().catch(() => "");
       if (rawBody.trim().length > 0) {
         let parsedJson: unknown;
@@ -510,9 +511,16 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
         }
         if (typeof parsedJson === "object" && parsedJson !== null) {
-          const { apiKey, ...configFields } = parsedJson as Record<string, unknown>;
+          const {
+            apiKey,
+            useTranslationKey: useTrKey,
+            ...configFields
+          } = parsedJson as Record<string, unknown>;
           if (typeof apiKey === "string") {
             requestApiKey = apiKey;
+          }
+          if (useTrKey === true) {
+            useTranslationKey = true;
           }
           const parsed = ProviderConfigSchema.safeParse(configFields);
           if (!parsed.success) {
@@ -522,7 +530,10 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         }
       }
       try {
-        const client = new LlmClient({ config, apiKey: resolveApiKey(ctx, requestApiKey) });
+        const resolvedKey = useTranslationKey
+          ? resolveTranslationApiKey(ctx, requestApiKey)
+          : resolveApiKey(ctx, requestApiKey);
+        const client = new LlmClient({ config, apiKey: resolvedKey });
         const result = await client.testConnection();
         return Response.json(result);
       } catch (err) {

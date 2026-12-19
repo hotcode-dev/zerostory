@@ -1,9 +1,10 @@
 {
   "slug": "mountain-shrine",
-  "title": "2-Night Mountain Shrine",
-  "themePrompt": "Snowbound traveler sheltering inside an abandoned cedar mountain shrine for 2 winter nights until the pass clears. Balance body warmth and shrine incense across 2 nights (12 hours each) to reach one of 4 endings: mountain rescue bell, clear-dawn descent, hidden moon-gate spirit pact secret ending, or frostbite collapse.",
+  "title": "2-Night House of the Psycho",
+  "themePrompt": "Trapped inside a locked suburban house with a deranged psycho killer stalking the dark hallways for 2 nights until dawn rescue arrives. Balance Health and Composure across 2 nights (4 turns per night) as you barricade doors, hide in shadows, and search for an escape to reach one of 2 endings: break free at dawn or fall to the killer.",
   "locales": [
-    "en"
+    "en",
+    "th"
   ],
   "chunkStrategy": "by_day",
   "ticksPerPhase": 4,
@@ -12,15 +13,15 @@
   "targetEndings": 2,
   "stats": [
     {
-      "id": "warmth",
-      "labelEn": "Warmth",
+      "id": "health",
+      "labelEn": "Health",
       "initial": 85,
       "min": 0,
       "max": 100
     },
     {
-      "id": "incense",
-      "labelEn": "Shrine Incense",
+      "id": "composure",
+      "labelEn": "Composure",
       "initial": 75,
       "min": 0,
       "max": 100
@@ -28,31 +29,41 @@
   ],
   "axes": [
     {
-      "id": "skeptic_devout",
-      "labelEn": "Skeptic vs Devout",
+      "id": "hider_fighter",
+      "labelEn": "Hider vs Fighter",
       "initial": 0,
       "min": -100,
       "max": 100
     }
   ],
   "svgPalette": [
-    "#101D1B",
-    "#4FA392",
-    "#F2A65A",
-    "#F4E8C1",
-    "#D95D39"
+    "#111318",
+    "#2B303A",
+    "#8C2D2D",
+    "#D6C7B2",
+    "#E05A47"
   ],
   "enExemplars": [
-    "Powder snow drifts under the vermilion torii while a single paper lantern sways above the cedar steps.",
-    "The bronze bell hums faintly in the wind, as if someone struck it from the mist-choked ridge."
+    "Floorboards groan overhead while the kitchen deadbolt clicks shut from the other side.",
+    "A shadow lingers beneath the basement door, humming a nursery rhyme as your breath fogs the glass."
   ],
   "thExemplars": [
-    "หิมะละเอียดปลิวลอดเสาโทริอิสีชาด ขณะที่โคมกระดาษดวงเดียวแกว่งไกวเหนือบันไดไม้ซีดาร์",
-    "ระฆังสำริดสั่นก้องแผ่วเบาตามแรงลม ราวกับมีใครบางคนลั่นมันจากสันเขาที่ปกคลุมด้วยหมอก"
+    "ไม้กระดานชั้นบนลั่นเอี๊ยด ขณะที่กลอนประตูครัวถูกคล้องปิดจากอีกฝั่งอย่างเงียบเชียบ",
+    "เงาดำยืนนิ่งอยู่หลังประตูห้องใต้ดิน ฮัมเพลงกล่อมเด็กแผ่วเบาขณะที่ลมหายใจของคุณเกาะฝ้าบนกระจก"
   ],
   "winRateBand": {
     "min": 0.25,
     "max": 0.75
   },
-  "maxEndingShare": 0.6
+  "maxEndingShare": 0.6,
+  "avatar": {
+    "mode": "vector",
+    "styleId": "open-peeps",
+    "moodRules": [],
+    "defaultMood": "neutral"
+  },
+  "identity": {
+    "weighting": "population",
+    "enableProseTokens": true
+  }
 }

@@ -68,6 +68,7 @@ export type SaveSettingsPayload = StudioSettings & {
 
 export type TestProviderPayload = ProviderConfig & {
   apiKey?: string;
+  useTranslationKey?: boolean;
 };
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {

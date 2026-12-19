@@ -10,6 +10,7 @@ let baseUrl = $state("http://127.0.0.1:8000/v1");
 let model = $state("qwen4-35B-A3B");
 let apiKeyInput = $state("");
 let showApiKey = $state(false);
+let editingApiKey = $state(false);
 let structuredOutputMode = $state<"json_schema" | "json_object">("json_schema");
 let extraBodyText = $state("");
 let timeoutMs = $state(120000);
@@ -24,6 +25,8 @@ let trModel = $state("openthaigpt-2.0-27b");
 let trStructuredOutputMode = $state<"json_schema" | "json_object">("json_object");
 let trTimeoutMs = $state(120000);
 let trApiKeyInput = $state("");
+let showTrApiKey = $state(false);
+let editingTrApiKey = $state(false);
 let hasTranslationApiKey = $state(false);
 let translationApiKeySource = $state<"session" | "env" | "none">("none");
 let testingTranslation = $state(false);
@@ -200,6 +203,10 @@ async function save(e: Event): Promise<void> {
     if (apiKeyInput.trim() || trApiKeyInput.trim()) {
       apiKeyInput = "";
       trApiKeyInput = "";
+      editingApiKey = false;
+      editingTrApiKey = false;
+      showApiKey = false;
+      showTrApiKey = false;
       status =
         "Settings saved to .zerostory/settings.json. API key(s) stored in server memory for this session only.";
     } else {
@@ -224,9 +231,33 @@ async function clearSessionKey(): Promise<void> {
       clearApiKey: true,
     });
     apiKeyInput = "";
+    editingApiKey = false;
     hasApiKey = res.hasApiKey;
     apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
     status = "Cleared in-memory session API key.";
+    await workspace.refreshSettings();
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  } finally {
+    saving = false;
+  }
+}
+
+async function clearTranslationSessionKey(): Promise<void> {
+  error = "";
+  status = "";
+  saving = true;
+  try {
+    const res = await studioApi.saveSettings({
+      ...buildConfigFromForm(),
+      translationApiKey: undefined,
+      clearTranslationApiKey: true,
+    });
+    trApiKeyInput = "";
+    editingTrApiKey = false;
+    hasTranslationApiKey = Boolean(res.hasTranslationApiKey);
+    translationApiKeySource = res.translationApiKeySource ?? "none";
+    status = "Cleared in-memory session translation API key.";
     await workspace.refreshSettings();
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
@@ -246,6 +277,7 @@ async function testTranslationConnection(): Promise<void> {
       model: trModel.trim(),
       structuredOutputMode: trStructuredOutputMode,
       timeoutMs: Number(trTimeoutMs),
+      useTranslationKey: true,
       ...(trApiKeyInput.trim() ? { apiKey: trApiKeyInput.trim() } : {}),
     });
     tokensPerSec = res.tokensPerSec;
@@ -339,40 +371,76 @@ const keyBadgeLabel = $derived(
             <div class="field">
               <div class="label-row">
                 <label class="field-label" for="provider-key">API Key (optional)</label>
-                {#if apiKeySource === "session"}
+                <div class="tr-key-meta">
+                  {#if apiKeySource === "session"}
+                    <span class="badge badge-success">Session key saved</span>
+                  {:else if apiKeySource === "env"}
+                    <span class="badge badge-success">Env key active</span>
+                  {/if}
+                </div>
+              </div>
+              {#if apiKeySource === "session" && !editingApiKey}
+                <div class="key-input-row">
+                  <input
+                    id="provider-key"
+                    class="input mono"
+                    type="password"
+                    value="••••••••••••••••••••"
+                    readonly
+                    aria-label="Saved session API key"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    onclick={() => (editingApiKey = true)}
+                    disabled={saving}
+                  >
+                    Replace
+                  </button>
                   <button
                     type="button"
                     class="btn btn-sm btn-ghost"
                     onclick={clearSessionKey}
                     disabled={saving}
                   >
-                    Clear session key
+                    Clear
                   </button>
-                {/if}
-              </div>
-              <div class="key-input-row">
-                <input
-                  id="provider-key"
-                  class="input mono"
-                  type={showApiKey ? "text" : "password"}
-                  autocomplete="off"
-                  placeholder={apiKeySource === "session"
-                    ? "Session key active — enter a new key to replace"
-                    : apiKeySource === "env"
+                </div>
+              {:else}
+                <div class="key-input-row">
+                  <input
+                    id="provider-key"
+                    class="input mono"
+                    type={showApiKey ? "text" : "password"}
+                    autocomplete="off"
+                    placeholder={apiKeySource === "env"
                       ? "Using OPENAI_API_KEY env var — enter to override"
                       : "sk-... (optional for local vLLM / sglang)"}
-                  bind:value={apiKeyInput}
-                  oninput={(e) =>
-                    scheduleModelFetch(baseUrl, (e.currentTarget as HTMLInputElement).value)}
-                />
-                <button
-                  type="button"
-                  class="btn btn-sm"
-                  onclick={() => (showApiKey = !showApiKey)}
-                >
-                  {showApiKey ? "Hide" : "Show"}
-                </button>
-              </div>
+                    bind:value={apiKeyInput}
+                    oninput={(e) =>
+                      scheduleModelFetch(baseUrl, (e.currentTarget as HTMLInputElement).value)}
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    onclick={() => (showApiKey = !showApiKey)}
+                  >
+                    {showApiKey ? "Hide" : "Show"}
+                  </button>
+                  {#if editingApiKey}
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      onclick={() => {
+                        editingApiKey = false;
+                        apiKeyInput = "";
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  {/if}
+                </div>
+              {/if}
               <span class="field-hint">
                 Stored in Studio server memory for this session only — never written to
                 <code class="mono">.zerostory/settings.json</code>.
@@ -557,18 +625,83 @@ const keyBadgeLabel = $derived(
               </div>
 
               <div class="field">
-                <label class="field-label" for="tr-api-key">
-                  Translation API Key (optional, session-only — falls back to ZEROSTORY_TRANSLATION_API_KEY)
-                </label>
-                <input
-                  id="tr-api-key"
-                  class="input mono"
-                  type="password"
-                  placeholder={hasTranslationApiKey
-                    ? `Active (${translationApiKeySource})`
-                    : "Leave blank to reuse primary key or local server"}
-                  bind:value={trApiKeyInput}
-                />
+                <div class="label-row">
+                  <label class="field-label" for="tr-api-key">
+                    Translation API Key (optional)
+                  </label>
+                  <div class="tr-key-meta">
+                    {#if translationApiKeySource === "session"}
+                      <span class="badge badge-success">Session key saved</span>
+                    {:else if translationApiKeySource === "env"}
+                      <span class="badge badge-success">Env key active</span>
+                    {/if}
+                  </div>
+                </div>
+                {#if translationApiKeySource === "session" && !editingTrApiKey}
+                  <div class="key-input-row">
+                    <input
+                      id="tr-api-key"
+                      class="input mono"
+                      type="password"
+                      value="••••••••••••••••••••"
+                      readonly
+                      aria-label="Saved session translation API key"
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onclick={() => (editingTrApiKey = true)}
+                      disabled={saving}
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-ghost"
+                      onclick={clearTranslationSessionKey}
+                      disabled={saving}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                {:else}
+                  <div class="key-input-row">
+                    <input
+                      id="tr-api-key"
+                      class="input mono"
+                      type={showTrApiKey ? "text" : "password"}
+                      autocomplete="off"
+                      placeholder={translationApiKeySource === "env"
+                        ? "Using ZEROSTORY_TRANSLATION_API_KEY env var — enter to override"
+                        : "Leave blank to reuse primary key or local server"}
+                      bind:value={trApiKeyInput}
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onclick={() => (showTrApiKey = !showTrApiKey)}
+                    >
+                      {showTrApiKey ? "Hide" : "Show"}
+                    </button>
+                    {#if editingTrApiKey}
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-ghost"
+                        onclick={() => {
+                          editingTrApiKey = false;
+                          trApiKeyInput = "";
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+                <span class="field-hint">
+                  Stored in Studio server memory for this session only (falls back to
+                  <code class="mono">ZEROSTORY_TRANSLATION_API_KEY</code> or the primary key) —
+                  never written to <code class="mono">.zerostory/settings.json</code>.
+                </span>
               </div>
 
               <div class="actions">
@@ -696,6 +829,12 @@ const keyBadgeLabel = $derived(
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+
+  .tr-key-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .key-input-row,

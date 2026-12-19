@@ -31,11 +31,11 @@ export function rollPersonaIndices(gameSeed: number, pool: IdentityPool): Person
     ) ?? 0;
 
   const country = pool.countries[clampIndex(countryIndex, pool.countries.length)];
-  const nameCount = country?.names.length ?? 1;
+  const enNames = country ? (pickLocalizedValue(country.names, "en") ?? []) : [];
   const enCities = country ? (pickLocalizedValue(country.cities, "en") ?? []) : [];
   const enJobs = pickLocalizedValue(pool.jobs, "en") ?? [];
 
-  const nameIndex = nameCount > 0 ? rng.nextInt(nameCount) : 0;
+  const nameIndex = enNames.length > 0 ? rng.nextInt(enNames.length) : 0;
   const cityIndex = enCities.length > 0 ? rng.nextInt(enCities.length) : 0;
   const jobIndex = enJobs.length > 0 ? rng.nextInt(enJobs.length) : 0;
 
@@ -53,8 +53,8 @@ export function resolvePersonaView(
   locale: string,
 ): ResolvedPersonaView {
   const countryEntry = pool.countries[clampIndex(indices.countryIndex, pool.countries.length)];
-  const displayName =
-    countryEntry?.names[clampIndex(indices.nameIndex, countryEntry.names.length)] ?? "";
+  const nameList = countryEntry ? (pickLocalizedValue(countryEntry.names, locale) ?? []) : [];
+  const displayName = nameList[clampIndex(indices.nameIndex, nameList.length)] ?? "";
   const country = countryEntry ? (pickLocalizedValue(countryEntry.labels, locale) ?? "") : "";
   const cityList = countryEntry ? (pickLocalizedValue(countryEntry.cities, locale) ?? []) : [];
   const city = cityList[clampIndex(indices.cityIndex, cityList.length)] ?? "";

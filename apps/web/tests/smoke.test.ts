@@ -382,7 +382,7 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
             code: "JP",
             weight: 100,
             labels: { en: "Japan", th: "ญี่ปุ่น" },
-            names: ["Kenji Sato"],
+            names: { en: ["Kenji Sato"], th: ["เคนจิ ซาโตะ"] },
             cities: { en: ["Osaka"], th: ["โอซาก้า"] },
           },
         ],
@@ -421,10 +421,10 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
       await chip.waitFor({ state: "visible", timeout: 5_000 });
       expect((await chip.textContent())?.trim()).toBe("Kenji Sato · Osaka, Japan");
 
-      // Switch to Thai live -> re-localizes city & country
+      // Switch to Thai live -> re-localizes name, city & country
       await page.locator('button[data-locale="th"]').click();
       await page.waitForTimeout(100);
-      expect((await chip.textContent())?.trim()).toBe("Kenji Sato · โอซาก้า, ญี่ปุ่น");
+      expect((await chip.textContent())?.trim()).toBe("เคนจิ ซาโตะ · โอซาก้า, ญี่ปุ่น");
 
       // Reload -> preserves identical persona indices
       await page.reload({ waitUntil: "networkidle" });

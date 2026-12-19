@@ -146,14 +146,18 @@ export function compileIdentityPool(recipe: WorldRecipe): IdentityPool {
       labels[locale] = getCountryLabel(code, locale);
     }
 
-    const countryFaker = allFakers[entry.fakerLocale];
-    countryFaker.seed((baseSeed + cIdx * 977 + 13) >>> 0);
-    const names = sampleUniqueCapped(
-      NAMES_PER_COUNTRY,
-      24,
-      () => `${countryFaker.person.firstName()} ${countryFaker.person.lastName()}`,
-      `Traveler ${code}`,
-    );
+    const names: Record<string, string[]> = {};
+    for (let lIdx = 0; lIdx < targetLocales.length; lIdx++) {
+      const locale = targetLocales[lIdx] as string;
+      const localeFaker = resolveFakerForLocale(locale);
+      localeFaker.seed((baseSeed + cIdx * 977 + lIdx * 4099 + 13) >>> 0);
+      names[locale] = sampleUniqueCapped(
+        NAMES_PER_COUNTRY,
+        24,
+        () => `${localeFaker.person.firstName()} ${localeFaker.person.lastName()}`,
+        `Traveler ${code}`,
+      );
+    }
 
     const cities: Record<string, string[]> = {};
     for (let lIdx = 0; lIdx < targetLocales.length; lIdx++) {

@@ -827,8 +827,11 @@ describe("@zerostory/forge", () => {
     expect(thCountry?.labels.en).toBe("Thailand");
     expect(thCountry?.labels.th).toBe("ไทย");
     for (const c of poolA.countries) {
-      expect(c.names.length).toBe(12);
-      for (const name of c.names) expect(Array.from(name).length).toBeLessThanOrEqual(24);
+      expect(Object.keys(c.names).sort()).toEqual(["en", "th"]);
+      for (const list of Object.values(c.names)) {
+        expect(list.length).toBe(12);
+        for (const name of list) expect(Array.from(name).length).toBeLessThanOrEqual(24);
+      }
       for (const list of Object.values(c.cities)) {
         expect(list.length).toBe(6);
         for (const city of list) expect(Array.from(city).length).toBeLessThanOrEqual(20);
