@@ -243,6 +243,9 @@ export class LlmClient {
         if (this.signal?.aborted || (err instanceof Error && err.name === "LlmHttpClientError")) {
           throw err;
         }
+        if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+          throw new Error(`LLM request timed out after ${this.config.timeoutMs}ms`);
+        }
         lastErr = err;
       }
 

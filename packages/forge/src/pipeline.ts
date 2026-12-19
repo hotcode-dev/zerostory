@@ -48,7 +48,7 @@ import {
 } from "./checkpoint-store.ts";
 import { exportStaticWorld } from "./exporter.ts";
 import { compileIdentityPool } from "./identity-compiler.ts";
-import { LlmClient } from "./llm-client.ts";
+import { LlmClient, type LlmStreamProgress } from "./llm-client.ts";
 import {
   PROMPT_VERSION,
   buildStage1Messages,
@@ -84,12 +84,22 @@ function defaultPhaseLabelForStrategy(strategy: WorldRecipe["chunkStrategy"]): s
   }
 }
 
+export const FORGE_STAGES = ["stage1", "stage2", "stage3", "stage4", "stage5", "stage6"] as const;
+export type ForgeStage = (typeof FORGE_STAGES)[number];
+
+export function isForgeStage(value: string): value is ForgeStage {
+  return (FORGE_STAGES as readonly string[]).includes(value);
+}
+
 function backfillGlobalUiKeys(globalEn: LocaleChunk, recipe: WorldRecipe): LocaleChunk {
   return {
     "ui.phase_label": defaultPhaseLabelForStrategy(recipe.chunkStrategy),
     "ui.turn_label": "Turn",
     "ui.key_milestones": "KEY MILESTONES",
     ...globalEn,
+    "ui.world_title": recipe.title,
+    ...Object.fromEntries(recipe.stats.map((s) => [`stat.${s.id}`, s.labelEn])),
+    ...Object.fromEntries(recipe.axes.map((a) => [`axis.${a.id}`, a.labelEn])),
   };
 }
 
@@ -174,6 +184,8 @@ function assertNotAborted(signal: AbortSignal | undefined, stage: string): void 
 
 export interface ForgeCheckpointProgress {
   hasCheckpoint: boolean;
+  hasLatestCheckpoint: boolean;
+  stage1Stale: boolean;
   stage1Done: boolean;
   stage2Done: number;
   stage2Total: number;
@@ -181,7 +193,7 @@ export interface ForgeCheckpointProgress {
   stage3Total: number;
   stage5Done: number;
   stage5Total: number;
-  nextStage: "stage1" | "stage2" | "stage3" | "stage4" | "stage5" | "stage6";
+  nextStage: ForgeStage;
 }
 
 export function inspectForgeProgress(options: {
@@ -196,10 +208,20 @@ export function inspectForgeProgress(options: {
   const cache = new CheckpointStore(recipe.slug, options.cacheRoot ?? ".zerostory-cache");
 
   const stage1Hash = computeStage1Hash(recipe, PROMPT_VERSION, modelId);
-  const stage1Data = cache.read<{ bible: WorldBible; globalEn: LocaleChunk }>("stage1", stage1Hash);
-  if (!stage1Data) {
+  const exactStage1 = cache.readWithFallback<{ bible: WorldBible; globalEn: LocaleChunk }>(
+    "stage1",
+    stage1Hash,
+    undefined,
+    false,
+  );
+  const latestStage1 =
+    exactStage1 ?? cache.readLatest<{ bible: WorldBible; globalEn: LocaleChunk }>("stage1");
+
+  if (!latestStage1) {
     return {
       hasCheckpoint: false,
+      hasLatestCheckpoint: false,
+      stage1Stale: false,
       stage1Done: false,
       stage2Done: 0,
       stage2Total: recipe.targetStorylets,
@@ -211,9 +233,10 @@ export function inspectForgeProgress(options: {
     };
   }
 
-  const { bible } = stage1Data;
+  const stage1Stale = exactStage1 === null;
+  const { bible } = latestStage1;
   const proseTokensEnabled = Boolean(recipe.identity?.enableProseTokens);
-  const globalEn = backfillGlobalUiKeys(stage1Data.globalEn, recipe);
+  const globalEn = backfillGlobalUiKeys(latestStage1.globalEn, recipe);
   const enByChunk: Record<string, LocaleChunk> = { global: { ...globalEn } };
   let stage2Done = 0;
   for (const item of bible.outline) {
@@ -225,7 +248,12 @@ export function inspectForgeProgress(options: {
       modelId,
       proseTokensEnabled,
     );
-    const cached = cache.read<{ storylet: Storylet; enStrings: LocaleChunk }>("stage2", hash);
+    const cached = cache.readWithFallback<{ storylet: Storylet; enStrings: LocaleChunk }>(
+      "stage2",
+      hash,
+      item.id,
+      stage1Stale,
+    );
     if (cached) {
       stage2Done++;
       enByChunk[cached.storylet.chunkId] = {
@@ -251,7 +279,12 @@ export function inspectForgeProgress(options: {
   } else {
     for (const bgBrief of bible.bgTags) {
       const specHash = computeStage3Hash(bgBrief, recipe.svgPalette, PROMPT_VERSION, modelId);
-      const cachedSpec = cache.read<{ spec?: SceneSpec }>("stage3", specHash);
+      const cachedSpec = cache.readWithFallback<{ spec?: SceneSpec }>(
+        "stage3",
+        specHash,
+        bgBrief.id,
+        stage1Stale,
+      );
       if (cachedSpec?.spec) {
         stage3Done++;
       }
@@ -265,7 +298,7 @@ export function inspectForgeProgress(options: {
   if (stage2Done === bible.outline.length && nonEnLocales.length > 0) {
     for (const lang of nonEnLocales) {
       const exemplars = lang === "th" ? recipe.thExemplars : recipe.enExemplars;
-      for (const [, enChunk] of chunkEntries) {
+      for (const [chunkId, enChunk] of chunkEntries) {
         const trHash = computeStage5Hash(
           enChunk,
           exemplars,
@@ -273,7 +306,9 @@ export function inspectForgeProgress(options: {
           stage5ModelId,
           proseTokensEnabled,
         );
-        if (cache.read<LocaleChunk>("stage5", trHash)) {
+        if (
+          cache.readWithFallback<LocaleChunk>("stage5", trHash, `${lang}:${chunkId}`, stage1Stale)
+        ) {
           stage5Done++;
         }
       }
@@ -281,7 +316,9 @@ export function inspectForgeProgress(options: {
   }
 
   let nextStage: ForgeCheckpointProgress["nextStage"] = "stage6";
-  if (stage2Done < bible.outline.length) {
+  if (stage1Stale) {
+    nextStage = "stage1";
+  } else if (stage2Done < bible.outline.length) {
     nextStage = "stage2";
   } else if (stage3Done < bible.bgTags.length) {
     nextStage = "stage3";
@@ -292,8 +329,10 @@ export function inspectForgeProgress(options: {
   }
 
   return {
-    hasCheckpoint: true,
-    stage1Done: true,
+    hasCheckpoint: !stage1Stale,
+    hasLatestCheckpoint: true,
+    stage1Stale,
+    stage1Done: !stage1Stale,
     stage2Done,
     stage2Total: bible.outline.length,
     stage3Done,
@@ -322,6 +361,8 @@ export interface ForgePipelineOptions {
   monteCarloRunsPerStrategy?: number;
   maxOuterRounds?: number;
   minStoryletsPerChunk?: number;
+  stages?: ReadonlyArray<ForgeStage>;
+  preserveCheckpoints?: boolean;
   signal?: AbortSignal;
   onEvent?: (event: PipelineEvent) => void;
 }
@@ -382,15 +423,60 @@ export async function runForgePipeline(
   });
 
   const execute = async (): Promise<ForgePipelineResult> => {
+    const hasExplicitStages = Boolean(options.stages && options.stages.length > 0);
+    const selectedStages = new Set<ForgeStage>(
+      hasExplicitStages ? (options.stages as ReadonlyArray<ForgeStage>) : FORGE_STAGES,
+    );
+    const lastStageIndex = hasExplicitStages
+      ? Math.max(...Array.from(selectedStages).map((s) => FORGE_STAGES.indexOf(s)))
+      : FORGE_STAGES.length - 1;
+    const forceStage = (s: ForgeStage): boolean => hasExplicitStages && selectedStages.has(s);
+    const fallbackStage = (s: ForgeStage): boolean =>
+      Boolean(options.preserveCheckpoints) || (hasExplicitStages && !selectedStages.has(s));
+
+    const makeStreamOptions = (stage: string, itemId: string) => {
+      let lastEmitAt = 0;
+      return {
+        onDelta: (progress: LlmStreamProgress) => {
+          const now = performance.now();
+          if (lastEmitAt !== 0 && now - lastEmitAt < 200) return;
+          lastEmitAt = now;
+          emit({
+            type: "llm_stream",
+            stage,
+            itemId,
+            tokensPerSec: progress.tokensPerSec,
+            completionTokens: progress.completionTokens,
+            elapsedMs: progress.elapsedMs,
+          });
+        },
+      };
+    };
+
     // ---------------------------------------------------------------------------
     // Stage 1: World Bible + Storylet Outline
     // ---------------------------------------------------------------------------
     assertNotAborted(options.signal, "stage1");
     const s1Start = Date.now();
-    emit({ type: "stage_start", stage: "stage1", timestamp: s1Start });
+    if (selectedStages.has("stage1")) {
+      emit({ type: "stage_start", stage: "stage1", timestamp: s1Start });
+    }
 
     const stage1Hash = computeStage1Hash(recipe, PROMPT_VERSION, provider.model);
-    let stage1Data = cache.read<{ bible: WorldBible; globalEn: LocaleChunk }>("stage1", stage1Hash);
+    let stage1Data = forceStage("stage1")
+      ? null
+      : cache.readWithFallback<{ bible: WorldBible; globalEn: LocaleChunk }>(
+          "stage1",
+          stage1Hash,
+          undefined,
+          fallbackStage("stage1"),
+        );
+
+    if (!stage1Data && !selectedStages.has("stage1")) {
+      throw new Error(
+        `Stage 1 checkpoint is required before running ${Array.from(selectedStages).join(", ")}. Run stage1 first.`,
+      );
+    }
 
     if (!stage1Data) {
       let lastError = "";
@@ -407,7 +493,12 @@ export async function runForgePipeline(
           ReturnType<typeof llm.completeStructured<z.infer<typeof Stage1OutputSchema>>>
         >;
         try {
-          res = await llm.completeStructured("stage1_world_bible", Stage1OutputSchema, msgs);
+          res = await llm.completeStructured(
+            "stage1_world_bible",
+            Stage1OutputSchema,
+            msgs,
+            makeStreamOptions("stage1", "world_bible"),
+          );
         } catch (err) {
           assertNotAborted(options.signal, "stage1");
           lastError = err instanceof Error ? err.message : String(err);
@@ -463,19 +554,36 @@ export async function runForgePipeline(
     const { bible } = stage1Data;
     const globalEn = backfillGlobalUiKeys(stage1Data.globalEn, recipe);
 
-    emit({
-      type: "stage_done",
-      stage: "stage1",
-      durationMs: Date.now() - s1Start,
-      timestamp: Date.now(),
-    });
+    if (selectedStages.has("stage1")) {
+      emit({
+        type: "stage_done",
+        stage: "stage1",
+        durationMs: Date.now() - s1Start,
+        timestamp: Date.now(),
+      });
+    }
+
+    if (lastStageIndex < 1) {
+      emit({ type: "complete", distDir, reportPath });
+      return {
+        distDir,
+        reportPath,
+        worldHash: "partial",
+        storyletCount: 0,
+        diagnostics: [],
+        ...(runLogger ? { logDir: runLogger.runDir } : {}),
+      };
+    }
 
     // ---------------------------------------------------------------------------
     // Stage 2: Sequential 1-Worker Storylet Expansion + Inner Loop
     // ---------------------------------------------------------------------------
     assertNotAborted(options.signal, "stage2");
     const s2Start = Date.now();
-    emit({ type: "stage_start", stage: "stage2", timestamp: s2Start });
+    const needsStage2Data = selectedStages.has("stage2") || lastStageIndex >= 3;
+    if (selectedStages.has("stage2")) {
+      emit({ type: "stage_start", stage: "stage2", timestamp: s2Start });
+    }
 
     const proseTokensEnabled = Boolean(recipe.identity?.enableProseTokens);
     const prefixMsg = buildStage2Prefix(bible, recipe.enExemplars, proseTokensEnabled);
@@ -547,12 +655,19 @@ export async function runForgePipeline(
       buildUserMsg: (negativeConstraint?: string) => ReturnType<typeof buildStage2UserMessage>,
       stageName = "stage2",
       requiredBridgeBrief?: BridgeBrief,
+      bypassCache = false,
+      allowLatestFallback = false,
+      requireCachedOnly = false,
     ): Promise<void> => {
       assertNotAborted(options.signal, stageName);
-      const cached = cache.read<{ storylet: Storylet; enStrings: LocaleChunk }>(
-        "stage2",
-        cacheHash,
-      );
+      const cached = bypassCache
+        ? null
+        : cache.readWithFallback<{ storylet: Storylet; enStrings: LocaleChunk }>(
+            "stage2",
+            cacheHash,
+            itemId,
+            allowLatestFallback,
+          );
       if (cached) {
         storylets.push(cached.storylet);
         enByChunk[cached.storylet.chunkId] = {
@@ -563,18 +678,28 @@ export async function runForgePipeline(
           id: cached.storylet.id,
           text: `${cached.enStrings[cached.storylet.titleKey] ?? ""} ${cached.enStrings[cached.storylet.bodyKey] ?? ""}`,
         });
-        emit({ type: "inner_gate", itemId, attempt: 1, passed: true });
+        if (!requireCachedOnly) {
+          emit({ type: "inner_gate", itemId, attempt: 1, passed: true });
+        }
         return;
+      }
+
+      if (requireCachedOnly) {
+        throw new Error(
+          `Stage 2 checkpoint for storylet "${itemId}" is missing. Run stage2 first.`,
+        );
       }
 
       let negativeConstraint: string | undefined;
       for (let attempt = 1; attempt <= 3; attempt++) {
         assertNotAborted(options.signal, stageName);
         try {
-          const res = await llm.completeStructured("stage2_storylet", Stage2OutputSchema, [
-            prefixMsg,
-            buildUserMsg(negativeConstraint),
-          ]);
+          const res = await llm.completeStructured(
+            "stage2_storylet",
+            Stage2OutputSchema,
+            [prefixMsg, buildUserMsg(negativeConstraint)],
+            makeStreamOptions(stageName, itemId),
+          );
           emit({
             type: "llm_metrics",
             stage: stageName,
@@ -633,10 +758,15 @@ export async function runForgePipeline(
           }
 
           const normalized: Storylet = { ...candidate, chunkId };
-          cache.write("stage2", cacheHash, {
-            storylet: normalized,
-            enStrings: res.data.enStrings,
-          });
+          cache.write(
+            "stage2",
+            cacheHash,
+            {
+              storylet: normalized,
+              enStrings: res.data.enStrings,
+            },
+            itemId,
+          );
           storylets.push(normalized);
           enByChunk[chunkId] = { ...(enByChunk[chunkId] ?? {}), ...res.data.enStrings };
           dedupCorpus.push({ id: normalized.id, text: candidateText });
@@ -657,129 +787,197 @@ export async function runForgePipeline(
       }
     };
 
-    for (const item of bible.outline) {
-      const hash = computeStage2Hash(
-        bible,
-        item,
-        recipe.enExemplars,
-        PROMPT_VERSION,
-        provider.model,
-        proseTokensEnabled,
-      );
-      await expandOneStorylet(item.id, item.chunkId, hash, (neg) =>
-        buildStage2UserMessage(item, neg),
-      );
+    if (needsStage2Data) {
+      for (const item of bible.outline) {
+        const hash = computeStage2Hash(
+          bible,
+          item,
+          recipe.enExemplars,
+          PROMPT_VERSION,
+          provider.model,
+          proseTokensEnabled,
+        );
+        await expandOneStorylet(
+          item.id,
+          item.chunkId,
+          hash,
+          (neg) => buildStage2UserMessage(item, neg),
+          "stage2",
+          undefined,
+          forceStage("stage2"),
+          fallbackStage("stage2"),
+          !selectedStages.has("stage2"),
+        );
+      }
     }
 
-    emit({
-      type: "stage_done",
-      stage: "stage2",
-      durationMs: Date.now() - s2Start,
-      timestamp: Date.now(),
-    });
+    if (selectedStages.has("stage2")) {
+      emit({
+        type: "stage_done",
+        stage: "stage2",
+        durationMs: Date.now() - s2Start,
+        timestamp: Date.now(),
+      });
+    }
+
+    if (lastStageIndex < 2) {
+      emit({ type: "complete", distDir, reportPath });
+      return {
+        distDir,
+        reportPath,
+        worldHash: "partial",
+        storyletCount: storylets.length,
+        diagnostics: [],
+        ...(runLogger ? { logDir: runLogger.runDir } : {}),
+      };
+    }
 
     // ---------------------------------------------------------------------------
     // Stage 3: Build-Time Procedural Vector Scenes or Local pack.json Assets
     // ---------------------------------------------------------------------------
     assertNotAborted(options.signal, "stage3");
     const s3Start = Date.now();
-    emit({ type: "stage_start", stage: "stage3", timestamp: s3Start });
+    const needsStage3Data = selectedStages.has("stage3") || lastStageIndex >= 3;
+    if (selectedStages.has("stage3")) {
+      emit({ type: "stage_start", stage: "stage3", timestamp: s3Start });
+    }
 
     const scenes: Record<string, CompiledSceneAsset> = {};
-    if (recipe.sceneArt?.packPath) {
-      const localPack = loadLocalScenePack(recipe.sceneArt.packPath, worldDir);
-      for (const bgBrief of bible.bgTags) {
-        assertNotAborted(options.signal, "stage3");
-        scenes[bgBrief.id] = localPack.resolveScene(bgBrief.id);
-      }
-    } else {
-      for (const bgBrief of bible.bgTags) {
-        assertNotAborted(options.signal, "stage3");
-        const specHash = computeStage3Hash(
-          bgBrief,
-          recipe.svgPalette,
-          PROMPT_VERSION,
-          provider.model,
-        );
-        const cached = cache.read<{ spec?: SceneSpec }>("stage3", specHash);
-        if (cached?.spec) {
+    if (needsStage3Data) {
+      if (recipe.sceneArt?.packPath) {
+        const localPack = loadLocalScenePack(recipe.sceneArt.packPath, worldDir);
+        for (const bgBrief of bible.bgTags) {
+          assertNotAborted(options.signal, "stage3");
+          scenes[bgBrief.id] = localPack.resolveScene(bgBrief.id);
+        }
+      } else {
+        for (const bgBrief of bible.bgTags) {
+          assertNotAborted(options.signal, "stage3");
+          const specHash = computeStage3Hash(
+            bgBrief,
+            recipe.svgPalette,
+            PROMPT_VERSION,
+            provider.model,
+          );
+          const cached = forceStage("stage3")
+            ? null
+            : cache.readWithFallback<{ spec?: SceneSpec }>(
+                "stage3",
+                specHash,
+                bgBrief.id,
+                fallbackStage("stage3"),
+              );
+          if (cached?.spec) {
+            scenes[bgBrief.id] = renderProceduralVectorScene(
+              cached.spec,
+              recipe.svgPalette,
+              `${recipe.slug}:${bgBrief.id}`,
+            );
+            if (selectedStages.has("stage3")) {
+              emit({ type: "inner_gate", itemId: bgBrief.id, attempt: 1, passed: true });
+            }
+            continue;
+          }
+
+          if (!selectedStages.has("stage3")) {
+            scenes[bgBrief.id] = renderProceduralVectorScene(
+              DEFAULT_SCENE_SPEC,
+              recipe.svgPalette,
+              `${recipe.slug}:${bgBrief.id}`,
+            );
+            continue;
+          }
+
+          let resolvedSpec: SceneSpec | null = null;
+          let reason = "";
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            assertNotAborted(options.signal, "stage3");
+            const msgs = buildStage3Messages(bgBrief, recipe.svgPalette);
+            if (reason) {
+              msgs.push({
+                role: "user",
+                content: `Your previous SceneSpec failed validation: ${reason}. Return valid closed-vocabulary SceneSpec JSON only.`,
+              });
+            }
+            try {
+              const res = await llm.completeStructured(
+                "stage3_scene_spec",
+                SceneSpecSchema,
+                msgs,
+                makeStreamOptions("stage3", bgBrief.id),
+              );
+              emit({
+                type: "llm_metrics",
+                stage: "stage3",
+                itemId: bgBrief.id,
+                tokensPerSec: res.metrics.tokensPerSec,
+                promptTokens: res.metrics.promptTokens,
+                completionTokens: res.metrics.completionTokens,
+                prompt: res.prompt,
+                response: res.raw,
+              });
+              resolvedSpec = res.data;
+              cache.write("stage3", specHash, { spec: resolvedSpec }, bgBrief.id);
+              emit({ type: "inner_gate", itemId: bgBrief.id, attempt, passed: true });
+              break;
+            } catch (err) {
+              assertNotAborted(options.signal, "stage3");
+              reason = err instanceof Error ? err.message : String(err);
+              emit({
+                type: "inner_gate",
+                itemId: bgBrief.id,
+                attempt,
+                passed: false,
+                reason,
+              });
+            }
+          }
+
+          if (!resolvedSpec) {
+            console.warn(
+              `[zerostory] Stage 3 fallback SceneSpec for "${bgBrief.id}" after 3 failed attempts: ${reason}`,
+            );
+            resolvedSpec = DEFAULT_SCENE_SPEC;
+          }
+
           scenes[bgBrief.id] = renderProceduralVectorScene(
-            cached.spec,
+            resolvedSpec,
             recipe.svgPalette,
             `${recipe.slug}:${bgBrief.id}`,
           );
-          emit({ type: "inner_gate", itemId: bgBrief.id, attempt: 1, passed: true });
-          continue;
         }
-
-        let resolvedSpec: SceneSpec | null = null;
-        let reason = "";
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          assertNotAborted(options.signal, "stage3");
-          const msgs = buildStage3Messages(bgBrief, recipe.svgPalette);
-          if (reason) {
-            msgs.push({
-              role: "user",
-              content: `Your previous SceneSpec failed validation: ${reason}. Return valid closed-vocabulary SceneSpec JSON only.`,
-            });
-          }
-          try {
-            const res = await llm.completeStructured("stage3_scene_spec", SceneSpecSchema, msgs);
-            emit({
-              type: "llm_metrics",
-              stage: "stage3",
-              itemId: bgBrief.id,
-              tokensPerSec: res.metrics.tokensPerSec,
-              promptTokens: res.metrics.promptTokens,
-              completionTokens: res.metrics.completionTokens,
-              prompt: res.prompt,
-              response: res.raw,
-            });
-            resolvedSpec = res.data;
-            cache.write("stage3", specHash, { spec: resolvedSpec });
-            emit({ type: "inner_gate", itemId: bgBrief.id, attempt, passed: true });
-            break;
-          } catch (err) {
-            assertNotAborted(options.signal, "stage3");
-            reason = err instanceof Error ? err.message : String(err);
-            emit({
-              type: "inner_gate",
-              itemId: bgBrief.id,
-              attempt,
-              passed: false,
-              reason,
-            });
-          }
-        }
-
-        if (!resolvedSpec) {
-          console.warn(
-            `[zerostory] Stage 3 fallback SceneSpec for "${bgBrief.id}" after 3 failed attempts: ${reason}`,
-          );
-          resolvedSpec = DEFAULT_SCENE_SPEC;
-        }
-
-        scenes[bgBrief.id] = renderProceduralVectorScene(
-          resolvedSpec,
-          recipe.svgPalette,
-          `${recipe.slug}:${bgBrief.id}`,
-        );
       }
     }
 
-    emit({
-      type: "stage_done",
-      stage: "stage3",
-      durationMs: Date.now() - s3Start,
-      timestamp: Date.now(),
-    });
+    if (selectedStages.has("stage3")) {
+      emit({
+        type: "stage_done",
+        stage: "stage3",
+        durationMs: Date.now() - s3Start,
+        timestamp: Date.now(),
+      });
+    }
+
+    if (lastStageIndex < 3) {
+      emit({ type: "complete", distDir, reportPath });
+      return {
+        distDir,
+        reportPath,
+        worldHash: "partial",
+        storyletCount: storylets.length,
+        diagnostics: [],
+        ...(runLogger ? { logDir: runLogger.runDir } : {}),
+      };
+    }
 
     // ---------------------------------------------------------------------------
     // Stage 4: Outer Harness Loop (Static Reachability + Monte Carlo + Bridges)
     // ---------------------------------------------------------------------------
     assertNotAborted(options.signal, "stage4");
     const s4Start = Date.now();
-    emit({ type: "stage_start", stage: "stage4", timestamp: s4Start });
+    if (selectedStages.has("stage4")) {
+      emit({ type: "stage_start", stage: "stage4", timestamp: s4Start });
+    }
 
     const buildInMemoryBundle = (): WorldBundleData => {
       const chunkIds = [...new Set(storylets.map((s) => s.chunkId))];
@@ -924,100 +1122,116 @@ export async function runForgePipeline(
       return briefs;
     };
 
-    for (let round = 1; round <= maxOuterRounds; round++) {
-      assertNotAborted(options.signal, "stage4");
-      const bundle = buildInMemoryBundle();
-      lastStatic = validateWorldStatic(bundle, { minStoryletsPerChunk });
-      lastMc = runMonteCarlo(bundle, {
-        runsPerStrategy: options.monteCarloRunsPerStrategy ?? 200,
-        winRateBand: recipe.winRateBand,
-        maxEndingShare: recipe.maxEndingShare,
-        minStoryletsPerChunk,
-        producerConsumerMap: lastStatic.producerConsumerMap,
-      });
+    if (selectedStages.has("stage4")) {
+      for (let round = 1; round <= maxOuterRounds; round++) {
+        assertNotAborted(options.signal, "stage4");
+        const bundle = buildInMemoryBundle();
+        lastStatic = validateWorldStatic(bundle, { minStoryletsPerChunk });
+        lastMc = runMonteCarlo(bundle, {
+          runsPerStrategy: options.monteCarloRunsPerStrategy ?? 200,
+          winRateBand: recipe.winRateBand,
+          maxEndingShare: recipe.maxEndingShare,
+          minStoryletsPerChunk,
+          producerConsumerMap: lastStatic.producerConsumerMap,
+        });
+
+        emit({
+          type: "monte_carlo",
+          round,
+          runs: lastMc.totalRuns,
+          winRate: lastMc.winRate,
+          unreachableEndings: lastMc.unreachableNonSecretEndings,
+          maxEndingShare: lastMc.maxEndingShare,
+        });
+
+        const orderedChunkIds = Object.keys(bundle.manifest.chunks);
+        const staticProducerBriefs = deriveStaticProducerBriefs(
+          lastStatic.producerConsumerMap,
+          orderedChunkIds,
+        );
+        const seenMissing = new Set<string>();
+        const combinedBriefs: BridgeBrief[] = [];
+        for (const brief of [...staticProducerBriefs, ...lastMc.bridgeBriefs]) {
+          const dedupKey = brief.missingItem
+            ? `item:${brief.missingItem}`
+            : brief.missingFlag
+              ? `flag:${brief.missingFlag}`
+              : null;
+          if (dedupKey) {
+            if (seenMissing.has(dedupKey)) continue;
+            seenMissing.add(dedupKey);
+          }
+          combinedBriefs.push(brief);
+        }
+
+        if (combinedBriefs.length === 0 || round === maxOuterRounds) {
+          break;
+        }
+
+        for (const brief of combinedBriefs) {
+          if (storylets.length >= storyletCeiling) break;
+          bridgeCounter++;
+          const newId = `bridge_${round}_${bridgeCounter}`;
+          emit({ type: "bridge_brief", round, brief });
+
+          const targetLabel =
+            brief.missingItem ?? brief.missingFlag ?? brief.targetEndingId ?? brief.chunkId;
+          const syntheticOutline = {
+            id: newId,
+            chunkId: brief.chunkId,
+            bgTag: defaultBgTag,
+            isBeatCheckpoint: false,
+            premise: `Bridge for ${brief.reason}: ${targetLabel}`,
+            producesFlags: brief.missingFlag ? [brief.missingFlag] : [],
+            requiresFlags: [],
+          };
+          const hash = computeStage2Hash(
+            bible,
+            syntheticOutline,
+            recipe.enExemplars,
+            PROMPT_VERSION,
+            provider.model,
+            proseTokensEnabled,
+          );
+          await expandOneStorylet(
+            newId,
+            brief.chunkId,
+            hash,
+            (neg) => buildStage4BridgeUserMessage(brief, newId, defaultBgTag, neg),
+            "stage4",
+            brief.reason === "missing_producer" ? brief : undefined,
+          );
+        }
+      }
 
       emit({
-        type: "monte_carlo",
-        round,
-        runs: lastMc.totalRuns,
-        winRate: lastMc.winRate,
-        unreachableEndings: lastMc.unreachableNonSecretEndings,
-        maxEndingShare: lastMc.maxEndingShare,
+        type: "stage_done",
+        stage: "stage4",
+        durationMs: Date.now() - s4Start,
+        timestamp: Date.now(),
       });
-
-      const orderedChunkIds = Object.keys(bundle.manifest.chunks);
-      const staticProducerBriefs = deriveStaticProducerBriefs(
-        lastStatic.producerConsumerMap,
-        orderedChunkIds,
-      );
-      const seenMissing = new Set<string>();
-      const combinedBriefs: BridgeBrief[] = [];
-      for (const brief of [...staticProducerBriefs, ...lastMc.bridgeBriefs]) {
-        const dedupKey = brief.missingItem
-          ? `item:${brief.missingItem}`
-          : brief.missingFlag
-            ? `flag:${brief.missingFlag}`
-            : null;
-        if (dedupKey) {
-          if (seenMissing.has(dedupKey)) continue;
-          seenMissing.add(dedupKey);
-        }
-        combinedBriefs.push(brief);
-      }
-
-      if (combinedBriefs.length === 0 || round === maxOuterRounds) {
-        break;
-      }
-
-      for (const brief of combinedBriefs) {
-        if (storylets.length >= storyletCeiling) break;
-        bridgeCounter++;
-        const newId = `bridge_${round}_${bridgeCounter}`;
-        emit({ type: "bridge_brief", round, brief });
-
-        const targetLabel =
-          brief.missingItem ?? brief.missingFlag ?? brief.targetEndingId ?? brief.chunkId;
-        const syntheticOutline = {
-          id: newId,
-          chunkId: brief.chunkId,
-          bgTag: defaultBgTag,
-          isBeatCheckpoint: false,
-          premise: `Bridge for ${brief.reason}: ${targetLabel}`,
-          producesFlags: brief.missingFlag ? [brief.missingFlag] : [],
-          requiresFlags: [],
-        };
-        const hash = computeStage2Hash(
-          bible,
-          syntheticOutline,
-          recipe.enExemplars,
-          PROMPT_VERSION,
-          provider.model,
-          proseTokensEnabled,
-        );
-        await expandOneStorylet(
-          newId,
-          brief.chunkId,
-          hash,
-          (neg) => buildStage4BridgeUserMessage(brief, newId, defaultBgTag, neg),
-          "stage4",
-          brief.reason === "missing_producer" ? brief : undefined,
-        );
-      }
     }
 
-    emit({
-      type: "stage_done",
-      stage: "stage4",
-      durationMs: Date.now() - s4Start,
-      timestamp: Date.now(),
-    });
+    if (lastStageIndex < 4) {
+      emit({ type: "complete", distDir, reportPath });
+      return {
+        distDir,
+        reportPath,
+        worldHash: "partial",
+        storyletCount: storylets.length,
+        diagnostics: [...lastStatic.diagnostics, ...lastMc.diagnostics],
+        ...(runLogger ? { logDir: runLogger.runDir } : {}),
+      };
+    }
 
     // ---------------------------------------------------------------------------
     // Stage 5: Automated EN -> Target Locales Translation + i18n QA Gate
     // ---------------------------------------------------------------------------
     assertNotAborted(options.signal, "stage5");
     const s5Start = Date.now();
-    emit({ type: "stage_start", stage: "stage5", timestamp: s5Start });
+    if (selectedStages.has("stage5")) {
+      emit({ type: "stage_start", stage: "stage5", timestamp: s5Start });
+    }
 
     const locales: Record<string, Record<string, LocaleChunk>> = {
       en: enByChunk,
@@ -1046,6 +1260,7 @@ export async function runForgePipeline(
 
         for (const [chunkId, enChunk] of Object.entries(enByChunk)) {
           assertNotAborted(options.signal, "stage5");
+          const itemKey = `${lang}:${chunkId}`;
           const trHash = computeStage5Hash(
             enChunk,
             exemplars,
@@ -1053,9 +1268,21 @@ export async function runForgePipeline(
             stage5Provider.model,
             proseTokensEnabled,
           );
-          const cached = cache.read<LocaleChunk>("stage5", trHash);
+          const cached = forceStage("stage5")
+            ? null
+            : cache.readWithFallback<LocaleChunk>(
+                "stage5",
+                trHash,
+                itemKey,
+                fallbackStage("stage5"),
+              );
           if (cached) {
             locales[lang][chunkId] = cached;
+            continue;
+          }
+
+          if (!selectedStages.has("stage5")) {
+            locales[lang][chunkId] = { ...enChunk };
             continue;
           }
 
@@ -1069,6 +1296,22 @@ export async function runForgePipeline(
               chunkId,
               enableProseTokens: proseTokensEnabled,
               onDiagnostic: (diag) => stage5Diagnostics.push(diag),
+              onStreamProgress: (() => {
+                let lastEmitAt = 0;
+                return (itemId: string, progress: LlmStreamProgress) => {
+                  const now = performance.now();
+                  if (lastEmitAt !== 0 && now - lastEmitAt < 200) return;
+                  lastEmitAt = now;
+                  emit({
+                    type: "llm_stream",
+                    stage: "stage5",
+                    itemId,
+                    tokensPerSec: progress.tokensPerSec,
+                    completionTokens: progress.completionTokens,
+                    elapsedMs: progress.elapsedMs,
+                  });
+                };
+              })(),
               onMetrics: (itemId, metrics, trace) => {
                 emit({
                   type: "llm_metrics",
@@ -1086,18 +1329,32 @@ export async function runForgePipeline(
             assertNotAborted(options.signal, "stage5");
             throw err;
           }
-          cache.write("stage5", trHash, translated);
+          cache.write("stage5", trHash, translated, itemKey);
           locales[lang][chunkId] = translated;
         }
       }
     }
 
-    emit({
-      type: "stage_done",
-      stage: "stage5",
-      durationMs: Date.now() - s5Start,
-      timestamp: Date.now(),
-    });
+    if (selectedStages.has("stage5")) {
+      emit({
+        type: "stage_done",
+        stage: "stage5",
+        durationMs: Date.now() - s5Start,
+        timestamp: Date.now(),
+      });
+    }
+
+    if (lastStageIndex < 5) {
+      emit({ type: "complete", distDir, reportPath });
+      return {
+        distDir,
+        reportPath,
+        worldHash: "partial",
+        storyletCount: storylets.length,
+        diagnostics: [...lastStatic.diagnostics, ...lastMc.diagnostics, ...stage5Diagnostics],
+        ...(runLogger ? { logDir: runLogger.runDir } : {}),
+      };
+    }
 
     // ---------------------------------------------------------------------------
     // Stage 6: Static Export + Playwright Smoke + HTML Coverage Report

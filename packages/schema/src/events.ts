@@ -47,6 +47,14 @@ export const PipelineEventSchema = z.discriminatedUnion("type", [
     timestamp: z.number().finite(),
   }),
   z.object({
+    type: z.literal("llm_stream"),
+    stage: z.string().min(1),
+    itemId: z.string().min(1),
+    tokensPerSec: z.number().finite().min(0),
+    completionTokens: z.number().int().min(0),
+    elapsedMs: z.number().finite().min(0),
+  }),
+  z.object({
     type: z.literal("llm_metrics"),
     stage: z.string().min(1),
     itemId: z.string().min(1),

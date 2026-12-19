@@ -7,8 +7,13 @@ export interface ProjectSummary {
   hasReport: boolean;
 }
 
+export type ForgeStage = "stage1" | "stage2" | "stage3" | "stage4" | "stage5" | "stage6";
+export type EditableStage = "stage1" | "stage2" | "stage3" | "stage5";
+
 export interface ForgeCheckpointProgress {
   hasCheckpoint: boolean;
+  hasLatestCheckpoint: boolean;
+  stage1Stale: boolean;
   stage1Done: boolean;
   stage2Done: number;
   stage2Total: number;
@@ -16,7 +21,21 @@ export interface ForgeCheckpointProgress {
   stage3Total: number;
   stage5Done: number;
   stage5Total: number;
-  nextStage: "stage1" | "stage2" | "stage3" | "stage4" | "stage5" | "stage6";
+  nextStage: ForgeStage;
+}
+
+export interface StageArtifactSummary {
+  stage1: { exists: boolean; isOverride: boolean };
+  stage2: { items: string[]; overrides: string[] };
+  stage3: { items: string[]; overrides: string[] };
+  stage5: { items: string[]; overrides: string[] };
+}
+
+export interface StageArtifactResponse {
+  stage: EditableStage;
+  itemKey: string | null;
+  data: unknown;
+  isOverride: boolean;
 }
 
 export interface RunStatusResponse {
@@ -135,9 +154,35 @@ export const studioApi = {
       body: JSON.stringify(recipe),
     }),
   getRunStatus: (slug: string) => apiJson<RunStatusResponse>(`/api/projects/${slug}/runs/status`),
+  listStages: (slug: string) =>
+    apiJson<{ stages: StageArtifactSummary }>(`/api/projects/${slug}/stages`),
+  getStageArtifact: (slug: string, stage: EditableStage, itemKey?: string) =>
+    apiJson<StageArtifactResponse>(
+      `/api/projects/${slug}/stages/${stage}${itemKey ? `?item=${encodeURIComponent(itemKey)}` : ""}`,
+    ),
+  saveStageArtifact: (slug: string, stage: EditableStage, data: unknown, itemKey?: string) =>
+    apiJson<{
+      ok: boolean;
+      stage: EditableStage;
+      itemKey: string | null;
+      data: unknown;
+      isOverride: boolean;
+    }>(
+      `/api/projects/${slug}/stages/${stage}${itemKey ? `?item=${encodeURIComponent(itemKey)}` : ""}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(data),
+      },
+    ),
   startRun: (
     slug: string,
-    options?: { cleanCache?: boolean; skipPlaywright?: boolean; skipTranslation?: boolean },
+    options?: {
+      cleanCache?: boolean;
+      preserveCheckpoints?: boolean;
+      stages?: ForgeStage[];
+      skipPlaywright?: boolean;
+      skipTranslation?: boolean;
+    },
   ) =>
     apiJson<{ started: boolean; slug: string }>(`/api/projects/${slug}/runs`, {
       method: "POST",

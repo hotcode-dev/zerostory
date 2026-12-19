@@ -334,7 +334,22 @@ async function boot(): Promise<void> {
     }
   }
 
+  function isAtStart(view: SessionView): boolean {
+    return view.state.turn === 1 && Object.keys(view.state.visitedStorylets).length === 0;
+  }
+
+  function canCustomizeCharacter(view: SessionView): boolean {
+    return (
+      avatarAsset?.mode === "vector" &&
+      Boolean(view.avatarState) &&
+      !avatarLoadFailed &&
+      !view.isGameOver &&
+      isAtStart(view)
+    );
+  }
+
   function openCharGen(view: SessionView): void {
+    if (!canCustomizeCharacter(view)) return;
     charGenSeed = view.state.seed;
     charGenMood = view.avatarState?.mood ?? "neutral";
     charGenOpen = true;
@@ -460,7 +475,7 @@ async function boot(): Promise<void> {
     sceneStage.appendChild(stageTop);
 
     if (avatarAsset && view.avatarState && !avatarLoadFailed) {
-      const canCustomize = avatarAsset.mode === "vector" && !view.isGameOver;
+      const canCustomize = canCustomizeCharacter(view);
       const badge = canCustomize
         ? createEl("button", "avatar-badge")
         : createEl("div", "avatar-badge avatar-badge-static");
@@ -639,12 +654,7 @@ async function boot(): Promise<void> {
     hero.appendChild(idCol);
     inner.appendChild(hero);
 
-    if (
-      avatarAsset?.mode === "vector" &&
-      view.avatarState &&
-      !avatarLoadFailed &&
-      !view.isGameOver
-    ) {
+    if (canCustomizeCharacter(view)) {
       const customBtn = createEl(
         "button",
         "action-btn secondary",
@@ -654,6 +664,19 @@ async function boot(): Promise<void> {
       customBtn.dataset.action = "open-char-gen";
       customBtn.addEventListener("click", () => openCharGen(view));
       inner.appendChild(customBtn);
+    } else if (!view.isGameOver) {
+      const rebornBtn = createEl(
+        "button",
+        "action-btn secondary",
+        isTh ? "เกิดใหม่ (เริ่มจากต้น)" : "Reborn / Restart",
+      );
+      rebornBtn.type = "button";
+      rebornBtn.dataset.action = "reborn-restart";
+      rebornBtn.disabled = busy;
+      rebornBtn.addEventListener("click", () => {
+        void handleReset();
+      });
+      inner.appendChild(rebornBtn);
     }
 
     inner.appendChild(createEl("hr", "dossier-divider"));
@@ -857,7 +880,7 @@ async function boot(): Promise<void> {
     fragment.appendChild(viewport);
     fragment.appendChild(renderBottomNav(isTh));
 
-    if (charGenOpen && avatarAsset?.mode === "vector" && view.avatarState && !avatarLoadFailed) {
+    if (charGenOpen && canCustomizeCharacter(view) && view.avatarState) {
       const backdrop = createEl("div", "char-gen-backdrop");
       const modal = createEl("div", "char-gen-modal");
       modal.setAttribute("role", "dialog");

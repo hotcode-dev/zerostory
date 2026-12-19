@@ -355,6 +355,26 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
       await page.locator('button[data-action="char-gen-apply"]').click();
       await page.locator(".char-gen-modal").waitFor({ state: "detached", timeout: 5_000 });
       await page.locator(".avatar-badge img").waitFor({ state: "visible", timeout: 5_000 });
+
+      // Take one choice to advance midgame: character reroll must be disabled midgame
+      await page.locator(".action-btn[data-action-id]").first().click();
+      await page
+        .locator(".avatar-badge.avatar-badge-static")
+        .waitFor({ state: "visible", timeout: 5_000 });
+      expect(await page.locator('button[data-action="open-char-gen"]').count()).toBe(0);
+
+      // Character tab offers Reborn / Restart instead of reroll midgame
+      await page.locator('button[data-tab="character"]').click();
+      await page
+        .locator('button[data-action="reborn-restart"]')
+        .waitFor({ state: "visible", timeout: 5_000 });
+      expect(await page.locator('button[data-action="open-char-gen"]').count()).toBe(0);
+
+      // Clicking Reborn / Restart resets to turn 1 where character customization is available again
+      await page.locator('button[data-action="reborn-restart"]').click();
+      await page
+        .locator('button[data-action="open-char-gen"]')
+        .waitFor({ state: "visible", timeout: 5_000 });
       expect(errors).toEqual([]);
     } finally {
       await context.close();

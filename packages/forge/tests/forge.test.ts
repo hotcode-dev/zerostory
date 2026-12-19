@@ -26,13 +26,16 @@ import {
   computeStage5Hash,
   exportStaticWorld,
   inspectForgeProgress,
+  listStageArtifacts,
   loadLocalAvatarPack,
   loadLocalScenePack,
   logStudioChatSession,
+  readStageArtifact,
   renderProceduralVectorScene,
   runForgePipeline,
   sanitizeSvg,
   translateLocaleChunk,
+  writeStageArtifact,
 } from "../src/index.ts";
 import { type MockLlmServerHandle, startMockLlmServer } from "./mock-llm.ts";
 
@@ -1351,6 +1354,129 @@ describe("@zerostory/forge", () => {
       });
       expect(existsSync(chatLogPath)).toBe(true);
       expect(chatLogPath).toContain(join(logsRoot, "projects", "test-island", "chat"));
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("computeStage1Hash ignores non-structural recipe edits and supports selective stages + stage artifact edits", async () => {
+    const base = makeTestRecipe();
+    const tweaked: WorldRecipe = {
+      ...base,
+      title: "Renamed Island Survival",
+      locales: ["en"],
+      enExemplars: ["A completely new voice exemplar."],
+      thExemplars: ["ตัวอย่างใหม่"],
+      winRateBand: { min: 0.2, max: 0.8 },
+      maxEndingShare: 0.5,
+      svgPalette: ["#101010", "#202020", "#303030"],
+      stats: base.stats.map((s) => ({ ...s, labelEn: `${s.labelEn} (Renamed)` })),
+      axes: base.axes.map((a) => ({ ...a, labelEn: `${a.labelEn} (Renamed)` })),
+    };
+    expect(computeStage1Hash(base, PROMPT_VERSION, "m1")).toBe(
+      computeStage1Hash(tweaked, PROMPT_VERSION, "m1"),
+    );
+
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-selective-"));
+    try {
+      const worldDir = join(tmpRoot, "world");
+      const cacheRoot = join(tmpRoot, "cache");
+      const provider = {
+        baseUrl: mockServer.baseUrl,
+        model: "mock-qwen4-35b",
+        structuredOutputMode: "json_schema" as const,
+        timeoutMs: 15_000,
+      };
+
+      // 1. Initial full build populates indexed checkpoints
+      await runForgePipeline({
+        recipe: base,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        monteCarloRunsPerStrategy: 20,
+      });
+
+      const summary = listStageArtifacts(base.slug, cacheRoot);
+      expect(summary.stage1.exists).toBe(true);
+      expect(summary.stage2.items.length).toBeGreaterThan(0);
+      expect(summary.stage3.items.length).toBeGreaterThan(0);
+      expect(summary.stage5.items.length).toBeGreaterThan(0);
+
+      // 2. Edit a Stage 2 storylet directly via writeStageArtifact
+      const firstStoryletId = summary.stage2.items[0] as string;
+      const loadedS2 = readStageArtifact(base.slug, "stage2", firstStoryletId, cacheRoot);
+      expect(loadedS2).not.toBeNull();
+      const s2Data = loadedS2?.data as {
+        storylet: { titleKey: string; chunkId: string };
+        enStrings: Record<string, string>;
+      };
+      const editedTitle = "Manually Edited Stage 2 Title";
+      writeStageArtifact(
+        base.slug,
+        "stage2",
+        {
+          ...s2Data,
+          enStrings: {
+            ...s2Data.enStrings,
+            [s2Data.storylet.titleKey]: editedTitle,
+          },
+        },
+        firstStoryletId,
+        cacheRoot,
+      );
+
+      // 3. Structural recipe edit (themePrompt) still allows running ONLY stage6 without restarting
+      const structurallyEdited: WorldRecipe = {
+        ...base,
+        title: "Updated Title No Restart",
+        themePrompt: "Completely different theme prompt that would normally invalidate stage1",
+      };
+      const staleProgress = inspectForgeProgress({
+        recipe: structurallyEdited,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(staleProgress.stage1Stale).toBe(true);
+      expect(staleProgress.hasLatestCheckpoint).toBe(true);
+
+      const reqsBeforeExport = mockServer.requests.length;
+      const events: PipelineEvent[] = [];
+      await runForgePipeline({
+        recipe: structurallyEdited,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        monteCarloRunsPerStrategy: 20,
+        stages: ["stage6"],
+        onEvent: (ev) => events.push(ev),
+      });
+
+      // Zero LLM calls when running only stage6!
+      expect(mockServer.requests.length).toBe(reqsBeforeExport);
+      expect(events.some((e) => e.type === "stage_start" && e.stage === "stage6")).toBe(true);
+      expect(events.some((e) => e.type === "stage_start" && e.stage === "stage1")).toBe(false);
+
+      // Exported bundle reflects BOTH the new recipe title and the manual Stage 2 override
+      const exportedGlobalEn = JSON.parse(
+        readFileSync(join(worldDir, "dist", "locales", "en", "global.json"), "utf8"),
+      ) as Record<string, string>;
+      expect(exportedGlobalEn["ui.world_title"]).toBe("Updated Title No Restart");
+
+      const exportedChunkEn = JSON.parse(
+        readFileSync(
+          join(worldDir, "dist", "locales", "en", `${s2Data.storylet.chunkId}.json`),
+          "utf8",
+        ),
+      ) as Record<string, string>;
+      expect(exportedChunkEn[s2Data.storylet.titleKey]).toBe(editedTitle);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

@@ -1,6 +1,13 @@
 <script lang="ts">
 import { page } from "$app/state";
-import { type RunStatusResponse, connectRunEvents, studioApi } from "$lib/api";
+import {
+  type EditableStage,
+  type ForgeStage,
+  type RunStatusResponse,
+  type StageArtifactSummary,
+  connectRunEvents,
+  studioApi,
+} from "$lib/api";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
@@ -8,6 +15,20 @@ import type { PipelineEvent } from "@zerostory/schema";
 import { onDestroy, onMount } from "svelte";
 
 type EventFilter = "all" | "stages" | "llm" | "inner_gate" | "monte_carlo" | "diagnostics";
+
+const ALL_STAGES: ReadonlyArray<{
+  id: ForgeStage;
+  num: number;
+  label: string;
+  editable: boolean;
+}> = [
+  { id: "stage1", num: 1, label: "World Bible", editable: true },
+  { id: "stage2", num: 2, label: "Storylets", editable: true },
+  { id: "stage3", num: 3, label: "Scene Art", editable: true },
+  { id: "stage4", num: 4, label: "Harness", editable: false },
+  { id: "stage5", num: 5, label: "Translation", editable: true },
+  { id: "stage6", num: 6, label: "Export", editable: false },
+];
 
 interface StageRecord {
   stage: string;
@@ -27,7 +48,12 @@ let stopping = $state(false);
 let activeStage = $state("idle");
 let stoppedStage = $state("");
 let runStatus = $state<RunStatusResponse | null>(null);
+let stageArtifacts = $state<StageArtifactSummary | null>(null);
+let selectedStages = $state<ForgeStage[]>([]);
+let preserveCheckpoints = $state(true);
 let lastTokPerSec = $state(0);
+let liveTokens = $state<number | null>(null);
+let liveItem = $state("");
 let innerPassed = $state(0);
 let innerFailed = $state(0);
 let lastWinRate = $state<number | null>(null);
@@ -42,24 +68,205 @@ let expandedEvents = $state<Record<number, boolean>>({});
 let nextEventId = 1;
 let error = $state("");
 
+// Inline Stage Artifact Editor state
+let editingStage = $state<EditableStage | null>(null);
+let editingItem = $state<string>("");
+let editorText = $state("");
+let editorIsOverride = $state(false);
+let editorLoading = $state(false);
+let editorSaving = $state(false);
+let editorError = $state("");
+let editorNotice = $state("");
+
 let disconnect: (() => void) | null = null;
 
 const isRunning = $derived(
   activeStage !== "idle" && activeStage !== "complete" && activeStage !== "stopped",
 );
-const canContinue = $derived(Boolean(runStatus?.progress.hasCheckpoint) && !cleanCache);
+const canContinue = $derived(
+  Boolean(
+    runStatus?.progress.hasCheckpoint ||
+      (runStatus?.progress.hasLatestCheckpoint && preserveCheckpoints),
+  ) && !cleanCache,
+);
+const runButtonLabel = $derived.by(() => {
+  if (starting) return "Starting...";
+  if (selectedStages.length === 1) {
+    return `Run ${formatStageLabel(selectedStages[0] as string)}`;
+  }
+  if (selectedStages.length > 1) {
+    return `Run ${selectedStages.length} Stages`;
+  }
+  return canContinue ? "Continue Forge" : "Start Forge + Harness";
+});
 
 async function refreshRunStatus(currentSlug = slug): Promise<void> {
   if (!currentSlug) return;
   try {
-    const status = await studioApi.getRunStatus(currentSlug);
+    const [status, artifactRes] = await Promise.all([
+      studioApi.getRunStatus(currentSlug),
+      studioApi.listStages(currentSlug).catch(() => null),
+    ]);
     runStatus = status;
+    if (artifactRes) {
+      stageArtifacts = artifactRes.stages;
+    }
     if (status.active && !isRunning) {
       activeStage = status.activeStage ?? "starting";
     }
   } catch {
     // Ignore transient status fetch errors
   }
+}
+
+function toggleStageSelection(stageId: ForgeStage): void {
+  if (selectedStages.includes(stageId)) {
+    selectedStages = selectedStages.filter((s) => s !== stageId);
+  } else {
+    const next = [...selectedStages, stageId];
+    next.sort(
+      (a, b) => ALL_STAGES.findIndex((s) => s.id === a) - ALL_STAGES.findIndex((s) => s.id === b),
+    );
+    selectedStages = next;
+  }
+}
+
+function stageItemKeys(stage: EditableStage): string[] {
+  if (!stageArtifacts) return [];
+  if (stage === "stage1") return stageArtifacts.stage1.exists ? ["world_bible"] : [];
+  return stageArtifacts[stage].items;
+}
+
+function stageHasCachedArtifact(stage: ForgeStage): boolean {
+  if (!stageArtifacts) return false;
+  if (stage === "stage1") return stageArtifacts.stage1.exists;
+  if (stage === "stage2") return stageArtifacts.stage2.items.length > 0;
+  if (stage === "stage3") return stageArtifacts.stage3.items.length > 0;
+  if (stage === "stage5") return stageArtifacts.stage5.items.length > 0;
+  return false;
+}
+
+function stageHasOverride(stage: ForgeStage): boolean {
+  if (!stageArtifacts) return false;
+  if (stage === "stage1") return stageArtifacts.stage1.isOverride;
+  if (stage === "stage2") return stageArtifacts.stage2.overrides.length > 0;
+  if (stage === "stage3") return stageArtifacts.stage3.overrides.length > 0;
+  if (stage === "stage5") return stageArtifacts.stage5.overrides.length > 0;
+  return false;
+}
+
+function stageCachedLabel(stage: ForgeStage): string {
+  const p = runStatus?.progress;
+  if (stage === "stage1") {
+    if (!p?.hasLatestCheckpoint) return "Not built";
+    return p.stage1Stale ? "Saved (edited)" : "Cached";
+  }
+  if (stage === "stage2") {
+    const count = stageArtifacts?.stage2.items.length ?? p?.stage2Done ?? 0;
+    const total = p?.stage2Total ?? 0;
+    return total > 0 ? `${count}/${total}` : count > 0 ? `${count} cached` : "Not built";
+  }
+  if (stage === "stage3") {
+    const count = stageArtifacts?.stage3.items.length ?? p?.stage3Done ?? 0;
+    const total = p?.stage3Total ?? 0;
+    return total > 0 ? `${count}/${total}` : count > 0 ? `${count} cached` : "Not built";
+  }
+  if (stage === "stage4") {
+    return "Local QA";
+  }
+  if (stage === "stage5") {
+    const count = stageArtifacts?.stage5.items.length ?? p?.stage5Done ?? 0;
+    const total = p?.stage5Total ?? 0;
+    return total > 0 ? `${count}/${total}` : count > 0 ? `${count} cached` : "Optional";
+  }
+  return "Static zip";
+}
+
+async function openStageEditor(stage: EditableStage, item?: string): Promise<void> {
+  editingStage = stage;
+  editorError = "";
+  editorNotice = "";
+  const items = stageItemKeys(stage);
+  const resolvedItem = stage === "stage1" ? "" : (item ?? items[0] ?? "");
+  editingItem = resolvedItem;
+  await loadEditingArtifact(stage, resolvedItem);
+}
+
+async function loadEditingArtifact(stage: EditableStage, item: string): Promise<void> {
+  if (stage !== "stage1" && !item) {
+    editorText = "";
+    editorIsOverride = false;
+    editorError = `No cached items found for ${formatStageLabel(stage)}. Run this stage first.`;
+    return;
+  }
+  editorLoading = true;
+  editorError = "";
+  editorNotice = "";
+  try {
+    const res = await studioApi.getStageArtifact(
+      slug,
+      stage,
+      stage === "stage1" ? undefined : item,
+    );
+    editorText = JSON.stringify(res.data, null, 2);
+    editorIsOverride = res.isOverride;
+  } catch (err) {
+    editorError = err instanceof Error ? err.message : String(err);
+    editorText = "";
+  } finally {
+    editorLoading = false;
+  }
+}
+
+function formatEditorJson(): void {
+  editorError = "";
+  try {
+    editorText = JSON.stringify(JSON.parse(editorText), null, 2);
+  } catch (err) {
+    editorError = err instanceof Error ? `Invalid JSON: ${err.message}` : "Invalid JSON";
+  }
+}
+
+async function saveStageEdit(andExport = false): Promise<void> {
+  if (!editingStage) return;
+  editorError = "";
+  editorNotice = "";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(editorText);
+  } catch (err) {
+    editorError = err instanceof Error ? `Invalid JSON: ${err.message}` : "Invalid JSON";
+    return;
+  }
+  editorSaving = true;
+  try {
+    await studioApi.saveStageArtifact(
+      slug,
+      editingStage,
+      parsed,
+      editingStage === "stage1" ? undefined : editingItem,
+    );
+    editorIsOverride = true;
+    editorNotice = andExport
+      ? "Saved override. Exporting updated bundle..."
+      : "Saved override to checkpoint cache.";
+    await refreshRunStatus();
+    if (andExport && !isRunning) {
+      await startRun(["stage6"]);
+    }
+  } catch (err) {
+    editorError = err instanceof Error ? err.message : String(err);
+  } finally {
+    editorSaving = false;
+  }
+}
+
+function closeStageEditor(): void {
+  editingStage = null;
+  editingItem = "";
+  editorText = "";
+  editorError = "";
+  editorNotice = "";
 }
 
 $effect(() => {
@@ -153,6 +360,12 @@ function summarizeEvent(ev: PipelineEvent): { tag: string; tone: string; summary
         tone: "success",
         summary: `Finished ${formatStageLabel(ev.stage)} in ${formatDuration(ev.durationMs)}`,
       };
+    case "llm_stream":
+      return {
+        tag: "STREAM",
+        tone: "accent",
+        summary: `${formatStageLabel(ev.stage)} / ${ev.itemId} · ${ev.tokensPerSec.toFixed(1)} tok/s (${ev.completionTokens} tok)`,
+      };
     case "llm_metrics":
       return {
         tag: "LLM",
@@ -201,14 +414,24 @@ function summarizeEvent(ev: PipelineEvent): { tag: string; tone: string; summary
 onMount(() => {
   disconnect = connectRunEvents(
     (ev) => {
+      if (ev.type === "llm_stream") {
+        lastTokPerSec = ev.tokensPerSec;
+        liveTokens = ev.completionTokens;
+        liveItem = ev.itemId;
+        return;
+      }
       events = [...events.slice(-249), { id: nextEventId++, event: ev }];
       if (ev.type === "stage_start") {
         activeStage = ev.stage;
         recordStageStart(ev.stage);
       } else if (ev.type === "stage_done") {
+        liveTokens = null;
+        liveItem = "";
         recordStageDone(ev.stage, ev.durationMs);
       } else if (ev.type === "llm_metrics") {
         lastTokPerSec = ev.tokensPerSec;
+        liveTokens = null;
+        liveItem = "";
       } else if (ev.type === "inner_gate") {
         if (ev.passed) innerPassed++;
         else innerFailed++;
@@ -220,11 +443,15 @@ onMount(() => {
         activeStage = "stopped";
         stoppedStage = ev.stage;
         stopping = false;
+        liveTokens = null;
+        liveItem = "";
         void refreshRunStatus();
       } else if (ev.type === "complete") {
         activeStage = "complete";
         stoppedStage = "";
         stopping = false;
+        liveTokens = null;
+        liveItem = "";
         void refreshRunStatus();
         void workspace.refreshProjects();
       }
@@ -239,7 +466,7 @@ onDestroy(() => {
   disconnect?.();
 });
 
-async function startRun(): Promise<void> {
+async function startRun(overrideStages?: ForgeStage[]): Promise<void> {
   error = "";
   stoppedStage = "";
   events = [];
@@ -250,10 +477,22 @@ async function startRun(): Promise<void> {
   lastWinRate = null;
   lastMaxShare = null;
   unreachableCount = null;
+  liveTokens = null;
+  liveItem = "";
   activeStage = "starting";
   starting = true;
+  const stagesToRun =
+    overrideStages && overrideStages.length > 0
+      ? overrideStages
+      : selectedStages.length > 0
+        ? selectedStages
+        : undefined;
   try {
-    await studioApi.startRun(slug, { cleanCache });
+    await studioApi.startRun(slug, {
+      cleanCache: stagesToRun ? false : cleanCache,
+      preserveCheckpoints: !cleanCache && preserveCheckpoints,
+      ...(stagesToRun ? { stages: stagesToRun } : {}),
+    });
   } catch (err) {
     activeStage = "idle";
     error = err instanceof Error ? err.message : String(err);
@@ -288,15 +527,14 @@ async function stopRun(): Promise<void> {
       <span>Clean cache</span>
     </label>
 
-    <button type="button" class="btn btn-primary" onclick={startRun} disabled={starting || isRunning}>
+    <button
+      type="button"
+      class="btn btn-primary"
+      onclick={() => startRun()}
+      disabled={starting || isRunning}
+    >
       <Icon name="play" size={14} />
-      <span>
-        {starting
-          ? "Starting..."
-          : canContinue
-            ? "Continue Forge"
-            : "Start Forge + Harness"}
-      </span>
+      <span>{runButtonLabel}</span>
     </button>
 
     <button
@@ -326,11 +564,15 @@ async function stopRun(): Promise<void> {
     </div>
   {/if}
 
-  {#if runStatus?.progress.hasCheckpoint && !isRunning}
+  {#if runStatus?.progress.hasLatestCheckpoint && !isRunning}
     <section class="panel checkpoint-card" aria-label="Saved checkpoint progress">
       <div class="checkpoint-row">
         <div class="checkpoint-info">
-          <span class="badge badge-success">Checkpoint Saved</span>
+          {#if runStatus.progress.stage1Stale}
+            <span class="badge badge-warning">Recipe Edited</span>
+          {:else}
+            <span class="badge badge-success">Checkpoint Saved</span>
+          {/if}
           <span class="checkpoint-stats mono tabular">
             World Bible ✓ · Storylets {runStatus.progress.stage2Done}/{runStatus.progress.stage2Total} ·
             Scenes {runStatus.progress.stage3Done}/{runStatus.progress.stage3Total}
@@ -339,11 +581,23 @@ async function stopRun(): Promise<void> {
             {/if}
           </span>
         </div>
-        <span class="checkpoint-next">
-          {cleanCache
-            ? "Clean cache enabled (will start from scratch)"
-            : `Next: ${formatStageLabel(runStatus.progress.nextStage)}`}
-        </span>
+        <div class="checkpoint-controls">
+          {#if runStatus.progress.stage1Stale && !cleanCache}
+            <label class="preserve-toggle">
+              <input type="checkbox" bind:checked={preserveCheckpoints} />
+              <span>Reuse saved stages (no restart)</span>
+            </label>
+          {/if}
+          <span class="checkpoint-next">
+            {cleanCache
+              ? "Clean cache enabled (will start from scratch)"
+              : selectedStages.length > 0
+                ? `Selected: ${selectedStages.map((s) => formatStageLabel(s)).join(" → ")}`
+                : runStatus.progress.stage1Stale && preserveCheckpoints
+                  ? "Will reuse saved checkpoints without restarting Stage 1"
+                  : `Next: ${formatStageLabel(runStatus.progress.nextStage)}`}
+          </span>
+        </div>
       </div>
     </section>
   {/if}
@@ -365,7 +619,13 @@ async function stopRun(): Promise<void> {
     </div>
     <div class="kpi">
       <div class="kpi-val tabular">{lastTokPerSec.toFixed(1)}</div>
-      <div class="kpi-lbl">Tokens / sec</div>
+      <div class="kpi-lbl">
+        {#if liveTokens !== null}
+          Tokens / sec · {liveTokens} tok{liveItem ? ` (${liveItem})` : ""}
+        {:else}
+          Tokens / sec
+        {/if}
+      </div>
     </div>
     <div class="kpi">
       <div class="kpi-val tabular">
@@ -391,22 +651,165 @@ async function stopRun(): Promise<void> {
     </div>
   </section>
 
-  {#if stages.length > 0}
-    <section class="panel" aria-label="Stage progression">
-      <div class="panel-header">
+  <section class="panel" aria-label="Pipeline stages">
+    <div class="panel-header stage-panel-header">
+      <div class="stream-title">
         <h2>Pipeline Stages</h2>
-        <span class="stage-count tabular">{stages.length} stage(s)</span>
+        <span class="stage-count tabular">
+          {selectedStages.length > 0
+            ? `${selectedStages.length} selected`
+            : "Click stages to run selectively"}
+        </span>
       </div>
-      <div class="stage-strip">
-        {#each stages as s}
-          <div class="stage-chip" class:running={s.status === "running"} class:done={s.status === "done"}>
-            <span class="chip-dot"></span>
-            <span>{formatStageLabel(s.stage)}</span>
-            {#if s.durationMs !== undefined}
-              <span class="chip-dur mono tabular">{formatDuration(s.durationMs)}</span>
+      {#if selectedStages.length > 0}
+        <div class="stage-header-actions">
+          <button
+            type="button"
+            class="btn btn-sm"
+            onclick={() => (selectedStages = [])}
+            disabled={isRunning}
+          >
+            Clear
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            onclick={() => startRun(selectedStages)}
+            disabled={starting || isRunning}
+          >
+            <Icon name="play" size={12} />
+            <span>Run Selected</span>
+          </button>
+        </div>
+      {/if}
+    </div>
+    <div class="stage-grid">
+      {#each ALL_STAGES as item}
+        {@const live = stages.find((s) => s.stage === item.id)}
+        {@const selected = selectedStages.includes(item.id)}
+        {@const canEdit = item.editable && stageHasCachedArtifact(item.id)}
+        <div
+          class="stage-card"
+          class:selected
+          class:running={live?.status === "running"}
+          class:done={live?.status === "done"}
+        >
+          <div class="stage-card-top">
+            <label class="stage-select-label">
+              <input
+                type="checkbox"
+                checked={selected}
+                onchange={() => toggleStageSelection(item.id)}
+                disabled={isRunning}
+              />
+              <span class="stage-num mono">S{item.num}</span>
+              <span class="stage-name">{item.label}</span>
+            </label>
+            {#if live?.status === "running"}
+              <span class="chip-dot running-dot"></span>
+            {:else if live?.status === "done" && live.durationMs !== undefined}
+              <span class="chip-dur mono tabular">{formatDuration(live.durationMs)}</span>
+            {:else if stageHasOverride(item.id)}
+              <span class="stage-tag edited">Edited</span>
             {/if}
           </div>
-        {/each}
+          <div class="stage-card-bottom">
+            <span class="stage-meta mono tabular">{stageCachedLabel(item.id)}</span>
+            <div class="stage-card-actions">
+              {#if canEdit}
+                <button
+                  type="button"
+                  class="stage-mini-btn"
+                  onclick={() => openStageEditor(item.id as EditableStage)}
+                  disabled={isRunning}
+                  title="Edit cached {item.label} JSON"
+                >
+                  Edit
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="stage-mini-btn primary"
+                onclick={() => startRun([item.id])}
+                disabled={starting || isRunning}
+                title="Run only {item.label}"
+              >
+                Run
+              </button>
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+  </section>
+
+  {#if editingStage}
+    {@const items = stageItemKeys(editingStage)}
+    <section class="panel stage-editor-panel" aria-label="Stage artifact editor">
+      <div class="panel-header stage-panel-header">
+        <div class="stream-title">
+          <h2>Edit {formatStageLabel(editingStage)}</h2>
+          {#if editorIsOverride}
+            <span class="badge badge-warning">Manual Override</span>
+          {/if}
+        </div>
+        <div class="stage-header-actions">
+          {#if editingStage !== "stage1" && items.length > 0}
+            <select
+              class="select mono stage-item-select"
+              value={editingItem}
+              onchange={(e) => {
+                const next = (e.currentTarget as HTMLSelectElement).value;
+                editingItem = next;
+                if (editingStage) void loadEditingArtifact(editingStage, next);
+              }}
+              aria-label="Select cached item"
+            >
+              {#each items as itemKey}
+                <option value={itemKey}>{itemKey}</option>
+              {/each}
+            </select>
+          {/if}
+          <button type="button" class="btn btn-sm" onclick={formatEditorJson} disabled={editorLoading}>
+            Format
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm"
+            onclick={() => saveStageEdit(false)}
+            disabled={editorLoading || editorSaving}
+          >
+            {editorSaving ? "Saving..." : "Save"}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            onclick={() => saveStageEdit(true)}
+            disabled={editorLoading || editorSaving || isRunning}
+          >
+            Save &amp; Export
+          </button>
+          <button type="button" class="btn btn-sm" onclick={closeStageEditor}>Close</button>
+        </div>
+      </div>
+      <div class="panel-body stage-editor-body">
+        {#if editorError}
+          <div class="banner banner-danger" role="alert">{editorError}</div>
+        {/if}
+        {#if editorNotice}
+          <div class="banner banner-success" role="status">{editorNotice}</div>
+        {/if}
+        {#if editorLoading}
+          <div class="stage-editor-loading mono">Loading cached artifact...</div>
+        {:else}
+          <textarea
+            class="stage-json-editor mono"
+            rows="18"
+            spellcheck="false"
+            bind:value={editorText}
+            aria-label="Stage artifact JSON"
+          ></textarea>
+        {/if}
       </div>
     </section>
   {/if}
@@ -604,6 +1007,24 @@ async function stopRun(): Promise<void> {
     color: var(--ink-primary);
   }
 
+  .checkpoint-controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .preserve-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    cursor: pointer;
+    user-select: none;
+  }
+
   .checkpoint-next {
     font-size: 12px;
     color: var(--ink-muted);
@@ -660,48 +1081,189 @@ async function stopRun(): Promise<void> {
     font-weight: 600;
   }
 
-  .stage-strip {
-    padding: 14px 18px;
-    display: flex;
+  .stage-panel-header {
     flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .stage-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .stage-grid {
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .stage-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 11px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+    transition:
+      border-color var(--dur-fast) var(--ease-out),
+      background var(--dur-fast) var(--ease-out);
+  }
+
+  .stage-card.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .stage-card.running {
+    border-color: rgba(194, 82, 40, 0.45);
+    background: var(--accent-soft);
+  }
+
+  .stage-card.done {
+    border-color: var(--success-border);
+    background: var(--success-soft);
+  }
+
+  .stage-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
   }
 
-  .stage-chip {
+  .stage-select-label {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 6px 11px;
-    border-radius: var(--radius-sm);
     font-size: 12.5px;
-    background: var(--bg-recessed);
-    border: 1px solid var(--border-subtle);
+    font-weight: 600;
+    color: var(--ink-primary);
+    cursor: pointer;
+    user-select: none;
+    min-width: 0;
+  }
+
+  .stage-num {
+    font-size: 11px;
+    color: var(--ink-muted);
+    font-weight: 700;
+  }
+
+  .stage-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .stage-card-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-meta {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+
+  .stage-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .stage-mini-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+    border-radius: var(--radius-sm);
+    padding: 3px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+
+  .stage-mini-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
     color: var(--ink-primary);
   }
 
-  .stage-chip.running {
-    background: var(--accent-soft);
+  .stage-mini-btn.primary {
     border-color: rgba(194, 82, 40, 0.35);
     color: var(--accent);
-    font-weight: 600;
   }
 
-  .stage-chip.done {
-    background: var(--success-soft);
-    border-color: var(--success-border);
-    color: var(--success);
+  .stage-mini-btn.primary:hover:not(:disabled) {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  .stage-mini-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .stage-tag.edited {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(245, 185, 66, 0.2);
+    color: var(--warning);
   }
 
   .chip-dot {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    background: currentColor;
+    background: var(--accent);
   }
 
   .chip-dur {
     font-size: 11px;
-    opacity: 0.85;
+    color: var(--success);
+    font-weight: 600;
+  }
+
+  .stage-editor-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .stage-item-select {
+    max-width: 240px;
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+
+  .stage-editor-loading {
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    padding: 12px 0;
+  }
+
+  .stage-json-editor {
+    width: 100%;
+    min-height: 280px;
+    padding: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-code);
+    color: #dce6ee;
+    font-size: 12px;
+    line-height: 1.5;
+    resize: vertical;
   }
 
   .stream-header {
@@ -905,6 +1467,10 @@ async function stopRun(): Promise<void> {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
+    .stage-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     .llm-trace-grid {
       grid-template-columns: 1fr;
     }
@@ -915,7 +1481,8 @@ async function stopRun(): Promise<void> {
       padding: 16px 16px 36px;
     }
 
-    .kpi-strip {
+    .kpi-strip,
+    .stage-grid {
       grid-template-columns: 1fr;
     }
   }

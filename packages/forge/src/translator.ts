@@ -5,6 +5,7 @@ import {
   type ChatMessage,
   type LlmClient,
   type LlmMetrics,
+  type LlmStreamProgress,
   LlmStructuredParseError,
   type LlmStructuredResponse,
 } from "./llm-client.ts";
@@ -24,6 +25,7 @@ export interface TranslateChunkOptions {
     metrics: LlmMetrics,
     trace?: { prompt: ChatMessage[]; response: string },
   ) => void;
+  onStreamProgress?: (itemId: string, progress: LlmStreamProgress) => void;
   onDiagnostic?: (diagnostic: HarnessDiagnostic) => void;
 }
 
@@ -63,12 +65,16 @@ export async function translateLocaleChunk(options: TranslateChunkOptions): Prom
         Boolean(options.enableProseTokens),
       );
 
+      const batchItemId = `${chunkId}:${targetLocale}:batch-${batch.id}`;
       let res: LlmStructuredResponse<Record<string, string>>;
       try {
         res = await llm.completeStructured(
           `translate_${targetLocale}_${chunkId}_${batch.id}`,
           TranslationBatchSchema,
           messages,
+          options.onStreamProgress
+            ? { onDelta: (progress) => options.onStreamProgress?.(batchItemId, progress) }
+            : undefined,
         );
       } catch (err) {
         if (!(err instanceof LlmStructuredParseError)) {

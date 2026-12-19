@@ -8,18 +8,15 @@ import type { WorldManifest } from "@zerostory/schema";
 const slug = $derived(page.params.slug ?? "");
 const project = $derived(workspace.findProject(slug));
 
-type ViewportPreset = "360x640" | "390x844" | "desktop";
+type ViewportMode = "mobile" | "desktop";
 
-let viewport = $state<ViewportPreset>("390x844");
+let viewport = $state<ViewportMode>("mobile");
 let lang = $state<"en" | "th">("en");
 let reloadKey = $state(0);
 let forceShowPreview = $state(false);
 let manifest = $state<WorldManifest | null>(null);
-let desktopFrameWidth = $state(0);
-let desktopFrameHeight = $state(0);
 
 const isDesktop = $derived(viewport === "desktop");
-const dims = $derived(viewport === "360x640" ? { w: 360, h: 640 } : { w: 390, h: 844 });
 const previewUrl = $derived(`/api/projects/${slug}/preview/index.html?lang=${lang}`);
 const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !project?.hasDist);
 const sceneEntries = $derived(manifest ? Object.entries(manifest.assets) : []);
@@ -59,20 +56,14 @@ $effect(() => {
   subtitle="Static mobile &amp; desktop browser runtime, 2:1 scene gallery &amp; 4:5 card export"
 >
   {#snippet actions()}
-    <div class="segmented" role="group" aria-label="Viewport size">
+    <div class="segmented" role="group" aria-label="Preview view">
       <button
         type="button"
-        class:active={viewport === "360x640"}
-        onclick={() => (viewport = "360x640")}
+        class:active={viewport === "mobile"}
+        onclick={() => (viewport = "mobile")}
       >
-        360×640
-      </button>
-      <button
-        type="button"
-        class:active={viewport === "390x844"}
-        onclick={() => (viewport = "390x844")}
-      >
-        390×844
+        <Icon name="phone" size={13} />
+        <span>Mobile</span>
       </button>
       <button
         type="button"
@@ -138,15 +129,7 @@ $effect(() => {
     <div class="preview-layout" class:desktop={isDesktop}>
       <div class="device-shell" class:desktop={isDesktop}>
         <div class="device-meta mono tabular">
-          {#if isDesktop}
-            <span>Desktop</span>
-            {#if desktopFrameWidth > 0 && desktopFrameHeight > 0}
-              <span>·</span>
-              <span>{desktopFrameWidth}×{desktopFrameHeight}</span>
-            {/if}
-          {:else}
-            <span>{dims.w}×{dims.h}</span>
-          {/if}
+          <span>{isDesktop ? "Desktop" : "Mobile"}</span>
           <span>·</span>
           <span>?lang={lang}</span>
           {#if manifest}
@@ -177,18 +160,13 @@ $effect(() => {
               </a>
             </div>
           {/if}
-          <div
-            class="iframe-host"
-            class:desktop={isDesktop}
-            bind:clientWidth={desktopFrameWidth}
-            bind:clientHeight={desktopFrameHeight}
-          >
+          <div class="iframe-host" class:desktop={isDesktop}>
             {#key `${slug}-${lang}-${reloadKey}`}
               <iframe
-                title={isDesktop ? "ZeroStory Desktop Browser Preview" : "ZeroStory 9:16 Game Preview"}
+                title={isDesktop ? "ZeroStory Desktop Browser Preview" : "ZeroStory Mobile Preview"}
                 src={previewUrl}
-                width={isDesktop ? undefined : dims.w}
-                height={isDesktop ? undefined : dims.h}
+                width={isDesktop ? undefined : 390}
+                height={isDesktop ? undefined : 844}
                 class={isDesktop ? "browser-frame" : "phone-frame"}
               ></iframe>
             {/key}

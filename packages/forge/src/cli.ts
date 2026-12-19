@@ -8,7 +8,13 @@ import {
   WorldRecipeSchema,
 } from "@zerostory/schema";
 import { readZerostoryEnv } from "./env-store.ts";
-import { runForgePipeline } from "./pipeline.ts";
+import { type ForgeStage, isForgeStage, runForgePipeline } from "./pipeline.ts";
+import {
+  isEditableStage,
+  listStageArtifacts,
+  readStageArtifact,
+  writeStageArtifact,
+} from "./stage-artifacts.ts";
 
 function loadSavedProviderSettings(cwd: string): Partial<StudioSettings> {
   const settingsPath = resolve(cwd, ".zerostory/settings.json");
@@ -26,8 +32,15 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   let recipePath = "";
   let cleanCache = false;
+  let preserveCheckpoints = false;
   let skipPlaywright = false;
   let skipTranslation = false;
+  let stages: ForgeStage[] | undefined;
+  let listStagesFlag = false;
+  let getStageArg: string | undefined;
+  let setStageArg: string | undefined;
+  let itemArg: string | undefined;
+  let inputArg: string | undefined;
   let cliBaseUrl: string | undefined;
   let cliModel: string | undefined;
   let cliTranslationBaseUrl: string | undefined;
@@ -39,10 +52,38 @@ async function main(): Promise<void> {
       recipePath = resolve(args[++i] as string);
     } else if (arg === "--clean-cache") {
       cleanCache = true;
+    } else if (arg === "--preserve-checkpoints") {
+      preserveCheckpoints = true;
     } else if (arg === "--skip-playwright") {
       skipPlaywright = true;
     } else if (arg === "--skip-translation") {
       skipTranslation = true;
+    } else if ((arg === "--stages" || arg === "--stage") && args[i + 1]) {
+      const rawStages = (args[++i] as string)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const parsed: ForgeStage[] = [];
+      for (const s of rawStages) {
+        if (!isForgeStage(s)) {
+          console.error(
+            `Invalid stage "${s}". Expected one of: stage1, stage2, stage3, stage4, stage5, stage6`,
+          );
+          process.exit(1);
+        }
+        parsed.push(s);
+      }
+      stages = parsed;
+    } else if (arg === "--list-stages") {
+      listStagesFlag = true;
+    } else if (arg === "--get-stage" && args[i + 1]) {
+      getStageArg = args[++i];
+    } else if (arg === "--set-stage" && args[i + 1]) {
+      setStageArg = args[++i];
+    } else if (arg === "--item" && args[i + 1]) {
+      itemArg = args[++i];
+    } else if (arg === "--input" && args[i + 1]) {
+      inputArg = resolve(args[++i] as string);
     } else if (arg === "--base-url" && args[i + 1]) {
       cliBaseUrl = args[++i];
     } else if (arg === "--model" && args[i + 1]) {
@@ -56,12 +97,52 @@ async function main(): Promise<void> {
 
   if (!recipePath || !existsSync(recipePath)) {
     console.error(
-      "Usage: bun run forge --world <recipe.json> [--clean-cache] [--skip-playwright] [--skip-translation] [--base-url <url>] [--model <model>] [--translation-base-url <url>] [--translation-model <model>]",
+      "Usage: bun run forge --world <recipe.json> [--stages stage1,stage3,...] [--preserve-checkpoints] [--clean-cache] [--skip-playwright] [--skip-translation] [--list-stages] [--get-stage <stage> [--item <id>]] [--set-stage <stage> --input <file.json> [--item <id>]] [--base-url <url>] [--model <model>] [--translation-base-url <url>] [--translation-model <model>]",
     );
     process.exit(1);
   }
 
   const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
+
+  if (listStagesFlag) {
+    console.log(JSON.stringify(listStageArtifacts(recipe.slug), null, 2));
+    return;
+  }
+
+  if (getStageArg) {
+    if (!isEditableStage(getStageArg)) {
+      console.error(
+        `Invalid editable stage "${getStageArg}". Use stage1, stage2, stage3, or stage5.`,
+      );
+      process.exit(1);
+    }
+    const found = readStageArtifact(recipe.slug, getStageArg, itemArg);
+    if (!found) {
+      console.error(
+        `No cached artifact found for ${getStageArg}${itemArg ? ` (${itemArg})` : ""}.`,
+      );
+      process.exit(1);
+    }
+    console.log(JSON.stringify(found.data, null, 2));
+    return;
+  }
+
+  if (setStageArg) {
+    if (!isEditableStage(setStageArg)) {
+      console.error(
+        `Invalid editable stage "${setStageArg}". Use stage1, stage2, stage3, or stage5.`,
+      );
+      process.exit(1);
+    }
+    if (!inputArg || !existsSync(inputArg)) {
+      console.error("--set-stage requires --input <file.json>");
+      process.exit(1);
+    }
+    const payload = JSON.parse(readFileSync(inputArg, "utf8")) as unknown;
+    writeStageArtifact(recipe.slug, setStageArg, payload, itemArg);
+    console.log(`[forge] saved override for ${setStageArg}${itemArg ? ` (${itemArg})` : ""}`);
+    return;
+  }
   const saved = loadSavedProviderSettings(process.cwd());
   const savedEnv = readZerostoryEnv(process.cwd());
 
@@ -113,6 +194,8 @@ async function main(): Promise<void> {
     logsRoot: resolve(process.cwd(), ".zerostory/logs"),
     logSource: "cli",
     cleanCache,
+    preserveCheckpoints,
+    stages,
     skipPlaywright,
     onEvent: (ev) => {
       if (ev.type === "stage_start") console.log(`[forge] starting ${ev.stage}`);

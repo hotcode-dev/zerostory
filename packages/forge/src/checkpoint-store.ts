@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type {
   BgTagBrief,
@@ -9,10 +18,29 @@ import type {
   WorldRecipe,
 } from "@zerostory/schema";
 
-export type CheckpointStage = "stage1" | "stage2" | "stage3" | "stage5";
+export type CheckpointStage = "stage1" | "stage2" | "stage3" | "stage4" | "stage5";
+export type EditableStage = "stage1" | "stage2" | "stage3" | "stage5";
+
+export interface CheckpointIndex {
+  stage1?: string;
+  stage4?: string;
+  stage2?: Record<string, string>;
+  stage3?: Record<string, string>;
+  stage5?: Record<string, string>;
+  overrides?: {
+    stage1?: boolean;
+    stage2?: Record<string, boolean>;
+    stage3?: Record<string, boolean>;
+    stage5?: Record<string, boolean>;
+  };
+}
 
 function sha256(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
+}
+
+function sanitizeKeySegment(key: string): string {
+  return key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
 }
 
 export function computeStage1Hash(
@@ -21,13 +49,25 @@ export function computeStage1Hash(
   modelId: string,
 ): string {
   const {
+    title: _title,
+    locales: _locales,
+    enExemplars: _enExemplars,
     svgPalette: _svgPalette,
     thExemplars: _thExemplars,
+    winRateBand: _winRateBand,
+    maxEndingShare: _maxEndingShare,
     sceneArt: _sceneArt,
     avatar: _avatar,
     identity: _identity,
-    ...structuralRecipe
+    stats,
+    axes,
+    ...rest
   } = recipe;
+  const structuralRecipe = {
+    ...rest,
+    stats: stats.map(({ id, initial, min, max }) => ({ id, initial, min, max })),
+    axes: axes.map(({ id, initial, min, max }) => ({ id, initial, min, max })),
+  };
   return sha256({ structuralRecipe, promptVersion, modelId });
 }
 
@@ -94,6 +134,116 @@ export class CheckpointStore {
     return join(this.dir, `${stage}-${hash}.json`);
   }
 
+  private getIndexPath(): string {
+    return join(this.dir, "index.json");
+  }
+
+  readIndex(): CheckpointIndex {
+    const filePath = this.getIndexPath();
+    if (existsSync(filePath)) {
+      try {
+        return JSON.parse(readFileSync(filePath, "utf8")) as CheckpointIndex;
+      } catch {
+        return {};
+      }
+    }
+    return this.discoverLegacyIndex();
+  }
+
+  private discoverLegacyIndex(): CheckpointIndex {
+    if (!existsSync(this.dir)) return {};
+    let entries: Array<{ name: string; mtimeMs: number }>;
+    try {
+      entries = readdirSync(this.dir)
+        .filter((name) => name.endsWith(".json") && name !== "index.json")
+        .map((name) => ({
+          name,
+          mtimeMs: statSync(join(this.dir, name)).mtimeMs,
+        }))
+        .sort((a, b) => a.mtimeMs - b.mtimeMs);
+    } catch {
+      return {};
+    }
+
+    const index: CheckpointIndex = {};
+    let foundAny = false;
+
+    for (const { name } of entries) {
+      const s1Match = name.match(/^stage1-([a-zA-Z0-9_-]+)\.json$/);
+      if (s1Match?.[1]) {
+        index.stage1 = s1Match[1];
+        foundAny = true;
+        continue;
+      }
+
+      const s2Match = name.match(/^stage2-([a-zA-Z0-9_-]+)\.json$/);
+      if (s2Match?.[1]) {
+        try {
+          const parsed = JSON.parse(readFileSync(join(this.dir, name), "utf8")) as {
+            storylet?: { id?: string };
+          };
+          const id = parsed.storylet?.id;
+          if (typeof id === "string" && id.length > 0) {
+            index.stage2 = { ...(index.stage2 ?? {}), [id]: s2Match[1] };
+            foundAny = true;
+          }
+        } catch {
+          // Ignore malformed legacy file
+        }
+      }
+    }
+
+    if (foundAny) {
+      try {
+        this.writeIndex(index);
+      } catch {
+        // Non-fatal if cache dir is read-only
+      }
+    }
+    return index;
+  }
+
+  private writeIndex(index: CheckpointIndex): void {
+    mkdirSync(this.dir, { recursive: true });
+    const filePath = this.getIndexPath();
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(index, null, 2), "utf8");
+    renameSync(tmpPath, filePath);
+  }
+
+  private updateIndex(
+    stage: CheckpointStage,
+    hash: string,
+    itemKey?: string,
+    override?: boolean,
+  ): void {
+    const index = this.readIndex();
+    if (stage === "stage1" || stage === "stage4") {
+      index[stage] = hash;
+      if (stage === "stage1" && override !== undefined) {
+        index.overrides = index.overrides ?? {};
+        if (override) {
+          index.overrides.stage1 = true;
+        } else {
+          index.overrides.stage1 = undefined;
+        }
+      }
+    } else if (itemKey) {
+      index[stage] = { ...(index[stage] ?? {}), [itemKey]: hash };
+      if (override !== undefined) {
+        index.overrides = index.overrides ?? {};
+        const map = { ...(index.overrides[stage] ?? {}) };
+        if (override) {
+          map[itemKey] = true;
+        } else {
+          delete map[itemKey];
+        }
+        index.overrides[stage] = map;
+      }
+    }
+    this.writeIndex(index);
+  }
+
   read<T>(stage: CheckpointStage, hash: string): T | null {
     const filePath = this.getPath(stage, hash);
     if (!existsSync(filePath)) return null;
@@ -104,12 +254,88 @@ export class CheckpointStore {
     }
   }
 
-  write(stage: CheckpointStage, hash: string, value: unknown): void {
+  write(stage: CheckpointStage, hash: string, value: unknown, itemKey?: string): void {
     mkdirSync(this.dir, { recursive: true });
     const filePath = this.getPath(stage, hash);
     const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
     writeFileSync(tmpPath, JSON.stringify(value, null, 2), "utf8");
     renameSync(tmpPath, filePath);
+    if (stage === "stage1" || stage === "stage4" || itemKey) {
+      this.updateIndex(stage, hash, itemKey, false);
+    }
+  }
+
+  readLatest<T>(stage: CheckpointStage, itemKey?: string): T | null {
+    const index = this.readIndex();
+    const hash =
+      stage === "stage1" || stage === "stage4"
+        ? index[stage]
+        : itemKey
+          ? index[stage]?.[itemKey]
+          : undefined;
+    if (!hash) return null;
+    return this.read<T>(stage, hash);
+  }
+
+  isOverride(stage: EditableStage, itemKey?: string): boolean {
+    const index = this.readIndex();
+    if (stage === "stage1") {
+      return Boolean(index.overrides?.stage1);
+    }
+    if (!itemKey) return false;
+    return Boolean(index.overrides?.[stage]?.[itemKey]);
+  }
+
+  readWithFallback<T>(
+    stage: CheckpointStage,
+    hash: string,
+    itemKey?: string,
+    fallbackToLatest = false,
+  ): T | null {
+    if (stage !== "stage4" && this.isOverride(stage, itemKey)) {
+      const overridden = this.readLatest<T>(stage, itemKey);
+      if (overridden !== null) return overridden;
+    }
+    const exact = this.read<T>(stage, hash);
+    if (exact !== null) {
+      // Ensure legacy checkpoints written before index.json existed get indexed on read
+      const index = this.readIndex();
+      const indexedHash =
+        stage === "stage1" || stage === "stage4"
+          ? index[stage]
+          : itemKey
+            ? index[stage]?.[itemKey]
+            : undefined;
+      if (!indexedHash && (stage === "stage1" || stage === "stage4" || itemKey)) {
+        this.updateIndex(stage, hash, itemKey);
+      }
+      return exact;
+    }
+    if (fallbackToLatest) {
+      return this.readLatest<T>(stage, itemKey);
+    }
+    return null;
+  }
+
+  writeOverride(stage: EditableStage, value: unknown, itemKey?: string): void {
+    const hash =
+      stage === "stage1"
+        ? "manual"
+        : `manual-${sanitizeKeySegment(itemKey ?? "default")}-${sha256(itemKey ?? "default").slice(0, 8)}`;
+    mkdirSync(this.dir, { recursive: true });
+    const filePath = this.getPath(stage, hash);
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(value, null, 2), "utf8");
+    renameSync(tmpPath, filePath);
+    this.updateIndex(stage, hash, itemKey, true);
+  }
+
+  listItems(stage: EditableStage): string[] {
+    const index = this.readIndex();
+    if (stage === "stage1") {
+      return index.stage1 ? ["world_bible"] : [];
+    }
+    return Object.keys(index[stage] ?? {}).sort();
   }
 
   clean(): void {

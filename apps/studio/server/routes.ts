@@ -4,6 +4,7 @@ import { join, normalize, resolve } from "node:path";
 import {
   type BuiltWorldSummary,
   ForgeAbortedError,
+  type ForgeStage,
   type LlmCallLogEntry,
   LlmClient,
   StudioChatApplySchema,
@@ -11,11 +12,16 @@ import {
   type StudioChatProgressEvent,
   StudioChatRequestSchema,
   inspectForgeProgress,
+  isEditableStage,
+  isForgeStage,
+  listStageArtifacts,
   logStudioChatSession,
+  readStageArtifact,
   readZerostoryEnv,
   runForgePipeline,
   runStudioChatTurn,
   updateZerostoryEnv,
+  writeStageArtifact,
 } from "@zerostory/forge";
 import {
   AvatarStyleIdSchema,
@@ -615,6 +621,72 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         }
       }
 
+      if (subPath === "stages" && req.method === "GET") {
+        if (!existsSync(recipePath)) {
+          return Response.json({ error: "Recipe not found" }, { status: 404 });
+        }
+        const cacheRoot = join(ctx.rootDir, ".zerostory-cache");
+        return Response.json({ stages: listStageArtifacts(slug, cacheRoot) });
+      }
+
+      const stageMatch = subPath.match(/^stages\/([^/]+)$/);
+      if (stageMatch) {
+        if (!existsSync(recipePath)) {
+          return Response.json({ error: "Recipe not found" }, { status: 404 });
+        }
+        const stageName = stageMatch[1] ?? "";
+        if (!isEditableStage(stageName)) {
+          return Response.json(
+            {
+              error: `Stage "${stageName}" is not directly editable. Use stage1, stage2, stage3, or stage5.`,
+            },
+            { status: 400 },
+          );
+        }
+        const itemKey = url.searchParams.get("item") ?? undefined;
+        const cacheRoot = join(ctx.rootDir, ".zerostory-cache");
+
+        if (req.method === "GET") {
+          const artifact = readStageArtifact(slug, stageName, itemKey, cacheRoot);
+          if (!artifact) {
+            return Response.json(
+              {
+                error: `No cached artifact found for ${stageName}${itemKey ? ` (${itemKey})` : ""}`,
+              },
+              { status: 404 },
+            );
+          }
+          return Response.json({
+            stage: stageName,
+            itemKey: itemKey ?? null,
+            data: artifact.data,
+            isOverride: artifact.isOverride,
+          });
+        }
+
+        if (req.method === "PUT") {
+          const rawBody = await req.json().catch(() => null);
+          if (rawBody === null || typeof rawBody !== "object") {
+            return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
+          }
+          try {
+            const saved = writeStageArtifact(slug, stageName, rawBody, itemKey, cacheRoot);
+            return Response.json({
+              ok: true,
+              stage: stageName,
+              itemKey: itemKey ?? null,
+              data: saved,
+              isOverride: true,
+            });
+          } catch (err) {
+            return Response.json(
+              { error: err instanceof Error ? err.message : String(err) },
+              { status: 400 },
+            );
+          }
+        }
+      }
+
       if (subPath === "runs/status" && req.method === "GET") {
         if (!existsSync(recipePath)) {
           return Response.json({ error: "Recipe not found" }, { status: 404 });
@@ -648,9 +720,24 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         }
         const body = (await req.json().catch(() => ({}))) as {
           cleanCache?: boolean;
+          preserveCheckpoints?: boolean;
+          stages?: string[];
           skipPlaywright?: boolean;
           skipTranslation?: boolean;
         };
+        let validatedStages: ForgeStage[] | undefined;
+        if (Array.isArray(body.stages) && body.stages.length > 0) {
+          validatedStages = [];
+          for (const s of body.stages) {
+            if (typeof s !== "string" || !isForgeStage(s)) {
+              return Response.json(
+                { error: `Invalid stage "${String(s)}". Expected stage1..stage6.` },
+                { status: 400 },
+              );
+            }
+            validatedStages.push(s);
+          }
+        }
         const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
         const settings = readProviderSettings(ctx.rootDir);
         const { translationProvider, ...primaryProvider } = settings;
@@ -673,6 +760,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           shellDir: ctx.shellDir,
           avatarsDir: ctx.avatarsDir,
           cleanCache: Boolean(body.cleanCache),
+          preserveCheckpoints: Boolean(body.preserveCheckpoints),
+          stages: validatedStages,
           skipPlaywright: body.skipPlaywright ?? ctx.skipPlaywrightDefault ?? false,
           monteCarloRunsPerStrategy: ctx.monteCarloRunsPerStrategy ?? 200,
           signal: controller.signal,

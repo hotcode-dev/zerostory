@@ -152,6 +152,7 @@ export class RunLogger {
   }
 
   logEvent(event: PipelineEvent): void {
+    if (event.type === "llm_stream") return;
     this.eventCount++;
     const timestamp = new Date().toISOString();
 

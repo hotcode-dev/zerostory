@@ -35,9 +35,11 @@ export class RunEventHub {
   }
 
   broadcast(event: PipelineEvent): void {
-    this.history.push(event);
-    if (this.history.length > 500) {
-      this.history.shift();
+    if (event.type !== "llm_stream") {
+      this.history.push(event);
+      if (this.history.length > 500) {
+        this.history.shift();
+      }
     }
     const frame = JSON.stringify(event);
     for (const client of this.clients) {
