@@ -46,7 +46,7 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
     },
     {
       id: "preview",
-      label: "9:16 Preview",
+      label: "Preview",
       icon: "phone",
       href: `/projects/${slug}/preview`,
       ready: Boolean(project?.hasDist),

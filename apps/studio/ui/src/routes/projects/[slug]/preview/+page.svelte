@@ -8,13 +8,19 @@ import type { WorldManifest } from "@zerostory/schema";
 const slug = $derived(page.params.slug ?? "");
 const project = $derived(workspace.findProject(slug));
 
-let viewport = $state<"360x640" | "390x844">("390x844");
+type ViewportPreset = "360x640" | "390x844" | "desktop";
+
+let viewport = $state<ViewportPreset>("390x844");
 let lang = $state<"en" | "th">("en");
 let reloadKey = $state(0);
 let forceShowPreview = $state(false);
 let manifest = $state<WorldManifest | null>(null);
+let desktopFrameWidth = $state(0);
+let desktopFrameHeight = $state(0);
 
+const isDesktop = $derived(viewport === "desktop");
 const dims = $derived(viewport === "360x640" ? { w: 360, h: 640 } : { w: 390, h: 844 });
+const previewUrl = $derived(`/api/projects/${slug}/preview/index.html?lang=${lang}`);
 const showEmptyState = $derived(!forceShowPreview && Boolean(project) && !project?.hasDist);
 const sceneEntries = $derived(manifest ? Object.entries(manifest.assets) : []);
 
@@ -50,7 +56,7 @@ $effect(() => {
 <WorldMeridian
   {slug}
   activeStage="preview"
-  subtitle="Static 9:16 split-panel runtime, 2:1 scene gallery &amp; 4:5 card export"
+  subtitle="Static mobile &amp; desktop browser runtime, 2:1 scene gallery &amp; 4:5 card export"
 >
   {#snippet actions()}
     <div class="segmented" role="group" aria-label="Viewport size">
@@ -67,6 +73,14 @@ $effect(() => {
         onclick={() => (viewport = "390x844")}
       >
         390×844
+      </button>
+      <button
+        type="button"
+        class:active={viewport === "desktop"}
+        onclick={() => (viewport = "desktop")}
+      >
+        <Icon name="monitor" size={13} />
+        <span>Desktop</span>
       </button>
     </div>
 
@@ -121,10 +135,18 @@ $effect(() => {
       </div>
     {/if}
 
-    <div class="preview-layout">
-      <div class="device-shell">
+    <div class="preview-layout" class:desktop={isDesktop}>
+      <div class="device-shell" class:desktop={isDesktop}>
         <div class="device-meta mono tabular">
-          <span>{dims.w}×{dims.h}</span>
+          {#if isDesktop}
+            <span>Desktop</span>
+            {#if desktopFrameWidth > 0 && desktopFrameHeight > 0}
+              <span>·</span>
+              <span>{desktopFrameWidth}×{desktopFrameHeight}</span>
+            {/if}
+          {:else}
+            <span>{dims.w}×{dims.h}</span>
+          {/if}
           <span>·</span>
           <span>?lang={lang}</span>
           {#if manifest}
@@ -132,15 +154,46 @@ $effect(() => {
             <span>schema v{manifest.schemaVersion}</span>
           {/if}
         </div>
-        {#key `${slug}-${lang}-${reloadKey}`}
-          <iframe
-            title="ZeroStory 9:16 Game Preview"
-            src="/api/projects/{slug}/preview/index.html?lang={lang}"
-            width={dims.w}
-            height={dims.h}
-            class="phone-frame"
-          ></iframe>
-        {/key}
+        <div class:browser-window={isDesktop} class:phone-wrap={!isDesktop}>
+          {#if isDesktop}
+            <div class="browser-chrome">
+              <div class="browser-dots" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </div>
+              <div class="browser-address mono" title={previewUrl}>
+                /preview/{slug}/?lang={lang}
+              </div>
+              <a
+                class="browser-open"
+                href={previewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open preview in a new browser tab"
+                aria-label="Open preview in a new browser tab"
+              >
+                <Icon name="external" size={13} />
+              </a>
+            </div>
+          {/if}
+          <div
+            class="iframe-host"
+            class:desktop={isDesktop}
+            bind:clientWidth={desktopFrameWidth}
+            bind:clientHeight={desktopFrameHeight}
+          >
+            {#key `${slug}-${lang}-${reloadKey}`}
+              <iframe
+                title={isDesktop ? "ZeroStory Desktop Browser Preview" : "ZeroStory 9:16 Game Preview"}
+                src={previewUrl}
+                width={isDesktop ? undefined : dims.w}
+                height={isDesktop ? undefined : dims.h}
+                class={isDesktop ? "browser-frame" : "phone-frame"}
+              ></iframe>
+            {/key}
+          </div>
+        </div>
       </div>
 
       {#if sceneEntries.length > 0}
@@ -233,6 +286,12 @@ $effect(() => {
     padding: 8px 0 16px;
   }
 
+  .preview-layout.desktop {
+    max-width: 1240px;
+    flex-direction: column;
+    align-items: center;
+  }
+
   .device-shell {
     display: flex;
     flex-direction: column;
@@ -241,12 +300,20 @@ $effect(() => {
     max-width: 100%;
   }
 
+  .device-shell.desktop {
+    width: 100%;
+  }
+
   .device-meta {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-size: 11.5px;
     color: var(--ink-muted);
+  }
+
+  .phone-wrap {
+    max-width: 100%;
   }
 
   .phone-frame {
@@ -258,10 +325,99 @@ $effect(() => {
     display: block;
   }
 
+  .browser-window {
+    width: 100%;
+    max-width: 1120px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: #050914;
+    box-shadow: 0 22px 50px rgba(24, 38, 46, 0.18);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .browser-chrome {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--rail-bg);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .browser-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .browser-dots span {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.22);
+  }
+
+  .browser-address {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--rail-muted);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .browser-open {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-sm);
+    color: var(--rail-muted);
+    text-decoration: none;
+    flex-shrink: 0;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .browser-open:hover {
+    background: var(--rail-bg-hover);
+    color: var(--rail-ink);
+  }
+
+  .iframe-host.desktop {
+    width: 100%;
+    height: clamp(540px, calc(100vh - 240px), 780px);
+    background: #050914;
+  }
+
+  .browser-frame {
+    width: 100%;
+    height: 100%;
+    border: none;
+    display: block;
+    background: #050914;
+  }
+
   .scene-gallery {
     flex: 1 1 320px;
     max-width: 440px;
     min-width: 280px;
+  }
+
+  .preview-layout.desktop .scene-gallery {
+    flex: none;
+    width: 100%;
+    max-width: 1120px;
   }
 
   .gallery-list {
@@ -270,6 +426,13 @@ $effect(() => {
     gap: 12px;
     max-height: 760px;
     overflow-y: auto;
+  }
+
+  .preview-layout.desktop .gallery-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    max-height: none;
+    overflow-y: visible;
   }
 
   .scene-card {
@@ -328,6 +491,10 @@ $effect(() => {
     .phone-frame {
       border-width: 6px;
       border-radius: 20px;
+    }
+
+    .iframe-host.desktop {
+      height: 520px;
     }
 
     .scene-gallery {
