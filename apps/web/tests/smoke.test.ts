@@ -362,4 +362,95 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
       rmSync(avatarBundleDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test("renders Milestone 3 .persona-chip, switches EN<->TH live, persists across reload, and exports 1080x1350 card", async () => {
+    const idBundleDir = mkdtempSync(join(tmpdir(), "zs-web-identity-"));
+    cpSync(DIST_SHELL_DIR, idBundleDir, { recursive: true });
+    cpSync(MINI_ISLAND_DIR, idBundleDir, { recursive: true });
+
+    const manifestPath = join(idBundleDir, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    manifest.identityPoolPath = "assets/identity-pool.json";
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+
+    writeFileSync(
+      join(idBundleDir, "assets/identity-pool.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        countries: [
+          {
+            code: "JP",
+            weight: 100,
+            labels: { en: "Japan", th: "ญี่ปุ่น" },
+            names: ["Kenji Sato"],
+            cities: { en: ["Osaka"], th: ["โอซาก้า"] },
+          },
+        ],
+        jobs: { en: ["Engineer"], th: ["วิศวกร"] },
+      }),
+      "utf8",
+    );
+
+    const localServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const rel = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+        const filePath = join(idBundleDir, rel);
+        const file = Bun.file(filePath);
+        if (!(await file.exists())) return new Response("Not Found", { status: 404 });
+        return new Response(file, { headers: { "Content-Type": getMimeType(filePath) } });
+      },
+    });
+
+    if (!browser) throw new Error("Playwright browser not initialized");
+    const context = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    try {
+      await page.goto(`http://127.0.0.1:${localServer.port}/?lang=en&seed=42`, {
+        waitUntil: "networkidle",
+      });
+      const chip = page.locator(".persona-chip");
+      await chip.waitFor({ state: "visible", timeout: 5_000 });
+      expect((await chip.textContent())?.trim()).toBe("Kenji Sato · Osaka, Japan");
+
+      // Switch to Thai live -> re-localizes city & country
+      await page.locator('button[data-locale="th"]').click();
+      await page.waitForTimeout(100);
+      expect((await chip.textContent())?.trim()).toBe("Kenji Sato · โอซาก้า, ญี่ปุ่น");
+
+      // Reload -> preserves identical persona indices
+      await page.reload({ waitUntil: "networkidle" });
+      await chip.waitFor({ state: "visible", timeout: 5_000 });
+      expect((await chip.textContent())?.trim()).toBe("Kenji Sato · Osaka, Japan");
+
+      // Play to ending and verify 1080x1350 PNG card renders with identity header
+      for (let step = 0; step < 10; step++) {
+        if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
+        await page.locator(".action-btn[data-action-id]").first().click();
+        await page.waitForTimeout(80);
+      }
+      const cardImg = page.locator('img[data-card-ready="true"]');
+      await cardImg.waitFor({ state: "visible", timeout: 10_000 });
+      const dims = await page.evaluate(async () => {
+        const img = document.querySelector<HTMLImageElement>('img[data-card-ready="true"]');
+        if (!img) return null;
+        await img.decode();
+        return { width: img.naturalWidth, height: img.naturalHeight };
+      });
+      expect(dims).toEqual({ width: 1080, height: 1350 });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+      localServer.stop(true);
+      rmSync(idBundleDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

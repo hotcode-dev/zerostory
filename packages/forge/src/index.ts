@@ -3,6 +3,7 @@ export * from "./avatar-pack.ts";
 export * from "./chat-assistant.ts";
 export * from "./checkpoint-store.ts";
 export * from "./exporter.ts";
+export * from "./identity-compiler.ts";
 export * from "./llm-client.ts";
 export * from "./pipeline.ts";
 export * from "./prompts.ts";

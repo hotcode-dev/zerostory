@@ -123,6 +123,15 @@ export function describeRecipeDiff(before: WorldRecipe, after: WorldRecipe): str
       : "disabled";
     changes.push(`Avatar: ${beforeLabel} -> ${afterLabel}`);
   }
+  if (JSON.stringify(before.identity ?? null) !== JSON.stringify(after.identity ?? null)) {
+    const beforeLabel = before.identity
+      ? `${before.identity.weighting}${before.identity.enableProseTokens ? "+prose" : ""}`
+      : "disabled";
+    const afterLabel = after.identity
+      ? `${after.identity.weighting}${after.identity.enableProseTokens ? "+prose" : ""}`
+      : "disabled";
+    changes.push(`Identity pool: ${beforeLabel} -> ${afterLabel}`);
+  }
   return changes;
 }
 
@@ -132,7 +141,7 @@ function buildStudioChatSystemPrompt(context: StudioChatContext): string {
     "You help the author inspect, fix, and edit their interactive narrative world.",
     "",
     "Capabilities:",
-    "1. Recipe edits: If the user asks to change theme, title, pacing, difficulty, winRateBand, maxEndingShare, stats, axes, svgPalette, sceneArt.packPath, avatar (mode, styleId, packPath, moodRules, ageStages, defaultMood), locales, or EN/TH exemplars — or fix Forge/Harness balance issues upstream — include the complete valid WorldRecipe in `updatedRecipe` (MUST keep `slug` unchanged) and a brief `changeSummary`.",
+    "1. Recipe edits: If the user asks to change theme, title, pacing, difficulty, winRateBand, maxEndingShare, stats, axes, svgPalette, sceneArt.packPath, avatar (mode, styleId, packPath, moodRules, ageStages, defaultMood), identity (weighting, countries, enableProseTokens), locales, or EN/TH exemplars — or fix Forge/Harness balance issues upstream — include the complete valid WorldRecipe in `updatedRecipe` (MUST keep `slug` unchanged) and a brief `changeSummary`.",
     "2. Built locale text edits: If a built world exists and the user asks to fix/edit specific storylet text, titles, action labels, or translations, include targeted entries in `localeEdits` with exact `locale`, `chunkId`, `key`, and new `value`.",
     "3. Q&A / advice: If the user is only asking a question or wants suggestions without applying changes yet, omit `updatedRecipe` and `localeEdits` and answer concisely in `reply`.",
     "",

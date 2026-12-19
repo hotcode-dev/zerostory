@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PersonaIndicesSchema } from "./identity.ts";
 
 export const GameStateSchema = z.object({
   schemaVersion: z.number().int().min(1),
@@ -15,6 +16,7 @@ export const GameStateSchema = z.object({
   loadedChunkIds: z.array(z.string().min(1)),
   seed: z.number().int(),
   rngState: z.number().int(),
+  persona: PersonaIndicesSchema.optional(),
 });
 
 export type GameState = z.infer<typeof GameStateSchema>;

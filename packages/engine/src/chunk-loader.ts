@@ -2,7 +2,9 @@ import type {
   AssetManifestEntry,
   GameState,
   GlobalChunk,
+  IdentityPool,
   LocaleChunk,
+  ResolvedPersonaView,
   Storylet,
   StoryletChunk,
   WorldManifest,
@@ -52,6 +54,19 @@ function assertLocaleChunk(raw: unknown): LocaleChunk {
     throw new Error("Invalid LocaleChunk payload");
   }
   return raw as LocaleChunk;
+}
+
+function assertIdentityPool(raw: unknown): IdentityPool {
+  if (
+    !isRecord(raw) ||
+    raw.schemaVersion !== 1 ||
+    !Array.isArray(raw.countries) ||
+    raw.countries.length === 0 ||
+    !isRecord(raw.jobs)
+  ) {
+    throw new Error("Invalid IdentityPool payload");
+  }
+  return raw as unknown as IdentityPool;
 }
 
 export interface FetchResponse {
@@ -105,6 +120,7 @@ export class ChunkLoader {
 
   private manifest: WorldManifest | null = null;
   private globalChunk: GlobalChunk | null = null;
+  private identityPool: IdentityPool | null = null;
   private currentLocale = "";
   private readonly storyletChunks = new Map<string, StoryletChunk>();
   private readonly localeChunks = new Map<string, Map<string, LocaleChunk>>();
@@ -200,14 +216,32 @@ export class ChunkLoader {
         ? preferredLocale
         : manifest.defaultLocale;
 
-    const [rawGlobal, rawInitialChunk, rawGlobalLocale, rawInitialLocale] = await Promise.all([
-      this.fetchJsonWithRetry(this.buildUrl("chunks/global.json")),
-      this.fetchJsonWithRetry(this.buildUrl(`chunks/${manifest.initialChunkId}.json`)),
-      this.fetchJsonWithRetry(this.buildUrl(`locales/${chosenLocale}/global.json`)),
-      this.fetchJsonWithRetry(
-        this.buildUrl(`locales/${chosenLocale}/${manifest.initialChunkId}.json`),
-      ),
-    ]);
+    const identityPoolPromise: Promise<IdentityPool | null> = manifest.identityPoolPath
+      ? this.fetchJsonWithRetry(this.buildUrl(manifest.identityPoolPath))
+          .then((raw) => assertIdentityPool(raw))
+          .catch((err) => {
+            const globalConsole = (
+              globalThis as { console?: { error?: (...args: unknown[]) => void } }
+            ).console;
+            globalConsole?.error?.("[zerostory]", {
+              assetKind: "identity-pool",
+              path: manifest.identityPoolPath,
+              err,
+            });
+            return null;
+          })
+      : Promise.resolve(null);
+
+    const [rawGlobal, rawInitialChunk, rawGlobalLocale, rawInitialLocale, loadedIdentityPool] =
+      await Promise.all([
+        this.fetchJsonWithRetry(this.buildUrl("chunks/global.json")),
+        this.fetchJsonWithRetry(this.buildUrl(`chunks/${manifest.initialChunkId}.json`)),
+        this.fetchJsonWithRetry(this.buildUrl(`locales/${chosenLocale}/global.json`)),
+        this.fetchJsonWithRetry(
+          this.buildUrl(`locales/${chosenLocale}/${manifest.initialChunkId}.json`),
+        ),
+        identityPoolPromise,
+      ]);
 
     const globalChunk = assertGlobalChunk(rawGlobal);
     const initialChunk = assertStoryletChunk(rawInitialChunk);
@@ -215,6 +249,7 @@ export class ChunkLoader {
     const initialLocale = assertLocaleChunk(rawInitialLocale);
 
     this.globalChunk = globalChunk;
+    this.identityPool = loadedIdentityPool;
     this.currentLocale = chosenLocale;
     this.storyletChunks.set(initialChunk.chunkId, initialChunk);
 
@@ -413,7 +448,11 @@ export class ChunkLoader {
     return all;
   }
 
-  tryTranslate(key: string, state?: GameState): string | undefined {
+  getIdentityPool(): IdentityPool | null {
+    return this.identityPool;
+  }
+
+  tryTranslate(key: string, state?: GameState, persona?: ResolvedPersonaView): string | undefined {
     const localeMap = this.localeChunks.get(this.currentLocale);
     let raw: string | undefined;
     if (localeMap) {
@@ -427,14 +466,14 @@ export class ChunkLoader {
     if (raw === undefined) {
       return undefined;
     }
-    return state ? interpolateText(raw, state) : raw;
+    return state ? interpolateText(raw, state, undefined, persona) : raw;
   }
 
-  translate(key: string, state?: GameState): string {
-    const translated = this.tryTranslate(key, state);
+  translate(key: string, state?: GameState, persona?: ResolvedPersonaView): string {
+    const translated = this.tryTranslate(key, state, persona);
     if (translated !== undefined) {
       return translated;
     }
-    return state ? interpolateText(key, state) : key;
+    return state ? interpolateText(key, state, undefined, persona) : key;
   }
 }

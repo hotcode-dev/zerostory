@@ -12,6 +12,7 @@ export interface TranslateChunkOptions {
   chunkId: string;
   batchSize?: number;
   maxRetries?: number;
+  enableProseTokens?: boolean;
   onMetrics?: (itemId: string, metrics: LlmMetrics) => void;
 }
 
@@ -37,7 +38,13 @@ export async function translateLocaleChunk(options: TranslateChunkOptions): Prom
     let feedback: string | undefined;
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      const messages = buildStage5Messages(pendingBatch, targetLocale, exemplars, feedback);
+      const messages = buildStage5Messages(
+        pendingBatch,
+        targetLocale,
+        exemplars,
+        feedback,
+        Boolean(options.enableProseTokens),
+      );
       const res = await llm.completeStructured(
         `translate_${targetLocale}_${chunkId}_${i}`,
         TranslationBatchSchema,
@@ -60,7 +67,13 @@ export async function translateLocaleChunk(options: TranslateChunkOptions): Prom
         }
       }
 
-      const qa = validateLocalePair(sourceBatch, currentSlice, targetLocale, chunkId);
+      const qa = validateLocalePair(
+        sourceBatch,
+        currentSlice,
+        targetLocale,
+        chunkId,
+        Boolean(options.enableProseTokens),
+      );
       if (qa.passed) {
         pendingBatch = {};
         break;

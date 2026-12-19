@@ -417,5 +417,28 @@ describe("@zerostory/studio server", () => {
     });
     expect(okAvatar.status).toBe(200);
     expect(okAvatar.headers.get("content-type")).toBe("application/javascript; charset=utf-8");
+
+    // 11. Verify Milestone 3 recipe.identity persistence & clearing
+    const identityPutRes = await fetch(`${studio.url}/api/projects/studio-island/recipe`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...recipePayload,
+        identity: {
+          weighting: "uniform",
+          countries: ["TH", "JP"],
+          enableProseTokens: true,
+        },
+      }),
+    });
+    expect(identityPutRes.status).toBe(200);
+    const savedIdentity = (await identityPutRes.json()) as {
+      identity?: { weighting: string; countries?: string[]; enableProseTokens: boolean };
+    };
+    expect(savedIdentity.identity).toEqual({
+      weighting: "uniform",
+      countries: ["TH", "JP"],
+      enableProseTokens: true,
+    });
   }, 30_000);
 });

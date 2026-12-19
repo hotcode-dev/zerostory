@@ -7,6 +7,7 @@ import {
   type ChunkManifestEntry,
   type GlobalAvatarConfig,
   type GlobalChunk,
+  type IdentityPool,
   type LocaleChunk,
   type Predicate,
   SCHEMA_VERSION,
@@ -17,6 +18,7 @@ import {
   type WorldRecipe,
 } from "@zerostory/schema";
 import type { LoadedAvatarPack } from "./avatar-pack.ts";
+import { MAX_IDENTITY_POOL_GZIP_BYTES } from "./identity-compiler.ts";
 import type { CompiledSceneAsset } from "./scene-art/types.ts";
 
 const MAX_AVATAR_CHUNK_GZIP_BYTES = 140 * 1024;
@@ -31,6 +33,7 @@ export interface ExportWorldInput {
   shellDir?: string;
   avatarsDir?: string;
   avatarPack?: LoadedAvatarPack;
+  identityPool?: IdentityPool;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -77,6 +80,17 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
   let vectorAvatarBytes: Buffer | null = null;
   let avatarAsset: AvatarAssetManifest | undefined;
   let globalAvatar: GlobalAvatarConfig | undefined;
+
+  let identityPoolJson: string | null = null;
+  if (input.identityPool) {
+    identityPoolJson = JSON.stringify(input.identityPool);
+    const poolGzipBytes = gzipSync(Buffer.from(identityPoolJson, "utf8")).byteLength;
+    if (poolGzipBytes > MAX_IDENTITY_POOL_GZIP_BYTES) {
+      throw new Error(
+        `identity-pool.json gzipped size (${poolGzipBytes} bytes) exceeds ${MAX_IDENTITY_POOL_GZIP_BYTES} byte ceiling`,
+      );
+    }
+  }
 
   if (recipe.avatar) {
     globalAvatar = {
@@ -157,6 +171,10 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
       hasher.update(input.avatarPack.contentHash);
     }
   }
+  if (identityPoolJson) {
+    hasher.update("|identityPool|");
+    hasher.update(identityPoolJson);
+  }
   const worldHash = hasher.digest("hex").slice(0, 12);
 
   const initialChunkId = chunkOrder[0] as string;
@@ -200,6 +218,7 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     chunks: chunkEntries,
     assets,
     ...(avatarAsset ? { avatarAsset } : {}),
+    ...(identityPoolJson ? { identityPoolPath: "assets/identity-pool.json" } : {}),
   };
 
   const fallbackEnding =
@@ -285,6 +304,10 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     for (const [fileName, buf] of input.avatarPack.files.entries()) {
       writeFileSync(join(avatarsOutDir, fileName), buf);
     }
+  }
+
+  if (identityPoolJson) {
+    writeFileSync(join(distDir, "assets/identity-pool.json"), identityPoolJson, "utf8");
   }
 
   return { distDir, worldHash, manifest, globalChunk, chunks };

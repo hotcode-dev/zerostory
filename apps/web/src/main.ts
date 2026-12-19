@@ -349,6 +349,13 @@ async function boot(): Promise<void> {
     hudTop.appendChild(localeBar);
     hud.appendChild(hudTop);
 
+    if (view.persona && !view.isGameOver) {
+      const personaText = view.persona.subtitle
+        ? `${view.persona.displayName} · ${view.persona.subtitle}`
+        : view.persona.displayName;
+      hud.appendChild(createEl("div", "persona-chip", personaText));
+    }
+
     const statsRow = createEl("div", "stats-row");
     for (const stat of view.stats) {
       const chip = createEl("div", "stat-chip");

@@ -45,6 +45,7 @@ export function buildStage1Messages(recipe: WorldRecipe): ChatMessage[] {
 export function buildStage2Prefix(
   bible: WorldBible,
   enExemplars: ReadonlyArray<string>,
+  enableProseTokens = false,
 ): ChatMessage {
   const structuralBible = {
     stats: bible.stats,
@@ -55,19 +56,28 @@ export function buildStage2Prefix(
     bgTagIds: bible.bgTags.map((b) => b.id),
   };
 
+  const rules = [
+    "You are ZeroStory Forge Stage 2. Expand a single QBN storylet and its English locale strings.",
+    "Rules:",
+    "1. Use ONLY stats, axes, flags, items, and bgTagIds declared in WORLD_BIBLE.",
+    "2. Include at least 1 unconditional action (no condition field).",
+    "3. Keep titles <= 60 chars, bodies <= 320 chars, button labels <= 48 chars.",
+    "4. Match the voice and pacing of EN_EXEMPLARS.",
+  ];
+  if (enableProseTokens) {
+    rules.push(
+      "5. You may optionally use {{persona.name}}, {{persona.city}}, and {{persona.country}} ONLY in storylet body (*.body) prose using gender-neutral 2nd-person phrasing. NEVER use {{persona.*}} in titles (*.title), button labels (*.label), or ending epilogues.",
+    );
+  }
+  rules.push(
+    "",
+    `WORLD_BIBLE=${JSON.stringify(structuralBible)}`,
+    `EN_EXEMPLARS=${JSON.stringify(enExemplars)}`,
+  );
+
   return {
     role: "system",
-    content: [
-      "You are ZeroStory Forge Stage 2. Expand a single QBN storylet and its English locale strings.",
-      "Rules:",
-      "1. Use ONLY stats, axes, flags, items, and bgTagIds declared in WORLD_BIBLE.",
-      "2. Include at least 1 unconditional action (no condition field).",
-      "3. Keep titles <= 60 chars, bodies <= 320 chars, button labels <= 48 chars.",
-      "4. Match the voice and pacing of EN_EXEMPLARS.",
-      "",
-      `WORLD_BIBLE=${JSON.stringify(structuralBible)}`,
-      `EN_EXEMPLARS=${JSON.stringify(enExemplars)}`,
-    ].join("\n"),
+    content: rules.join("\n"),
   };
 }
 
@@ -132,6 +142,7 @@ export function buildStage5Messages(
   targetLocale: string,
   exemplars: ReadonlyArray<string>,
   retryFeedback?: string,
+  enableProseTokens = false,
 ): ChatMessage[] {
   const lines = [
     `Translate the following JSON key-value map from English to "${targetLocale}".`,
@@ -141,6 +152,11 @@ export function buildStage5Messages(
     "3. Keep titles <= 60 chars, button labels <= 48 chars, bodies <= 360 chars.",
     `4. Match the tone of these ${targetLocale} exemplars: ${JSON.stringify(exemplars)}`,
   ];
+  if (enableProseTokens) {
+    lines.push(
+      "5. Keep {{persona.name}}, {{persona.city}}, and {{persona.country}} verbatim in storylet body (*.body) prose only, using gender-neutral 2nd-person phrasing.",
+    );
+  }
   if (retryFeedback) {
     lines.push(`Fix these QA errors from the previous attempt: ${retryFeedback}`);
   }

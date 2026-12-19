@@ -366,8 +366,54 @@ export async function renderResultCardPng(
     ctx.fillText(titlePreview, worldTitleX, badgeY + 29, remainingTopWidth);
   }
 
-  // Ending Title (max 2 lines)
+  // Optional Milestone 3 Identity Header Row (below category badge, clear of Milestone 2 avatar at x >= 830)
   let cursorY = SCENE_BAND_HEIGHT + 136;
+  if (payload.persona) {
+    const identityMaxWidth = avatarSource ? topRowMaxWidth : contentWidth;
+    const identityBaselineY = SCENE_BAND_HEIGHT + 86 + 22;
+    let idX = padX;
+
+    ctx.fillStyle = fgColor;
+    ctx.font = `700 28px ${FONT_STACK}`;
+    const nameText =
+      wrapText(ctx, payload.persona.displayName, identityMaxWidth, payload.locale)[0] ?? "";
+    if (nameText) {
+      ctx.fillText(nameText, idX, identityBaselineY, identityMaxWidth);
+      idX += Math.min(identityMaxWidth, ctx.measureText(nameText).width) + 12;
+    }
+
+    const badgeMaxW = Math.min(220, Math.max(0, padX + identityMaxWidth - idX));
+    const pillText = payload.persona.badge;
+    ctx.font = `600 20px ${FONT_STACK}`;
+    const pillW =
+      pillText && badgeMaxW >= 72 ? Math.min(badgeMaxW, ctx.measureText(pillText).width + 24) : 0;
+
+    const subtitleBudget = padX + identityMaxWidth - idX - (pillW > 0 ? pillW + 12 : 0);
+    if (payload.persona.subtitle && subtitleBudget > 80) {
+      ctx.fillStyle = mutedColor;
+      ctx.font = `500 24px ${FONT_STACK}`;
+      const subText =
+        wrapText(ctx, `· ${payload.persona.subtitle}`, subtitleBudget, payload.locale)[0] ?? "";
+      if (subText) {
+        ctx.fillText(subText, idX, identityBaselineY, subtitleBudget);
+        idX += Math.min(subtitleBudget, ctx.measureText(subText).width) + 12;
+      }
+    }
+
+    if (pillW > 0 && pillText) {
+      const pillY = SCENE_BAND_HEIGHT + 86;
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(idX, pillY, pillW, 30);
+      ctx.fillStyle = selectReadableTextColor(accentColor);
+      ctx.font = `600 20px ${FONT_STACK}`;
+      const clippedPill = wrapText(ctx, pillText, pillW - 24, payload.locale)[0] ?? pillText;
+      ctx.fillText(clippedPill, idX + 12, pillY + 22, pillW - 24);
+    }
+
+    cursorY = SCENE_BAND_HEIGHT + 184;
+  }
+
+  // Ending Title (max 2 lines)
   ctx.fillStyle = fgColor;
   ctx.font = `800 58px ${FONT_STACK}`;
   const titleLines = wrapText(ctx, payload.endingTitle, contentWidth, payload.locale).slice(0, 2);

@@ -9,6 +9,9 @@ import {
   type AvatarMood,
   type AvatarStyleId,
   type ChunkStrategy,
+  IDENTITY_COUNTRY_CODES,
+  type IdentityCountryCode,
+  type IdentityWeighting,
   type RecipeStat,
   type WorldRecipe,
   WorldRecipeSchema,
@@ -309,6 +312,37 @@ function removeAvatarAgeStage(index: number): void {
   if (!recipe?.avatar?.ageStages) return;
   const next = recipe.avatar.ageStages.filter((_, i) => i !== index);
   recipe.avatar.ageStages = next.length > 0 ? next : undefined;
+  syncFromForm();
+}
+
+const IDENTITY_CODE_SET = new Set<string>(IDENTITY_COUNTRY_CODES);
+
+function toggleIdentity(enabled: boolean): void {
+  if (!recipe) return;
+  recipe.identity = enabled ? { weighting: "population", enableProseTokens: false } : undefined;
+  syncFromForm();
+}
+
+function setIdentityWeighting(weighting: IdentityWeighting): void {
+  if (!recipe?.identity) return;
+  recipe.identity.weighting = weighting;
+  syncFromForm();
+}
+
+function setIdentityProseTokens(enabled: boolean): void {
+  if (!recipe?.identity) return;
+  recipe.identity.enableProseTokens = enabled;
+  syncFromForm();
+}
+
+function setIdentityCountriesInput(raw: string): void {
+  if (!recipe?.identity) return;
+  const parsed = raw
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .filter((code): code is IdentityCountryCode => IDENTITY_CODE_SET.has(code));
+  const unique = Array.from(new Set(parsed));
+  recipe.identity.countries = unique.length > 0 ? unique : undefined;
   syncFromForm();
 }
 
@@ -1047,6 +1081,71 @@ async function save(): Promise<void> {
                     </div>
                   {/each}
                 </div>
+              {/if}
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Identity Pool (Opt-In)</h2>
+              <label class="field-label" style="display:flex;align-items:center;gap:6px;margin:0;">
+                <input
+                  type="checkbox"
+                  checked={Boolean(recipe.identity)}
+                  onchange={(e) => toggleIdentity((e.currentTarget as HTMLInputElement).checked)}
+                />
+                <span>Enable</span>
+              </label>
+            </div>
+            <div class="panel-body stack">
+              {#if !recipe.identity}
+                <p class="muted" style="margin:0;font-size:0.85rem;">
+                  Disabled by default. Enable to compile a build-time Faker identity pool (countries, names, cities, jobs) for the HUD, share card, and optional storylet body prose.
+                </p>
+              {:else}
+                <div class="two-col">
+                  <div class="field">
+                    <label class="field-label" for="r-identity-weighting">Country Weighting</label>
+                    <select
+                      id="r-identity-weighting"
+                      class="input"
+                      value={recipe.identity.weighting}
+                      onchange={(e) =>
+                        setIdentityWeighting(
+                          (e.currentTarget as HTMLSelectElement).value as IdentityWeighting,
+                        )}
+                    >
+                      <option value="population">Population-weighted</option>
+                      <option value="uniform">Uniform (equal weight)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="r-identity-countries">
+                      ISO-2 Country Filter (optional, comma-separated)
+                    </label>
+                    <input
+                      id="r-identity-countries"
+                      class="input mono"
+                      type="text"
+                      placeholder="TH, JP, US, GB, DE (leave blank for all 24)"
+                      value={(recipe.identity.countries ?? []).join(", ")}
+                      onchange={(e) =>
+                        setIdentityCountriesInput((e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </div>
+                </div>
+                <label class="field-label" style="display:flex;align-items:center;gap:8px;margin:0;">
+                  <input
+                    type="checkbox"
+                    checked={recipe.identity.enableProseTokens}
+                    onchange={(e) =>
+                      setIdentityProseTokens((e.currentTarget as HTMLInputElement).checked)}
+                  />
+                  <span>
+                    Allow <code>{"{{persona.name}}"}</code>, <code>{"{{persona.city}}"}</code>, and
+                    <code>{"{{persona.country}}"}</code> in storylet body prose
+                  </span>
+                </label>
               {/if}
             </div>
           </section>

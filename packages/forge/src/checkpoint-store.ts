@@ -25,6 +25,7 @@ export function computeStage1Hash(
     thExemplars: _thExemplars,
     sceneArt: _sceneArt,
     avatar: _avatar,
+    identity: _identity,
     ...structuralRecipe
   } = recipe;
   return sha256({ structuralRecipe, promptVersion, modelId });
@@ -36,6 +37,7 @@ export function computeStage2Hash(
   enExemplars: ReadonlyArray<string>,
   promptVersion: string,
   modelId: string,
+  enableProseTokens?: boolean,
 ): string {
   // Structural WorldBible slice only: excludes SVG visual briefs and ending epilogues
   const structuralBible = {
@@ -46,7 +48,14 @@ export function computeStage2Hash(
     phases: bible.phases,
     bgTagIds: bible.bgTags.map((b) => b.id),
   };
-  return sha256({ structuralBible, outlineItem, enExemplars, promptVersion, modelId });
+  return sha256({
+    structuralBible,
+    outlineItem,
+    enExemplars,
+    promptVersion,
+    modelId,
+    ...(enableProseTokens ? { enableProseTokens: true } : {}),
+  });
 }
 
 export function computeStage3Hash(
@@ -63,8 +72,15 @@ export function computeStage5Hash(
   thExemplars: ReadonlyArray<string>,
   promptVersion: string,
   modelId: string,
+  enableProseTokens?: boolean,
 ): string {
-  return sha256({ sourceEnChunk, thExemplars, promptVersion, modelId });
+  return sha256({
+    sourceEnChunk,
+    thExemplars,
+    promptVersion,
+    modelId,
+    ...(enableProseTokens ? { enableProseTokens: true } : {}),
+  });
 }
 
 export class CheckpointStore {

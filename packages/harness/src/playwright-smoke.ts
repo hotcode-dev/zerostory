@@ -148,6 +148,33 @@ export async function runPlaywrightSmoke(
             }
           }
 
+          if (manifest.identityPoolPath) {
+            const personaChip = page.locator(".persona-chip");
+            const initialPersonaText = ((await personaChip.textContent()) ?? "").trim();
+            if (initialPersonaText.length === 0) {
+              diagnostics.push({
+                severity: "error",
+                tier: 3,
+                code: "SMOKE_PERSONA_MISSING",
+                locale,
+                message: `Expected non-empty .persona-chip at ${vp.width}x${vp.height} (${locale}).`,
+              });
+            } else {
+              await page.reload({ waitUntil: "networkidle" });
+              await page.waitForSelector(".story-title", { timeout: 10_000 });
+              const reloadedPersonaText = ((await personaChip.textContent()) ?? "").trim();
+              if (reloadedPersonaText !== initialPersonaText) {
+                diagnostics.push({
+                  severity: "error",
+                  tier: 3,
+                  code: "SMOKE_PERSONA_MISSING",
+                  locale,
+                  message: `Reload changed .persona-chip text at ${vp.width}x${vp.height} (${locale}): "${initialPersonaText}" -> "${reloadedPersonaText}".`,
+                });
+              }
+            }
+          }
+
           const overflow = await page.evaluate(() => {
             const docOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
             const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".action-btn"));

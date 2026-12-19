@@ -1,4 +1,10 @@
-import type { Effect, GameState, GlobalChunk, WorldManifest } from "@zerostory/schema";
+import type {
+  Effect,
+  GameState,
+  GlobalChunk,
+  PersonaIndices,
+  WorldManifest,
+} from "@zerostory/schema";
 
 export interface StateDiffEntry {
   op: Effect["op"];
@@ -31,6 +37,7 @@ export function createInitialState(
   globalChunk: GlobalChunk,
   manifest: WorldManifest,
   seed: number,
+  persona?: PersonaIndices,
 ): GameState {
   const stats: Record<string, number> = {};
   for (const stat of globalChunk.stats) {
@@ -57,6 +64,7 @@ export function createInitialState(
     loadedChunkIds: [manifest.initialChunkId],
     seed: normalizedSeed,
     rngState: normalizedSeed,
+    ...(persona ? { persona: { ...persona } } : {}),
   };
 }
 
@@ -199,8 +207,25 @@ function isNumberRecord(value: unknown): value is Record<string, number> {
   return Object.values(value).every((v) => typeof v === "number" && Number.isFinite(v));
 }
 
-function isValidGameState(value: unknown): value is GameState {
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isValidPersonaIndices(value: unknown): value is PersonaIndices {
   if (!isRecord(value)) return false;
+  return (
+    isNonNegativeInt(value.countryIndex) &&
+    isNonNegativeInt(value.nameIndex) &&
+    isNonNegativeInt(value.cityIndex) &&
+    isNonNegativeInt(value.jobIndex)
+  );
+}
+
+export function isValidGameState(value: unknown): value is GameState {
+  if (!isRecord(value)) return false;
+  if (value.persona !== undefined && !isValidPersonaIndices(value.persona)) {
+    return false;
+  }
   return (
     typeof value.schemaVersion === "number" &&
     Number.isInteger(value.schemaVersion) &&

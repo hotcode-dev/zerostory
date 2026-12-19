@@ -6,10 +6,12 @@ import type {
   GameState,
   GlobalChunk,
   PlayerInput,
+  ResolvedPersonaView,
   Storylet,
 } from "@zerostory/schema";
 import { resolveAvatarState } from "./avatar-resolver.ts";
 import type { ChunkLoader } from "./chunk-loader.ts";
+import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
 import {
   evaluateArchetype,
   evaluateEnding,
@@ -82,6 +84,7 @@ export interface ResultCardPayload {
   milestonesHeading: string;
   locale: string;
   avatarState?: AvatarResolvedState;
+  persona?: ResolvedPersonaView;
 }
 
 export interface SessionView {
@@ -103,6 +106,7 @@ export interface SessionView {
   isGameOver: boolean;
   resultCardPayload: ResultCardPayload | null;
   avatarState?: AvatarResolvedState;
+  persona?: ResolvedPersonaView;
 }
 
 export interface GameSessionOptions {
@@ -150,12 +154,21 @@ export class GameSession {
           visitedStorylets: { ...savedState.visitedStorylets },
           milestones: [...savedState.milestones],
           loadedChunkIds: [...savedState.loadedChunkIds],
+          ...(savedState.persona ? { persona: { ...savedState.persona } } : {}),
         };
       } else {
         state = createInitialState(globalChunk, manifest, this.defaultSeed);
       }
     } else {
       state = createInitialState(globalChunk, manifest, this.defaultSeed);
+    }
+
+    const identityPool = this.loader.getIdentityPool();
+    if (identityPool && !state.persona) {
+      state = {
+        ...state,
+        persona: rollPersonaIndices(state.seed, identityPool),
+      };
     }
 
     const hydratedIds = await this.loader.ensureChunksForState(state);
@@ -189,7 +202,10 @@ export class GameSession {
   async reset(seed?: number): Promise<SessionView> {
     const manifest = this.loader.getManifest();
     const globalChunk = this.loader.getGlobalChunk();
-    const fresh = createInitialState(globalChunk, manifest, seed ?? this.defaultSeed);
+    const runSeed = seed ?? this.defaultSeed;
+    const identityPool = this.loader.getIdentityPool();
+    const persona = identityPool ? rollPersonaIndices(runSeed, identityPool) : undefined;
+    const fresh = createInitialState(globalChunk, manifest, runSeed, persona);
     const hydratedIds = await this.loader.ensureChunksForState(fresh);
     let state: GameState = { ...fresh, loadedChunkIds: hydratedIds };
     this.lastOutcomeTextKey = null;
@@ -300,6 +316,11 @@ export class GameSession {
     const avatarState = globalChunk.avatar
       ? resolveAvatarState(state, globalChunk.avatar, ending.category)
       : undefined;
+    const identityPool = this.loader.getIdentityPool();
+    const persona =
+      identityPool && state.persona
+        ? resolvePersonaView(state.persona, identityPool, locale)
+        : undefined;
 
     return {
       worldTitle: this.loader.translate("ui.world_title", state),
@@ -323,6 +344,7 @@ export class GameSession {
       milestonesHeading: this.getMilestonesHeading(state, locale),
       locale,
       avatarState,
+      persona,
     };
   }
 
@@ -359,6 +381,13 @@ export class GameSession {
     const globalChunk = this.loader.getGlobalChunk();
     const state = this.state;
 
+    const locale = this.loader.getLocale();
+    const identityPool = this.loader.getIdentityPool();
+    const persona =
+      identityPool && state.persona
+        ? resolvePersonaView(state.persona, identityPool, locale)
+        : undefined;
+
     const stats = this.buildStatViews(state);
 
     let storyletView: StoryletView | null = null;
@@ -375,7 +404,7 @@ export class GameSession {
         id: this.currentStorylet.id,
         chunkId: this.currentStorylet.chunkId,
         title: this.loader.translate(this.currentStorylet.titleKey, state),
-        body: this.loader.translate(this.currentStorylet.bodyKey, state),
+        body: this.loader.translate(this.currentStorylet.bodyKey, state, persona),
         bgTag: this.currentStorylet.bgTag,
         bgUrl: this.loader.getAssetUrl(this.currentStorylet.bgTag),
         bgAsset: this.loader.getAssetEntry(this.currentStorylet.bgTag),
@@ -396,7 +425,6 @@ export class GameSession {
       };
     }
 
-    const locale = this.loader.getLocale();
     const avatarState = globalChunk.avatar
       ? resolveAvatarState(state, globalChunk.avatar, this.currentEnding?.category)
       : undefined;
@@ -422,6 +450,7 @@ export class GameSession {
       isGameOver: this.currentEnding !== null,
       resultCardPayload: this.getResultCardPayload(),
       avatarState,
+      persona,
     };
   }
 }

@@ -20,6 +20,7 @@ import {
   validateAllLocales,
   validateEndingBounds,
   validateLocalePair,
+  validatePersonaProseTokens,
   validateStoryletAgainstBible,
   validateWorldStatic,
 } from "../src/index.ts";
@@ -376,4 +377,57 @@ describe("@zerostory/harness", () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test("Milestone 3 validatePersonaProseTokens enforces storylet body allowlist and known tokens", () => {
+    const validChunk: LocaleChunk = {
+      "s1.title": "A Quiet Morning",
+      "s1.body": "You wake up as {{persona.name}} in {{persona.city}}, {{persona.country}}.",
+      "s1.a1.label": "Step outside",
+    };
+    expect(validatePersonaProseTokens(validChunk, true, "en", "phase_1").passed).toBe(true);
+
+    // Disallowed when enableProseTokens is false
+    const disabledRes = validatePersonaProseTokens(validChunk, false, "en", "phase_1");
+    expect(disabledRes.passed).toBe(false);
+    expect(
+      disabledRes.diagnostics.some((d) => d.code === "I18N_PERSONA_TOKEN_DISALLOWED_SLOT"),
+    ).toBe(true);
+
+    // Disallowed in button label (*.label) and title (*.title)
+    const badSlotRes = validatePersonaProseTokens(
+      {
+        "s1.title": "{{persona.name}} Arrives",
+        "s1.a1.label": "Call {{persona.name}}",
+      },
+      true,
+      "en",
+      "phase_1",
+    );
+    expect(badSlotRes.passed).toBe(false);
+    expect(badSlotRes.failedKeys.sort()).toEqual(["s1.a1.label", "s1.title"]);
+    expect(
+      badSlotRes.diagnostics.every((d) => d.code === "I18N_PERSONA_TOKEN_DISALLOWED_SLOT"),
+    ).toBe(true);
+
+    // Unknown persona token ({{persona.job}})
+    const unknownRes = validatePersonaProseTokens(
+      { "s1.body": "Working as {{persona.job}} today." },
+      true,
+      "en",
+      "phase_1",
+    );
+    expect(unknownRes.passed).toBe(false);
+    expect(unknownRes.diagnostics[0]?.code).toBe("I18N_PERSONA_TOKEN_UNKNOWN");
+
+    // validateAllLocales covers en-only worlds
+    const enOnlyRes = validateAllLocales(
+      { en: { phase_1: { "s1.a1.label": "Go {{persona.city}}" } } },
+      "en",
+      true,
+    );
+    expect(enOnlyRes.passed).toBe(false);
+    expect(enOnlyRes.diagnostics.some((d) => d.code === "I18N_PERSONA_TOKEN_DISALLOWED_SLOT")).toBe(
+      true,
+    );
+  });
 });

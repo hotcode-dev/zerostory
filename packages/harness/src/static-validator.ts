@@ -4,6 +4,7 @@ import {
   type GlobalChunk,
   GlobalChunkSchema,
   type HarnessDiagnostic,
+  type IdentityPool,
   type LocaleChunk,
   LocaleChunkSchema,
   type Predicate,
@@ -30,6 +31,7 @@ export interface WorldBundleData {
   globalChunk: GlobalChunk;
   chunks: Record<string, StoryletChunk>;
   locales: Record<string, Record<string, LocaleChunk>>;
+  identityPool?: IdentityPool;
 }
 
 export interface StaticValidationResult {

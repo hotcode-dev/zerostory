@@ -4,6 +4,7 @@ import {
   AvatarConfigSchema,
   GlobalAvatarConfigSchema,
 } from "./avatar.ts";
+import { IdentityConfigSchema } from "./identity.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
 import { SceneArtConfigSchema } from "./scene.ts";
 
@@ -120,6 +121,7 @@ export const WorldManifestSchema = z.object({
   chunks: z.record(z.string(), ChunkManifestEntrySchema),
   assets: z.record(z.string(), AssetManifestEntrySchema),
   avatarAsset: AvatarAssetManifestSchema.optional(),
+  identityPoolPath: z.string().min(1).optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifestSchema>;
 
@@ -156,6 +158,7 @@ export const WorldRecipeSchema = z.object({
   maxEndingShare: z.number().min(0).max(1).default(0.3),
   sceneArt: SceneArtConfigSchema.optional(),
   avatar: AvatarConfigSchema.optional(),
+  identity: IdentityConfigSchema.optional(),
 });
 export type WorldRecipe = z.infer<typeof WorldRecipeSchema>;
 

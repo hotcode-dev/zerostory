@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { GlobalChunk, Storylet, WorldManifest } from "@zerostory/schema";
+import type { GlobalChunk, IdentityPool, Storylet, WorldManifest } from "@zerostory/schema";
 import {
   ChunkLoader,
   DeterministicButtonRouter,
@@ -17,7 +17,10 @@ import {
   evaluatePredicate,
   getSaveKey,
   interpolateText,
+  isValidGameState,
   resolveAvatarState,
+  resolvePersonaView,
+  rollPersonaIndices,
   selectNextStorylet,
   selectTopMilestones,
   serializeState,
@@ -640,5 +643,88 @@ describe("@zerostory/engine", () => {
       { defaultMood: "neutral", moodRules: config.moodRules },
     );
     expect(resNoAge).toEqual({ seed: s1, mood: "neutral", ageStage: "adult" });
+  });
+
+  test("Milestone 3 persona rolling, validation, live EN<->TH re-localization, and interpolation", () => {
+    const pool: IdentityPool = {
+      schemaVersion: 1,
+      countries: [
+        {
+          code: "JP",
+          weight: 100,
+          labels: { en: "Japan", th: "ญี่ปุ่น" },
+          names: ["Kenji Sato", "Yuki Tanaka"],
+          cities: { en: ["Osaka", "Tokyo"], th: ["โอซาก้า", "โตเกียว"] },
+        },
+        {
+          code: "TH",
+          weight: 100,
+          labels: { en: "Thailand", th: "ไทย" },
+          names: ["Niran Chai", "Suda Boon"],
+          cities: { en: ["Chiang Mai", "Bangkok"], th: ["เชียงใหม่", "กรุงเทพฯ"] },
+        },
+      ],
+      jobs: { en: ["Engineer", "Chef"], th: ["วิศวกร", "เชฟ"] },
+    };
+
+    const p1 = rollPersonaIndices(42, pool);
+    const p2 = rollPersonaIndices(42, pool);
+    expect(p1).toEqual(p2);
+
+    const enView = resolvePersonaView(p1, pool, "en");
+    const thView = resolvePersonaView(p1, pool, "th");
+    expect(enView.displayName).toBe(thView.displayName);
+    expect(enView.country).not.toBe(thView.country);
+    expect(enView.city).not.toBe(thView.city);
+    expect(enView.job).not.toBe(thView.job);
+    expect(enView.subtitle).toBe(`${enView.city}, ${enView.country}`);
+    expect(thView.badge).toBe(thView.job);
+
+    // Out-of-bounds clamping & missing locale fallback
+    const clamped = resolvePersonaView(
+      { countryIndex: 99, nameIndex: -5, cityIndex: 99, jobIndex: 99 },
+      pool,
+      "fr",
+    );
+    expect(clamped.country).toBe("Thailand");
+    expect(clamped.displayName).toBe("Niran Chai");
+    expect(clamped.city).toBe("Bangkok");
+    expect(clamped.job).toBe("Chef");
+
+    const globalChunk = JSON.parse(
+      readFileSync(join(FIXTURE_DIR, "chunks/global.json"), "utf-8"),
+    ) as GlobalChunk;
+    const manifest = JSON.parse(
+      readFileSync(join(FIXTURE_DIR, "manifest.json"), "utf-8"),
+    ) as WorldManifest;
+    const stateNoPersona = createInitialState(globalChunk, manifest, 42);
+    const stateWithPersona = createInitialState(globalChunk, manifest, 42, p1);
+    expect(stateWithPersona.rngState).toBe(stateNoPersona.rngState);
+    expect(isValidGameState(stateWithPersona)).toBe(true);
+    expect(
+      isValidGameState({
+        ...stateWithPersona,
+        persona: { ...p1, countryIndex: -1 },
+      }),
+    ).toBe(false);
+
+    // interpolateText preserves 3rd param onWarn and accepts 4th param persona
+    const warnings: string[] = [];
+    const text = interpolateText(
+      "Hello {{persona.name}} from {{persona.city}}, {{persona.country}} ({{persona.job}}).",
+      stateWithPersona,
+      (msg) => warnings.push(msg),
+      enView,
+    );
+    expect(text).toBe(`Hello ${enView.displayName} from ${enView.city}, ${enView.country} ().`);
+    expect(warnings.some((w) => w.includes("persona.job"))).toBe(true);
+
+    // Missing persona degrades to empty string + warning
+    const missingWarnings: string[] = [];
+    const missingText = interpolateText("Hi {{persona.name}}!", stateNoPersona, (msg) =>
+      missingWarnings.push(msg),
+    );
+    expect(missingText).toBe("Hi !");
+    expect(missingWarnings.length).toBe(1);
   });
 });

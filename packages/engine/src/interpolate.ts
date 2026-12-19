@@ -1,4 +1,4 @@
-import type { GameState } from "@zerostory/schema";
+import type { GameState, ResolvedPersonaView } from "@zerostory/schema";
 
 const TOKEN_PATTERN = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 
@@ -11,6 +11,7 @@ export function interpolateText(
   template: string,
   state: GameState,
   onWarn: (message: string) => void = defaultWarn,
+  persona?: ResolvedPersonaView,
 ): string {
   return template.replace(TOKEN_PATTERN, (_match, rawToken: string) => {
     if (rawToken === "phase") {
@@ -22,7 +23,13 @@ export function interpolateText(
     if (rawToken === "tick") {
       return String(state.tick);
     }
-    if (rawToken.startsWith("stat.")) {
+    if (rawToken === "persona.name") {
+      if (persona) return persona.displayName;
+    } else if (rawToken === "persona.city") {
+      if (persona) return persona.city;
+    } else if (rawToken === "persona.country") {
+      if (persona) return persona.country;
+    } else if (rawToken.startsWith("stat.")) {
       const statId = rawToken.slice("stat.".length);
       const val = state.stats[statId];
       if (val !== undefined) {

@@ -10,12 +10,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import type { PipelineEvent, WorldRecipe } from "@zerostory/schema";
 import {
   CheckpointStore,
   ForgeAbortedError,
   LlmClient,
+  MAX_IDENTITY_POOL_GZIP_BYTES,
   PROMPT_VERSION,
+  compileIdentityPool,
   computeStage1Hash,
   computeStage2Hash,
   computeStage3Hash,
@@ -783,6 +786,171 @@ describe("@zerostory/forge", () => {
       expect(existsSync(join(resPack.distDir, "assets/avatar-pack.js"))).toBe(false);
       expect(existsSync(join(resPack.distDir, "assets/avatars/default.webp"))).toBe(true);
       expect(resPack.worldHash).not.toBe(resVector.worldHash);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("Milestone 3 compileIdentityPool determinism, faker localization, char caps, <=25KB gzip, cache hashing, and static export", () => {
+    const baseRecipe: WorldRecipe = { ...makeTestRecipe(), slug: "identity-demo" };
+    const identityRecipe: WorldRecipe = {
+      ...baseRecipe,
+      locales: ["en", "th"],
+      identity: {
+        weighting: "population",
+        enableProseTokens: false,
+      },
+    };
+    const uniformRecipe: WorldRecipe = {
+      ...identityRecipe,
+      identity: {
+        weighting: "uniform",
+        countries: ["TH", "JP", "US"],
+        enableProseTokens: true,
+      },
+    };
+
+    // Deterministic output for identical recipe
+    const poolA = compileIdentityPool(identityRecipe);
+    const poolB = compileIdentityPool(identityRecipe);
+    expect(poolA).toEqual(poolB);
+    expect(poolA.countries.length).toBe(24);
+    expect(poolA.jobs.en?.length).toBe(30);
+    expect(poolA.jobs.th?.length).toBe(30);
+
+    // Gzipped budget <= 25 KB
+    const gzipBytes = gzipSync(Buffer.from(JSON.stringify(poolA), "utf8")).byteLength;
+    expect(gzipBytes).toBeLessThanOrEqual(MAX_IDENTITY_POOL_GZIP_BYTES);
+
+    // Localized country labels via Intl.DisplayNames & char caps
+    const thCountry = poolA.countries.find((c) => c.code === "TH");
+    expect(thCountry?.labels.en).toBe("Thailand");
+    expect(thCountry?.labels.th).toBe("ไทย");
+    for (const c of poolA.countries) {
+      expect(c.names.length).toBe(12);
+      for (const name of c.names) expect(Array.from(name).length).toBeLessThanOrEqual(24);
+      for (const list of Object.values(c.cities)) {
+        expect(list.length).toBe(6);
+        for (const city of list) expect(Array.from(city).length).toBeLessThanOrEqual(20);
+      }
+    }
+
+    // Uniform weighting & country filtering
+    const uniformPool = compileIdentityPool(uniformRecipe);
+    expect(uniformPool.countries.map((c) => c.code)).toEqual(["TH", "JP", "US"]);
+    expect(uniformPool.countries.every((c) => c.weight === 1)).toBe(true);
+
+    // Stage 1 hash is invariant to recipe.identity
+    const s1Base = computeStage1Hash(baseRecipe, PROMPT_VERSION, "m");
+    const s1Id = computeStage1Hash(identityRecipe, PROMPT_VERSION, "m");
+    const s1Prose = computeStage1Hash(uniformRecipe, PROMPT_VERSION, "m");
+    expect(s1Id).toBe(s1Base);
+    expect(s1Prose).toBe(s1Base);
+
+    // Stage 2 & Stage 5 hashes change only when enableProseTokens === true
+    const dummyBible = {
+      stats: ["health"],
+      axes: [],
+      flags: [],
+      items: [],
+      phases: [1],
+      bgTags: [{ id: "dock", brief: "dock" }],
+      endings: [
+        {
+          id: "end_ok",
+          priority: 1,
+          category: "rescue" as const,
+          trigger: { op: "cmp_phase" as const, cmp: "gte" as const, value: 1 },
+          titleKey: "end.ok.title",
+          epilogueKey: "end.ok.epilogue",
+          bgTag: "dock",
+        },
+      ],
+      archetypes: [],
+      outline: [],
+    };
+    const dummyOutline = {
+      id: "s1",
+      chunkId: "phase_1",
+      bgTag: "dock",
+      isBeatCheckpoint: false,
+      premise: "p",
+      producesFlags: [],
+      requiresFlags: [],
+    };
+    const s2Default = computeStage2Hash(dummyBible, dummyOutline, ["ex"], PROMPT_VERSION, "m");
+    const s2False = computeStage2Hash(dummyBible, dummyOutline, ["ex"], PROMPT_VERSION, "m", false);
+    const s2True = computeStage2Hash(dummyBible, dummyOutline, ["ex"], PROMPT_VERSION, "m", true);
+    expect(s2False).toBe(s2Default);
+    expect(s2True).not.toBe(s2Default);
+
+    const s5Default = computeStage5Hash({ "s1.body": "Hi" }, ["ex"], PROMPT_VERSION, "m");
+    const s5False = computeStage5Hash({ "s1.body": "Hi" }, ["ex"], PROMPT_VERSION, "m", false);
+    const s5True = computeStage5Hash({ "s1.body": "Hi" }, ["ex"], PROMPT_VERSION, "m", true);
+    expect(s5False).toBe(s5Default);
+    expect(s5True).not.toBe(s5Default);
+
+    // Static export writes dist/assets/identity-pool.json and updates worldHash
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zs-identity-export-"));
+    try {
+      const shellDir = join(tmpRoot, "shell");
+      mkdirSync(shellDir, { recursive: true });
+      writeFileSync(join(shellDir, "app.js"), "console.log('shell');", "utf8");
+      writeFileSync(join(shellDir, "index.html"), "<html></html>", "utf8");
+
+      const storylets = [
+        {
+          id: "s1",
+          chunkId: "phase_1",
+          titleKey: "s1.title",
+          bodyKey: "s1.body",
+          bgTag: "dock",
+          isBeatCheckpoint: false,
+          priority: 1,
+          weight: 1,
+          cooldownTurns: 0,
+          repeatable: true,
+          actions: [
+            {
+              id: "a1",
+              labelKey: "s1.a1.label",
+              outcomeTextKey: "s1.a1.outcome",
+              timeCost: 1,
+              effects: [],
+            },
+          ],
+        },
+      ];
+      const locales = { en: { global: {}, phase_1: { "s1.title": "T", "s1.body": "B" } } };
+      const scenes = {
+        dock: { format: "svg" as const, width: 1280, height: 640, buffer: "<svg/>" },
+      };
+
+      const resOff = exportStaticWorld({
+        recipe: baseRecipe,
+        bible: dummyBible,
+        storylets,
+        locales,
+        scenes,
+        distDir: join(tmpRoot, "dist-off"),
+        shellDir,
+      });
+      const resOn = exportStaticWorld({
+        recipe: identityRecipe,
+        bible: dummyBible,
+        storylets,
+        locales,
+        scenes,
+        distDir: join(tmpRoot, "dist-on"),
+        shellDir,
+        identityPool: poolA,
+      });
+
+      expect(resOff.manifest.identityPoolPath).toBeUndefined();
+      expect(existsSync(join(resOff.distDir, "assets/identity-pool.json"))).toBe(false);
+      expect(resOn.manifest.identityPoolPath).toBe("assets/identity-pool.json");
+      expect(existsSync(join(resOn.distDir, "assets/identity-pool.json"))).toBe(true);
+      expect(resOn.worldHash).not.toBe(resOff.worldHash);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

@@ -2,6 +2,7 @@ import type { HarnessDiagnostic, LocaleChunk } from "@zerostory/schema";
 
 const TOKEN_REGEX = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 const THAI_CHAR_REGEX = /[\u0E00-\u0E7F]/g;
+const ALLOWED_PERSONA_TOKENS = new Set(["persona.name", "persona.city", "persona.country"]);
 
 export interface I18nQaResult {
   passed: boolean;
@@ -16,6 +17,53 @@ function extractTokens(text: string): string[] {
     if (token !== undefined) tokens.push(token);
   }
   return tokens.sort();
+}
+
+export function validatePersonaProseTokens(
+  chunk: LocaleChunk,
+  allowPersonaProseTokens: boolean,
+  locale: string,
+  chunkId?: string,
+): I18nQaResult {
+  const diagnostics: HarnessDiagnostic[] = [];
+  const failedKeySet = new Set<string>();
+
+  for (const [key, val] of Object.entries(chunk)) {
+    const personaTokens = extractTokens(val).filter((t) => t.startsWith("persona."));
+    if (personaTokens.length === 0) continue;
+
+    for (const token of personaTokens) {
+      if (!ALLOWED_PERSONA_TOKENS.has(token)) {
+        failedKeySet.add(key);
+        diagnostics.push({
+          severity: "error",
+          tier: 1,
+          code: "I18N_PERSONA_TOKEN_UNKNOWN",
+          locale,
+          chunkId,
+          message: `Unsupported persona token "{{${token}}}" in key "${key}" (allowed: persona.name, persona.city, persona.country).`,
+        });
+      } else if (!allowPersonaProseTokens || !key.endsWith(".body")) {
+        failedKeySet.add(key);
+        diagnostics.push({
+          severity: "error",
+          tier: 1,
+          code: "I18N_PERSONA_TOKEN_DISALLOWED_SLOT",
+          locale,
+          chunkId,
+          message: allowPersonaProseTokens
+            ? `Persona token "{{${token}}}" is only allowed in storylet body (*.body) prose, not "${key}".`
+            : `Persona token "{{${token}}}" in "${key}" is disallowed when identity.enableProseTokens is false.`,
+        });
+      }
+    }
+  }
+
+  return {
+    passed: diagnostics.length === 0,
+    diagnostics,
+    failedKeys: [...failedKeySet],
+  };
 }
 
 function isShortLabelKey(key: string): boolean {
@@ -58,9 +106,19 @@ export function validateLocalePair(
   targetChunk: LocaleChunk,
   targetLocale: string,
   chunkId?: string,
+  allowPersonaProseTokens = false,
 ): I18nQaResult {
   const diagnostics: HarnessDiagnostic[] = [];
   const failedKeySet = new Set<string>();
+
+  const targetPersonaCheck = validatePersonaProseTokens(
+    targetChunk,
+    allowPersonaProseTokens,
+    targetLocale,
+    chunkId,
+  );
+  diagnostics.push(...targetPersonaCheck.diagnostics);
+  for (const k of targetPersonaCheck.failedKeys) failedKeySet.add(k);
 
   const sourceKeys = Object.keys(sourceEn);
   const targetKeys = new Set(Object.keys(targetChunk));
@@ -166,6 +224,7 @@ export function validateLocalePair(
 export function validateAllLocales(
   locales: Record<string, Record<string, LocaleChunk>>,
   defaultLocale = "en",
+  allowPersonaProseTokens = false,
 ): I18nQaResult {
   const diagnostics: HarnessDiagnostic[] = [];
   const failedKeys = new Set<string>();
@@ -186,8 +245,17 @@ export function validateAllLocales(
     };
   }
 
-  // Validate EN character budgets first
+  // Validate EN character budgets and persona token slots first
   for (const [chunkId, enChunk] of Object.entries(baseChunks)) {
+    const personaCheck = validatePersonaProseTokens(
+      enChunk,
+      allowPersonaProseTokens,
+      defaultLocale,
+      chunkId,
+    );
+    diagnostics.push(...personaCheck.diagnostics);
+    for (const k of personaCheck.failedKeys) failedKeys.add(k);
+
     for (const [key, val] of Object.entries(enChunk)) {
       const budget = getCharBudget(key, defaultLocale);
       const len = Array.from(val).length;
@@ -220,7 +288,7 @@ export function validateAllLocales(
         });
         continue;
       }
-      const res = validateLocalePair(enChunk, tgtChunk, lang, chunkId);
+      const res = validateLocalePair(enChunk, tgtChunk, lang, chunkId, allowPersonaProseTokens);
       diagnostics.push(...res.diagnostics);
       for (const k of res.failedKeys) failedKeys.add(k);
     }

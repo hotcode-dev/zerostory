@@ -8,6 +8,7 @@ import {
   runMonteCarlo,
   runPlaywrightSmoke,
   validateEndingBounds,
+  validatePersonaProseTokens,
   validateStoryletAgainstBible,
   validateWorldStatic,
 } from "@zerostory/harness";
@@ -40,6 +41,7 @@ import {
   computeStage5Hash,
 } from "./checkpoint-store.ts";
 import { exportStaticWorld } from "./exporter.ts";
+import { compileIdentityPool } from "./identity-compiler.ts";
 import { LlmClient } from "./llm-client.ts";
 import {
   PROMPT_VERSION,
@@ -201,11 +203,19 @@ export function inspectForgeProgress(options: {
   }
 
   const { bible } = stage1Data;
+  const proseTokensEnabled = Boolean(recipe.identity?.enableProseTokens);
   const globalEn = backfillGlobalUiKeys(stage1Data.globalEn, recipe);
   const enByChunk: Record<string, LocaleChunk> = { global: { ...globalEn } };
   let stage2Done = 0;
   for (const item of bible.outline) {
-    const hash = computeStage2Hash(bible, item, recipe.enExemplars, PROMPT_VERSION, modelId);
+    const hash = computeStage2Hash(
+      bible,
+      item,
+      recipe.enExemplars,
+      PROMPT_VERSION,
+      modelId,
+      proseTokensEnabled,
+    );
     const cached = cache.read<{ storylet: Storylet; enStrings: LocaleChunk }>("stage2", hash);
     if (cached) {
       stage2Done++;
@@ -247,7 +257,13 @@ export function inspectForgeProgress(options: {
     for (const lang of nonEnLocales) {
       const exemplars = lang === "th" ? recipe.thExemplars : recipe.enExemplars;
       for (const [, enChunk] of chunkEntries) {
-        const trHash = computeStage5Hash(enChunk, exemplars, PROMPT_VERSION, modelId);
+        const trHash = computeStage5Hash(
+          enChunk,
+          exemplars,
+          PROMPT_VERSION,
+          modelId,
+          proseTokensEnabled,
+        );
         if (cache.read<LocaleChunk>("stage5", trHash)) {
           stage5Done++;
         }
@@ -419,7 +435,8 @@ export async function runForgePipeline(
   const s2Start = Date.now();
   emit({ type: "stage_start", stage: "stage2", timestamp: s2Start });
 
-  const prefixMsg = buildStage2Prefix(bible, recipe.enExemplars);
+  const proseTokensEnabled = Boolean(recipe.identity?.enableProseTokens);
+  const prefixMsg = buildStage2Prefix(bible, recipe.enExemplars, proseTokensEnabled);
   const storylets: Storylet[] = [];
   const enByChunk: Record<string, LocaleChunk> = { global: { ...globalEn } };
   const dedupCorpus: DedupCandidate[] = [];
@@ -465,7 +482,11 @@ export async function runForgePipeline(
         });
 
         const candidate = res.data.storylet;
-        const diags = validateStoryletAgainstBible(candidate, bible);
+        const diags = [
+          ...validateStoryletAgainstBible(candidate, bible),
+          ...validatePersonaProseTokens(res.data.enStrings, proseTokensEnabled, "en", chunkId)
+            .diagnostics,
+        ];
         if (diags.length > 0) {
           negativeConstraint = diags.map((d) => d.message).join("; ");
           emit({
@@ -529,7 +550,14 @@ export async function runForgePipeline(
   };
 
   for (const item of bible.outline) {
-    const hash = computeStage2Hash(bible, item, recipe.enExemplars, PROMPT_VERSION, provider.model);
+    const hash = computeStage2Hash(
+      bible,
+      item,
+      recipe.enExemplars,
+      PROMPT_VERSION,
+      provider.model,
+      proseTokensEnabled,
+    );
     await expandOneStorylet(item.id, item.chunkId, hash, (neg) =>
       buildStage2UserMessage(item, neg),
     );
@@ -786,6 +814,7 @@ export async function runForgePipeline(
         recipe.enExemplars,
         PROMPT_VERSION,
         provider.model,
+        proseTokensEnabled,
       );
       await expandOneStorylet(
         newId,
@@ -822,7 +851,13 @@ export async function runForgePipeline(
 
     for (const [chunkId, enChunk] of Object.entries(enByChunk)) {
       assertNotAborted(options.signal, "stage5");
-      const trHash = computeStage5Hash(enChunk, exemplars, PROMPT_VERSION, provider.model);
+      const trHash = computeStage5Hash(
+        enChunk,
+        exemplars,
+        PROMPT_VERSION,
+        provider.model,
+        proseTokensEnabled,
+      );
       const cached = cache.read<LocaleChunk>("stage5", trHash);
       if (cached) {
         locales[lang][chunkId] = cached;
@@ -837,6 +872,7 @@ export async function runForgePipeline(
           targetLocale: lang,
           exemplars,
           chunkId,
+          enableProseTokens: proseTokensEnabled,
           onMetrics: (itemId, metrics) => {
             emit({
               type: "llm_metrics",
@@ -875,6 +911,7 @@ export async function runForgePipeline(
     recipe.avatar?.mode === "pack"
       ? loadLocalAvatarPack(recipe.avatar.packPath, options.worldDir)
       : undefined;
+  const identityPool = recipe.identity ? compileIdentityPool(recipe) : undefined;
 
   const exported = exportStaticWorld({
     recipe,
@@ -886,6 +923,7 @@ export async function runForgePipeline(
     shellDir: options.shellDir,
     avatarsDir: options.avatarsDir,
     avatarPack,
+    identityPool,
   });
 
   const allDiagnostics: HarnessDiagnostic[] = [...lastStatic.diagnostics, ...lastMc.diagnostics];

@@ -11,7 +11,10 @@ import {
   GameStateSchema,
   GlobalChunkSchema,
   HarnessDiagnosticSchema,
+  IdentityConfigSchema,
+  IdentityPoolSchema,
   LocaleChunkSchema,
+  PersonaIndicesSchema,
   PipelineEventSchema,
   PlayerInputSchema,
   PredicateSchema,
@@ -507,6 +510,101 @@ describe("@zerostory/schema", () => {
         format: "webp",
         pixelated: true,
         entries: { default: { path: "assets/avatars/default.webp" } },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("validates Milestone 3 identity config, pool, and GameState.persona schemas", () => {
+    expect(IdentityConfigSchema.parse({})).toEqual({
+      weighting: "population",
+      enableProseTokens: false,
+    });
+    expect(
+      IdentityConfigSchema.safeParse({
+        weighting: "uniform",
+        countries: ["TH", "JP"],
+        enableProseTokens: true,
+      }).success,
+    ).toBe(true);
+    // Reject empty countries or unknown ISO-2 codes
+    expect(IdentityConfigSchema.safeParse({ countries: [] }).success).toBe(false);
+    expect(IdentityConfigSchema.safeParse({ countries: ["XX"] }).success).toBe(false);
+
+    const validPool = {
+      schemaVersion: 1,
+      countries: [
+        {
+          code: "JP",
+          weight: 125,
+          labels: { en: "Japan", th: "ญี่ปุ่น" },
+          names: ["Kenji Sato", "Yuki Tanaka"],
+          cities: { en: ["Osaka", "Tokyo"], th: ["โอซาก้า", "โตเกียว"] },
+        },
+      ],
+      jobs: { en: ["Engineer", "Chef"], th: ["วิศวกร", "เชฟ"] },
+    };
+    expect(IdentityPoolSchema.safeParse(validPool).success).toBe(true);
+
+    // Reject oversized city string (> 20 chars)
+    expect(
+      IdentityPoolSchema.safeParse({
+        ...validPool,
+        countries: [
+          {
+            ...validPool.countries[0],
+            cities: { en: ["A".repeat(21), "Tokyo"], th: ["โอซาก้า", "โตเกียว"] },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    // Reject mismatched locale array lengths
+    expect(
+      IdentityPoolSchema.safeParse({
+        ...validPool,
+        jobs: { en: ["Engineer", "Chef"], th: ["วิศวกร"] },
+      }).success,
+    ).toBe(false);
+
+    // PersonaIndicesSchema & GameStateSchema with optional persona
+    expect(
+      PersonaIndicesSchema.safeParse({
+        countryIndex: 0,
+        nameIndex: 1,
+        cityIndex: 0,
+        jobIndex: 1,
+      }).success,
+    ).toBe(true);
+    expect(
+      PersonaIndicesSchema.safeParse({
+        countryIndex: -1,
+        nameIndex: 0,
+        cityIndex: 0,
+        jobIndex: 0,
+      }).success,
+    ).toBe(false);
+
+    const baseState = {
+      schemaVersion: SCHEMA_VERSION,
+      worldHash: "abc123",
+      phase: 1,
+      tick: 0,
+      turn: 1,
+      stats: { health: 80 },
+      axes: {},
+      inventory: [],
+      flags: [],
+      visitedStorylets: {},
+      milestones: [],
+      loadedChunkIds: ["phase_1"],
+      seed: 42,
+      rngState: 42,
+    };
+    expect(GameStateSchema.safeParse(baseState).success).toBe(true);
+    expect(
+      GameStateSchema.safeParse({
+        ...baseState,
+        persona: { countryIndex: 0, nameIndex: 0, cityIndex: 0, jobIndex: 0 },
       }).success,
     ).toBe(true);
   });
