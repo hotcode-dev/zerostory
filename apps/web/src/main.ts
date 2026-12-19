@@ -246,7 +246,10 @@ async function boot(): Promise<void> {
     }
   }
 
-  function buildAvatarImg(state: AvatarResolvedState, onFail?: () => void): HTMLImageElement | null {
+  function buildAvatarImg(
+    state: AvatarResolvedState,
+    onFail?: () => void,
+  ): HTMLImageElement | null {
     if (!avatarAsset || avatarLoadFailed) return null;
     if (avatarAsset.mode === "vector") {
       void ensureVectorAvatarModule();
@@ -382,7 +385,9 @@ async function boot(): Promise<void> {
     const arcFill = createEl("div", "arc-fill");
     const totalTicks = Math.max(1, view.maxPhase * Math.max(1, view.ticksPerPhase));
     const elapsedTicks = (view.phase - 1) * Math.max(1, view.ticksPerPhase) + view.tick;
-    const arcPct = view.isGameOver ? 100 : Math.max(4, Math.min(100, (elapsedTicks / totalTicks) * 100));
+    const arcPct = view.isGameOver
+      ? 100
+      : Math.max(4, Math.min(100, (elapsedTicks / totalTicks) * 100));
     arcFill.style.width = `${arcPct}%`;
     arcTrack.appendChild(arcFill);
     phaseRow.appendChild(arcTrack);
@@ -444,11 +449,7 @@ async function boot(): Promise<void> {
     const stageTop = createEl("div", "stage-top-bar");
     const captionText = view.persona?.subtitle || view.worldTitle;
     stageTop.appendChild(createEl("span", "stage-caption", captionText));
-    const charShortcut = createEl(
-      "button",
-      "stage-pill-btn",
-      isTh ? "ตัวละคร ›" : "Character ›",
-    );
+    const charShortcut = createEl("button", "stage-pill-btn", isTh ? "ตัวละคร ›" : "Character ›");
     charShortcut.type = "button";
     charShortcut.dataset.action = "open-character-view";
     charShortcut.addEventListener("click", () => {
@@ -630,9 +631,7 @@ async function boot(): Promise<void> {
       tags.appendChild(
         createEl("span", "dossier-tag", formatAgeStage(view.avatarState.ageStage, isTh)),
       );
-      tags.appendChild(
-        createEl("span", "dossier-tag", formatMood(view.avatarState.mood, isTh)),
-      );
+      tags.appendChild(createEl("span", "dossier-tag", formatMood(view.avatarState.mood, isTh)));
     }
     if (tags.childElementCount > 0) {
       idCol.appendChild(tags);
@@ -640,7 +639,12 @@ async function boot(): Promise<void> {
     hero.appendChild(idCol);
     inner.appendChild(hero);
 
-    if (avatarAsset?.mode === "vector" && view.avatarState && !avatarLoadFailed && !view.isGameOver) {
+    if (
+      avatarAsset?.mode === "vector" &&
+      view.avatarState &&
+      !avatarLoadFailed &&
+      !view.isGameOver
+    ) {
       const customBtn = createEl(
         "button",
         "action-btn secondary",
