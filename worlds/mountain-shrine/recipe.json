@@ -15,14 +15,14 @@
     {
       "id": "health",
       "labelEn": "Health",
-      "initial": 85,
+      "initial": 70,
       "min": 0,
       "max": 100
     },
     {
       "id": "composure",
       "labelEn": "Composure",
-      "initial": 75,
+      "initial": 55,
       "min": 0,
       "max": 100
     }
@@ -59,11 +59,126 @@
   "avatar": {
     "mode": "vector",
     "styleId": "open-peeps",
-    "moodRules": [],
+    "moodRules": [
+      {
+        "mood": "dead",
+        "priority": 100,
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "health",
+          "cmp": "lte",
+          "value": 0
+        }
+      },
+      {
+        "mood": "distressed",
+        "priority": 80,
+        "condition": {
+          "op": "or",
+          "predicates": [
+            {
+              "op": "cmp",
+              "target": "stat",
+              "id": "health",
+              "cmp": "lt",
+              "value": 25
+            },
+            {
+              "op": "cmp",
+              "target": "stat",
+              "id": "composure",
+              "cmp": "lt",
+              "value": 20
+            }
+          ]
+        }
+      },
+      {
+        "mood": "triumphant",
+        "priority": 70,
+        "condition": {
+          "op": "and",
+          "predicates": [
+            {
+              "op": "cmp",
+              "target": "stat",
+              "id": "composure",
+              "cmp": "gte",
+              "value": 70
+            },
+            {
+              "op": "cmp",
+              "target": "axis",
+              "id": "hider_fighter",
+              "cmp": "lte",
+              "value": -20
+            }
+          ]
+        }
+      },
+      {
+        "mood": "stressed",
+        "priority": 60,
+        "condition": {
+          "op": "or",
+          "predicates": [
+            {
+              "op": "cmp",
+              "target": "stat",
+              "id": "health",
+              "cmp": "lt",
+              "value": 50
+            },
+            {
+              "op": "cmp",
+              "target": "stat",
+              "id": "composure",
+              "cmp": "lt",
+              "value": 45
+            }
+          ]
+        }
+      },
+      {
+        "mood": "happy",
+        "priority": 40,
+        "condition": {
+          "op": "and",
+          "predicates": [
+            {
+              "op": "cmp",
+              "target": "stat",
+              "id": "health",
+              "cmp": "gte",
+              "value": 70
+            },
+            {
+              "op": "cmp",
+              "target": "stat",
+              "id": "composure",
+              "cmp": "gte",
+              "value": 65
+            }
+          ]
+        }
+      },
+      {
+        "mood": "neutral",
+        "priority": 0,
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "health",
+          "cmp": "gte",
+          "value": 0
+        }
+      }
+    ],
     "defaultMood": "neutral"
   },
   "identity": {
-    "weighting": "population",
+    "weighting": "uniform",
     "enableProseTokens": true
   }
 }

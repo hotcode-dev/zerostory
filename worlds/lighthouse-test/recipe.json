@@ -3,7 +3,8 @@
   "title": "2-Night Storm Lighthouse",
   "themePrompt": "Keeper of an automated coastal lighthouse during a 2-night cyclone, keep the beacon lit and survive until the Coast Guard cutter arrives. Balance health and fuel across 2 nights (12 hours each) to reach one of 4 endings: Coast Guard rescue, emergency radio relay, hidden smuggler's tunnel secret ending, or blackout failure.",
   "locales": [
-    "en"
+    "en",
+    "th"
   ],
   "chunkStrategy": "by_day",
   "ticksPerPhase": 4,
@@ -55,5 +56,15 @@
     "min": 0.25,
     "max": 0.75
   },
-  "maxEndingShare": 0.6
+  "maxEndingShare": 0.6,
+  "avatar": {
+    "mode": "vector",
+    "styleId": "open-peeps",
+    "moodRules": [],
+    "defaultMood": "neutral"
+  },
+  "identity": {
+    "weighting": "population",
+    "enableProseTokens": true
+  }
 }
