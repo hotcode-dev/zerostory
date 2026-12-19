@@ -1,4 +1,4 @@
-import { type LocaleStringEdit, type ProjectSummary, studioApi } from "$lib/api";
+import { type ChatMetrics, type LocaleStringEdit, type ProjectSummary, studioApi } from "$lib/api";
 import type { WorldRecipe } from "@zerostory/schema";
 
 export interface ChatThreadItem {
@@ -10,6 +10,7 @@ export interface ChatThreadItem {
   recipeDiff?: string[];
   localeEdits?: LocaleStringEdit[];
   applied?: boolean;
+  metrics?: ChatMetrics;
 }
 
 class WorkspaceStore {

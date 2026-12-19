@@ -1,5 +1,5 @@
 <script lang="ts">
-import { studioApi } from "$lib/api";
+import { type ChatStreamProgress, studioApi } from "$lib/api";
 import Icon from "$lib/components/Icon.svelte";
 import { type ChatThreadItem, workspace } from "$lib/stores/workspace.svelte";
 
@@ -7,6 +7,8 @@ const { slug }: { slug: string } = $props();
 
 let input = $state("");
 let sending = $state(false);
+let liveProgress = $state<ChatStreamProgress | null>(null);
+let abortController = $state<AbortController | null>(null);
 let applyingId = $state<string | null>(null);
 let error = $state("");
 let scrollEl = $state<HTMLDivElement | null>(null);
@@ -45,10 +47,29 @@ async function sendPrompt(promptText?: string): Promise<void> {
   scrollToBottom();
 
   sending = true;
+  const controller = new AbortController();
+  abortController = controller;
+  liveProgress = {
+    phase: "thinking",
+    statusText: "Connecting to model...",
+    wipText: "",
+    completionTokens: 0,
+    tokensPerSec: 0,
+    elapsedMs: 0,
+  };
+  scrollToBottom();
+
   try {
-    const res = await studioApi.sendChat(
+    const res = await studioApi.sendChatStream(
       slug,
       nextThread.map((m) => ({ role: m.role, content: m.content })),
+      {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          liveProgress = progress;
+          scrollToBottom();
+        },
+      },
     );
     const assistantItem: ChatThreadItem = {
       id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -59,14 +80,25 @@ async function sendPrompt(promptText?: string): Promise<void> {
       recipeDiff: res.recipeDiff,
       localeEdits: res.localeEdits,
       applied: false,
+      metrics: res.metrics,
     };
     workspace.setChatThread(slug, [...nextThread, assistantItem]);
     scrollToBottom();
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    if (!controller.signal.aborted) {
+      error = err instanceof Error ? err.message : String(err);
+    }
   } finally {
     sending = false;
+    liveProgress = null;
+    if (abortController === controller) {
+      abortController = null;
+    }
   }
+}
+
+function stopGeneration(): void {
+  abortController?.abort();
 }
 
 async function applyProposal(item: ChatThreadItem): Promise<void> {
@@ -232,6 +264,16 @@ function handleWindowKeydown(e: KeyboardEvent): void {
                   </div>
                 </div>
               {/if}
+
+              {#if item.role === "assistant" && item.metrics}
+                <div class="msg-meta mono tabular">
+                  <span>{item.metrics.tokensPerSec.toFixed(1)} tok/s</span>
+                  <span>·</span>
+                  <span>{item.metrics.completionTokens} tok</span>
+                  <span>·</span>
+                  <span>{(item.metrics.durationMs / 1000).toFixed(1)}s</span>
+                </div>
+              {/if}
             </div>
           </div>
         {/each}
@@ -239,7 +281,36 @@ function handleWindowKeydown(e: KeyboardEvent): void {
 
       {#if sending}
         <div class="msg assistant">
-          <div class="msg-bubble thinking">Thinking and preparing edits...</div>
+          <div class="msg-bubble wip-bubble" aria-live="polite">
+            <div class="wip-header">
+              <span class="wip-status">
+                <span class="wip-dot" aria-hidden="true"></span>
+                <span>{liveProgress?.statusText ?? "Thinking..."}</span>
+              </span>
+              <span class="wip-telemetry mono tabular">
+                {#if liveProgress && liveProgress.tokensPerSec > 0}
+                  <span class="wip-tps">{liveProgress.tokensPerSec.toFixed(1)} tok/s</span>
+                {/if}
+                {#if liveProgress && liveProgress.completionTokens > 0}
+                  <span>{liveProgress.completionTokens} tok</span>
+                {/if}
+                <span>{((liveProgress?.elapsedMs ?? 0) / 1000).toFixed(1)}s</span>
+              </span>
+            </div>
+
+            {#if liveProgress?.reasoningText}
+              <div class="wip-reasoning">
+                <span class="wip-reasoning-label mono">Reasoning</span>
+                <div class="wip-reasoning-body">{liveProgress.reasoningText}</div>
+              </div>
+            {/if}
+
+            {#if liveProgress?.wipText}
+              <div class="msg-text wip-text">
+                {liveProgress.wipText}<span class="wip-cursor" aria-hidden="true"></span>
+              </div>
+            {/if}
+          </div>
         </div>
       {/if}
     </div>
@@ -262,10 +333,17 @@ function handleWindowKeydown(e: KeyboardEvent): void {
         onkeydown={handleKeydown}
         disabled={sending}
       ></textarea>
-      <button type="submit" class="btn btn-primary send-btn" disabled={sending || !input.trim()}>
-        <Icon name="send" size={14} />
-        <span>Send</span>
-      </button>
+      {#if sending}
+        <button type="button" class="btn btn-danger send-btn" onclick={stopGeneration}>
+          <Icon name="pause" size={14} />
+          <span>Stop</span>
+        </button>
+      {:else}
+        <button type="submit" class="btn btn-primary send-btn" disabled={!input.trim()}>
+          <Icon name="send" size={14} />
+          <span>Send</span>
+        </button>
+      {/if}
     </form>
   </aside>
 {/if}
@@ -434,9 +512,128 @@ function handleWindowKeydown(e: KeyboardEvent): void {
     word-break: break-word;
   }
 
-  .thinking {
+  .msg-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
     color: var(--ink-muted);
-    font-style: italic;
+    padding-top: 2px;
+  }
+
+  .wip-bubble {
+    width: 92%;
+    gap: 8px;
+  }
+
+  .wip-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--ink-secondary);
+  }
+
+  .wip-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+
+  .wip-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--accent);
+    animation: wip-pulse 1.2s ease-in-out infinite;
+    flex-shrink: 0;
+  }
+
+  .wip-telemetry {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+
+  .wip-tps {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .wip-reasoning {
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .wip-reasoning-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-muted);
+  }
+
+  .wip-reasoning-body {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--ink-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 92px;
+    overflow-y: auto;
+  }
+
+  .wip-text {
+    color: var(--ink-primary);
+  }
+
+  .wip-cursor {
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -0.15em;
+    background: var(--accent);
+    animation: wip-blink 1s steps(2, start) infinite;
+  }
+
+  @keyframes wip-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.4;
+      transform: scale(0.85);
+    }
+  }
+
+  @keyframes wip-blink {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .wip-dot,
+    .wip-cursor {
+      animation: none;
+    }
   }
 
   .proposal-card {

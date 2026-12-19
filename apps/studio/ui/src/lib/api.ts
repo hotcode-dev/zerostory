@@ -37,12 +37,30 @@ export interface LocaleStringEdit {
   value: string;
 }
 
+export interface ChatMetrics {
+  tokensPerSec: number;
+  promptTokens: number;
+  completionTokens: number;
+  durationMs: number;
+}
+
+export interface ChatStreamProgress {
+  phase: "thinking" | "generating" | "editing" | "fallback";
+  statusText: string;
+  wipText: string;
+  reasoningText?: string;
+  completionTokens: number;
+  tokensPerSec: number;
+  elapsedMs: number;
+}
+
 export interface ChatTurnResponse {
   reply: string;
   changeSummary?: string;
   proposedRecipe?: WorldRecipe;
   recipeDiff?: string[];
   localeEdits?: LocaleStringEdit[];
+  metrics?: ChatMetrics;
 }
 
 export interface ApplyChatResponse {
@@ -138,6 +156,96 @@ export const studioApi = {
       method: "POST",
       body: JSON.stringify({ messages }),
     }),
+  sendChatStream: async (
+    slug: string,
+    messages: ChatMessageInput[],
+    options?: {
+      onProgress?: (progress: ChatStreamProgress) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<ChatTurnResponse> => {
+    const res = await fetch(`/api/projects/${slug}/chat`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({ messages }),
+      signal: options?.signal,
+    });
+
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error ?? `HTTP ${res.status}`);
+    }
+
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      return (await res.json()) as ChatTurnResponse;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let finalResult: ChatTurnResponse | null = null;
+
+    const handleBlock = (block: string): void => {
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const rawLine of block.split("\n")) {
+        const line = rawLine.replace(/\r$/, "");
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const payloadStr = dataLines.join("\n");
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(payloadStr);
+      } catch {
+        return;
+      }
+
+      if (eventName === "progress") {
+        options?.onProgress?.(parsed as ChatStreamProgress);
+      } else if (eventName === "done") {
+        finalResult = parsed as ChatTurnResponse;
+      } else if (eventName === "error") {
+        const errObj = parsed as { error?: string };
+        throw new Error(errObj.error ?? "Chat request failed");
+      }
+    };
+
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx !== -1) {
+          const block = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          handleBlock(block);
+          sepIdx = buffer.indexOf("\n\n");
+        }
+      }
+      const tail = buffer + decoder.decode();
+      if (tail.trim().length > 0) {
+        handleBlock(tail);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!finalResult) {
+      throw new Error("Chat stream ended before a final response was received");
+    }
+    return finalResult;
+  },
   applyChatEdits: (
     slug: string,
     payload: { recipe?: WorldRecipe; localeEdits?: LocaleStringEdit[] },

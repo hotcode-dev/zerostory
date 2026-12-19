@@ -340,6 +340,25 @@ describe("@zerostory/studio server", () => {
     };
     expect(chatLocaleData.localeEdits?.length).toBe(1);
 
+    // 7b. Verify SSE streaming chat emits progress + done events with metrics
+    const chatStreamRes = await fetch(`${studio.url}/api/projects/studio-island/chat`, {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Change the title to Stormbound Island" }],
+      }),
+    });
+    expect(chatStreamRes.status).toBe(200);
+    expect(chatStreamRes.headers.get("content-type")).toContain("text/event-stream");
+    const sseBody = await chatStreamRes.text();
+    expect(sseBody).toContain("event: progress");
+    expect(sseBody).toContain("event: done");
+    expect(sseBody).toContain("tokensPerSec");
+
     const applyLocaleRes = await fetch(`${studio.url}/api/projects/studio-island/chat/apply`, {
       method: "POST",
       headers: { Cookie: cookieHeader, "Content-Type": "application/json" },

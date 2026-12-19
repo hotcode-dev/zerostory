@@ -1,6 +1,6 @@
 import { type HarnessDiagnostic, type WorldRecipe, WorldRecipeSchema } from "@zerostory/schema";
 import { z } from "zod";
-import type { ChatMessage, LlmClient } from "./llm-client.ts";
+import type { ChatMessage, LlmClient, LlmMetrics } from "./llm-client.ts";
 
 export const StudioChatMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
@@ -46,12 +46,23 @@ export interface StudioChatContext {
   builtWorldSummary?: BuiltWorldSummary;
 }
 
+export interface StudioChatProgressEvent {
+  phase: "thinking" | "generating" | "editing" | "fallback";
+  statusText: string;
+  wipText: string;
+  reasoningText?: string;
+  completionTokens: number;
+  tokensPerSec: number;
+  elapsedMs: number;
+}
+
 export interface StudioChatTurnResult {
   reply: string;
   changeSummary?: string;
   proposedRecipe?: WorldRecipe;
   recipeDiff?: string[];
   localeEdits?: LocaleStringEdit[];
+  metrics?: LlmMetrics;
 }
 
 export function describeRecipeDiff(before: WorldRecipe, after: WorldRecipe): string[] {
@@ -181,12 +192,67 @@ function buildStudioChatSystemPrompt(context: StudioChatContext): string {
   return sections.join("\n");
 }
 
+export function extractStructuredChatWip(raw: string): {
+  replyText: string;
+  hasUpdatedRecipe: boolean;
+  hasLocaleEdits: boolean;
+} {
+  let replyText = "";
+  const match = /"reply"\s*:\s*"/.exec(raw);
+  if (match) {
+    let i = match.index + match[0].length;
+    while (i < raw.length) {
+      const ch = raw[i] as string;
+      if (ch === '"') {
+        break;
+      }
+      if (ch === "\\") {
+        const next = raw[i + 1];
+        if (next === undefined) break;
+        if (next === "n") {
+          replyText += "\n";
+          i += 2;
+        } else if (next === "r") {
+          replyText += "\r";
+          i += 2;
+        } else if (next === "t") {
+          replyText += "\t";
+          i += 2;
+        } else if (next === '"' || next === "\\" || next === "/") {
+          replyText += next;
+          i += 2;
+        } else if (next === "u" && i + 5 < raw.length) {
+          const hex = raw.slice(i + 2, i + 6);
+          const code = Number.parseInt(hex, 16);
+          if (!Number.isNaN(code)) {
+            replyText += String.fromCharCode(code);
+          }
+          i += 6;
+        } else {
+          replyText += next;
+          i += 2;
+        }
+      } else {
+        replyText += ch;
+        i++;
+      }
+    }
+  }
+
+  return {
+    replyText,
+    hasUpdatedRecipe: /"updatedRecipe"\s*:/.test(raw),
+    hasLocaleEdits: /"localeEdits"\s*:/.test(raw),
+  };
+}
+
 export async function runStudioChatTurn(options: {
   llm: LlmClient;
   context: StudioChatContext;
   messages: ReadonlyArray<StudioChatMessage>;
+  onProgress?: (event: StudioChatProgressEvent) => void;
 }): Promise<StudioChatTurnResult> {
-  const { llm, context, messages } = options;
+  const { llm, context, messages, onProgress } = options;
   const recentMessages = messages.slice(-12);
   const chatMessages: ChatMessage[] = [
     { role: "system", content: buildStudioChatSystemPrompt(context) },
@@ -198,6 +264,42 @@ export async function runStudioChatTurn(options: {
       "studio_chat_edit",
       StudioChatResponseSchema,
       chatMessages,
+      onProgress
+        ? {
+            onDelta: (progress) => {
+              const wip = extractStructuredChatWip(progress.content);
+              let phase: StudioChatProgressEvent["phase"] = "generating";
+              let statusText = "Generating reply...";
+
+              if (progress.content.length === 0 && progress.reasoning.length > 0) {
+                phase = "thinking";
+                statusText = "Reasoning...";
+              } else if (wip.hasUpdatedRecipe) {
+                phase = "editing";
+                statusText = "Drafting recipe edits...";
+              } else if (wip.hasLocaleEdits) {
+                phase = "editing";
+                statusText = "Drafting text edits...";
+              } else if (wip.replyText.length > 0) {
+                phase = "generating";
+                statusText = "Writing reply...";
+              } else {
+                phase = "generating";
+                statusText = "Preparing structured edits...";
+              }
+
+              onProgress({
+                phase,
+                statusText,
+                wipText: wip.replyText,
+                ...(progress.reasoning ? { reasoningText: progress.reasoning.slice(-800) } : {}),
+                completionTokens: progress.completionTokens,
+                tokensPerSec: progress.tokensPerSec,
+                elapsedMs: progress.elapsedMs,
+              });
+            },
+          }
+        : undefined,
     );
 
     let proposedRecipe: WorldRecipe | undefined;
@@ -224,15 +326,51 @@ export async function runStudioChatTurn(options: {
       proposedRecipe,
       recipeDiff,
       localeEdits,
+      metrics: res.metrics,
     };
   } catch (err) {
     // Graceful fallback if the configured model fails strict structured JSON output
-    if (err instanceof Error && err.name === "LlmHttpClientError") {
+    if (
+      err instanceof Error &&
+      (err.name === "LlmHttpClientError" ||
+        err.name === "AbortError" ||
+        err.message.toLowerCase().includes("aborted"))
+    ) {
       throw err;
     }
-    const textRes = await llm.completeText(chatMessages);
+    onProgress?.({
+      phase: "fallback",
+      statusText: "Retrying as plain reply...",
+      wipText: "",
+      completionTokens: 0,
+      tokensPerSec: 0,
+      elapsedMs: 0,
+    });
+    const textRes = await llm.completeText(
+      chatMessages,
+      undefined,
+      onProgress
+        ? {
+            onDelta: (progress) => {
+              onProgress({
+                phase: "fallback",
+                statusText:
+                  progress.content.length === 0 && progress.reasoning.length > 0
+                    ? "Reasoning..."
+                    : "Writing reply...",
+                wipText: progress.content,
+                ...(progress.reasoning ? { reasoningText: progress.reasoning.slice(-800) } : {}),
+                completionTokens: progress.completionTokens,
+                tokensPerSec: progress.tokensPerSec,
+                elapsedMs: progress.elapsedMs,
+              });
+            },
+          }
+        : undefined,
+    );
     return {
       reply: textRes.content.trim() || "I could not generate a structured edit for that request.",
+      metrics: textRes.metrics,
     };
   }
 }

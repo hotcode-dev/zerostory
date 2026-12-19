@@ -8,6 +8,7 @@ import {
   LlmClient,
   StudioChatApplySchema,
   type StudioChatMessage,
+  type StudioChatProgressEvent,
   StudioChatRequestSchema,
   inspectForgeProgress,
   logStudioChatSession,
@@ -748,21 +749,158 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
         const chatStart = performance.now();
         const chatLlmCalls: LlmCallLogEntry[] = [];
+        const wantsStream =
+          (req.headers.get("accept") ?? "").includes("text/event-stream") ||
+          url.searchParams.get("stream") === "1";
+
+        const chatContext = {
+          recipe,
+          diagnostics: ctx.hub.getRecentDiagnostics(),
+          checkpointSummary,
+          builtWorldSummary: summarizeBuiltWorld(worldDir, latestUser),
+        };
+
+        if (wantsStream) {
+          const encoder = new TextEncoder();
+          const abortController = new AbortController();
+          const onReqAbort = () => abortController.abort();
+          req.signal.addEventListener("abort", onReqAbort, { once: true });
+
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              let closed = false;
+              let lastSentAt = 0;
+              let lastPhase: StudioChatProgressEvent["phase"] = "thinking";
+              let lastProgress: StudioChatProgressEvent = {
+                phase: "thinking",
+                statusText: "Connecting to model...",
+                wipText: "",
+                completionTokens: 0,
+                tokensPerSec: 0,
+                elapsedMs: 0,
+              };
+
+              const sendEvent = (event: string, data: unknown): void => {
+                if (closed) return;
+                try {
+                  controller.enqueue(
+                    encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+                  );
+                } catch {
+                  closed = true;
+                }
+              };
+
+              const finish = (): void => {
+                if (closed) return;
+                closed = true;
+                clearInterval(heartbeat);
+                req.signal.removeEventListener("abort", onReqAbort);
+                try {
+                  controller.close();
+                } catch {
+                  // Ignore already-closed stream
+                }
+              };
+
+              sendEvent("progress", lastProgress);
+              lastSentAt = performance.now();
+
+              const heartbeat = setInterval(() => {
+                if (closed) return;
+                const now = performance.now();
+                if (now - lastSentAt >= 900) {
+                  lastSentAt = now;
+                  sendEvent("progress", {
+                    ...lastProgress,
+                    elapsedMs: Math.max(1, now - chatStart),
+                  });
+                }
+              }, 1000);
+
+              const llm = new LlmClient({
+                config: provider,
+                apiKey: resolveApiKey(ctx),
+                signal: abortController.signal,
+                sessionLabel: "chat",
+                onCallLog: (entry) => chatLlmCalls.push(entry),
+              });
+
+              void runStudioChatTurn({
+                llm,
+                context: chatContext,
+                messages: parsedReq.data.messages as StudioChatMessage[],
+                onProgress: (ev) => {
+                  const now = performance.now();
+                  const enriched: StudioChatProgressEvent = {
+                    ...ev,
+                    elapsedMs: Math.max(ev.elapsedMs, now - chatStart),
+                  };
+                  lastProgress = enriched;
+                  if (ev.phase !== lastPhase || now - lastSentAt >= 60) {
+                    lastPhase = ev.phase;
+                    lastSentAt = now;
+                    sendEvent("progress", enriched);
+                  }
+                },
+              })
+                .then((result) => {
+                  logStudioChatSession({
+                    logsRoot: join(ctx.rootDir, ".zerostory/logs"),
+                    slug,
+                    provider,
+                    messages: parsedReq.data.messages,
+                    response: result,
+                    llmCalls: chatLlmCalls,
+                    durationMs: performance.now() - chatStart,
+                  });
+                  sendEvent("done", result);
+                  finish();
+                })
+                .catch((err) => {
+                  if (!abortController.signal.aborted) {
+                    logStudioChatSession({
+                      logsRoot: join(ctx.rootDir, ".zerostory/logs"),
+                      slug,
+                      provider,
+                      messages: parsedReq.data.messages,
+                      llmCalls: chatLlmCalls,
+                      error: err,
+                      durationMs: performance.now() - chatStart,
+                    });
+                    sendEvent("error", {
+                      error: err instanceof Error ? err.message : String(err),
+                    });
+                  }
+                  finish();
+                });
+            },
+            cancel() {
+              abortController.abort();
+              req.signal.removeEventListener("abort", onReqAbort);
+            },
+          });
+
+          return new Response(stream, {
+            headers: {
+              "Content-Type": "text/event-stream; charset=utf-8",
+              "Cache-Control": "no-cache, no-transform",
+              Connection: "keep-alive",
+            },
+          });
+        }
+
         try {
           const llm = new LlmClient({
             config: provider,
             apiKey: resolveApiKey(ctx),
+            signal: req.signal,
             sessionLabel: "chat",
             onCallLog: (entry) => chatLlmCalls.push(entry),
           });
           const result = await runStudioChatTurn({
             llm,
-            context: {
-              recipe,
-              diagnostics: ctx.hub.getRecentDiagnostics(),
-              checkpointSummary,
-              builtWorldSummary: summarizeBuiltWorld(worldDir, latestUser),
-            },
+            context: chatContext,
             messages: parsedReq.data.messages as StudioChatMessage[],
           });
           logStudioChatSession({

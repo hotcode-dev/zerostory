@@ -13,6 +13,20 @@ export interface LlmMetrics {
   durationMs: number;
 }
 
+export interface LlmStreamProgress {
+  delta: string;
+  reasoningDelta?: string;
+  content: string;
+  reasoning: string;
+  completionTokens: number;
+  tokensPerSec: number;
+  elapsedMs: number;
+}
+
+export interface LlmCompletionOptions {
+  onDelta?: (progress: LlmStreamProgress) => void;
+}
+
 export interface LlmTextResponse {
   content: string;
   finishReason?: string | null;
@@ -263,17 +277,20 @@ export class LlmClient {
   private async executeChatCompletion(
     messages: ReadonlyArray<ChatMessage>,
     responseFormat?: Record<string, unknown>,
+    options?: LlmCompletionOptions,
   ): Promise<LlmTextResponse> {
     if (this.config.maxCalls !== undefined && this.callCount >= this.config.maxCalls) {
       throw new LlmCircuitBreakerError(this.config.maxCalls);
     }
     this.callCount++;
 
+    const wantStream = Boolean(options?.onDelta);
     const payload: Record<string, unknown> = {
       model: this.config.model,
       messages,
       temperature: 0.7,
       ...(this.config.extraBody ?? {}),
+      ...(wantStream ? { stream: true } : {}),
     };
     if (responseFormat) {
       payload.response_format = responseFormat;
@@ -285,8 +302,13 @@ export class LlmClient {
       headers: this.getHeaders(),
       body: JSON.stringify(payload),
     });
-    const durationMs = Math.max(1, performance.now() - start);
 
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (wantStream && res.body && contentType.includes("text/event-stream")) {
+      return this.readChatCompletionStream(res.body, start, options?.onDelta);
+    }
+
+    const durationMs = Math.max(1, performance.now() - start);
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string }; finish_reason?: string | null }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -297,6 +319,157 @@ export class LlmClient {
     const promptTokens = json.usage?.prompt_tokens ?? 0;
     const completionTokens =
       json.usage?.completion_tokens ?? Math.max(1, Math.ceil(content.length / 4));
+    const tokensPerSec = completionTokens / (durationMs / 1000);
+
+    if (options?.onDelta && content.length > 0) {
+      options.onDelta({
+        delta: content,
+        content,
+        reasoning: "",
+        completionTokens,
+        tokensPerSec,
+        elapsedMs: durationMs,
+      });
+    }
+
+    return {
+      content,
+      finishReason,
+      metrics: {
+        tokensPerSec,
+        promptTokens,
+        completionTokens,
+        durationMs,
+      },
+    };
+  }
+
+  private async readChatCompletionStream(
+    body: ReadableStream<Uint8Array>,
+    start: number,
+    onDelta?: (progress: LlmStreamProgress) => void,
+  ): Promise<LlmTextResponse> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let content = "";
+    let reasoning = "";
+    let finishReason: string | null = null;
+    let promptTokens = 0;
+    let usageCompletionTokens = 0;
+    let chunkTokenCount = 0;
+    let firstTokenAt: number | null = null;
+
+    const processLine = (rawLine: string): boolean => {
+      const line = rawLine.trim();
+      if (!line || line.startsWith(":")) return false;
+      if (!line.startsWith("data:")) return false;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr) return false;
+      if (dataStr === "[DONE]") return true;
+
+      let parsed: {
+        choices?: Array<{
+          delta?: {
+            content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
+          };
+          finish_reason?: string | null;
+        }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch {
+        return false;
+      }
+
+      if (parsed.usage) {
+        if (typeof parsed.usage.prompt_tokens === "number") {
+          promptTokens = parsed.usage.prompt_tokens;
+        }
+        if (typeof parsed.usage.completion_tokens === "number") {
+          usageCompletionTokens = parsed.usage.completion_tokens;
+        }
+      }
+
+      const choice = parsed.choices?.[0];
+      if (choice?.finish_reason) {
+        finishReason = choice.finish_reason;
+      }
+
+      const deltaContent = typeof choice?.delta?.content === "string" ? choice.delta.content : "";
+      const deltaReasoning =
+        typeof choice?.delta?.reasoning_content === "string"
+          ? choice.delta.reasoning_content
+          : typeof choice?.delta?.reasoning === "string"
+            ? choice.delta.reasoning
+            : "";
+
+      if (deltaContent || deltaReasoning) {
+        if (firstTokenAt === null) {
+          firstTokenAt = performance.now();
+        }
+        chunkTokenCount++;
+        content += deltaContent;
+        reasoning += deltaReasoning;
+        const now = performance.now();
+        const elapsedMs = Math.max(1, now - start);
+        const genMs = Math.max(50, now - firstTokenAt);
+        const estTokens =
+          usageCompletionTokens > 0
+            ? usageCompletionTokens
+            : Math.max(chunkTokenCount, Math.ceil((content.length + reasoning.length) / 4));
+        const tokensPerSec = estTokens / (genMs / 1000);
+        onDelta?.({
+          delta: deltaContent,
+          ...(deltaReasoning ? { reasoningDelta: deltaReasoning } : {}),
+          content,
+          reasoning,
+          completionTokens: estTokens,
+          tokensPerSec,
+          elapsedMs,
+        });
+      }
+      return false;
+    };
+
+    try {
+      let done = false;
+      while (!done) {
+        if (this.signal?.aborted) {
+          throw new Error("Request aborted");
+        }
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        let newlineIdx = buffer.indexOf("\n");
+        while (newlineIdx !== -1) {
+          const line = buffer.slice(0, newlineIdx);
+          buffer = buffer.slice(newlineIdx + 1);
+          if (processLine(line)) {
+            done = true;
+            break;
+          }
+          newlineIdx = buffer.indexOf("\n");
+        }
+      }
+      const tail = buffer + decoder.decode();
+      if (tail.trim().length > 0) {
+        for (const line of tail.split("\n")) {
+          if (processLine(line)) break;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const durationMs = Math.max(1, performance.now() - start);
+    const completionTokens =
+      usageCompletionTokens > 0
+        ? usageCompletionTokens
+        : Math.max(1, chunkTokenCount, Math.ceil((content.length + reasoning.length) / 4));
     const tokensPerSec = completionTokens / (durationMs / 1000);
 
     return {
@@ -330,9 +503,10 @@ export class LlmClient {
   async completeText(
     messages: ReadonlyArray<ChatMessage>,
     responseFormat?: Record<string, unknown>,
+    options?: LlmCompletionOptions,
   ): Promise<LlmTextResponse> {
     try {
-      const res = await this.executeChatCompletion(messages, responseFormat);
+      const res = await this.executeChatCompletion(messages, responseFormat, options);
       this.emitCallLog({
         messages,
         responseFormat,
@@ -360,6 +534,7 @@ export class LlmClient {
     schemaName: string,
     schema: z.ZodType<T>,
     messages: ReadonlyArray<ChatMessage>,
+    options?: LlmCompletionOptions,
   ): Promise<LlmStructuredResponse<T>> {
     const rawJsonSchema = enforceAdditionalPropertiesFalse(z.toJSONSchema(schema)) as Record<
       string,
@@ -394,7 +569,7 @@ export class LlmClient {
 
     let res: LlmTextResponse;
     try {
-      res = await this.executeChatCompletion(finalMessages, responseFormat);
+      res = await this.executeChatCompletion(finalMessages, responseFormat, options);
     } catch (err) {
       this.emitCallLog({
         schemaName,

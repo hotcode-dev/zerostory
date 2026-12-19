@@ -58,6 +58,7 @@ export function startStudioServer(options: StartStudioOptions = {}): StudioServe
   const server = Bun.serve<WsClientData>({
     hostname,
     port: options.port ?? 4173,
+    idleTimeout: 255,
     fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/ws/runs") {
