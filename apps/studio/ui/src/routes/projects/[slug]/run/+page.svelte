@@ -5,6 +5,7 @@ import {
   type ForgeStage,
   type RunStatusResponse,
   type StageArtifactSummary,
+  type StageProgressStats,
   connectRunEvents,
   studioApi,
 } from "$lib/api";
@@ -50,6 +51,10 @@ let stoppedStage = $state("");
 let runStatus = $state<RunStatusResponse | null>(null);
 let stageArtifacts = $state<StageArtifactSummary | null>(null);
 let selectedStages = $state<ForgeStage[]>([]);
+let filterMissing = $state(true);
+let filterError = $state(true);
+let filterChanged = $state(true);
+let filterAll = $state(false);
 let preserveCheckpoints = $state(true);
 let lastTokPerSec = $state(0);
 let liveTokens = $state<number | null>(null);
@@ -79,6 +84,27 @@ let editorError = $state("");
 let editorNotice = $state("");
 
 let disconnect: (() => void) | null = null;
+
+const hasStageFilter = $derived(filterAll || filterMissing || filterError || filterChanged);
+const stageTotals = $derived.by(() => {
+  const stats = runStatus?.progress.stageStats;
+  if (!stats) return { missing: 0, error: 0, changed: 0 };
+  const list = [stats.stage1, stats.stage2, stats.stage3, stats.stage5];
+  return {
+    missing: list.reduce((acc, s) => acc + s.missing, 0),
+    error: list.reduce((acc, s) => acc + s.error, 0),
+    changed: list.reduce((acc, s) => acc + s.changed, 0),
+  };
+});
+
+function stageStatsFor(stage: ForgeStage): StageProgressStats | null {
+  const stats = runStatus?.progress.stageStats;
+  if (!stats) return null;
+  if (stage === "stage1" || stage === "stage2" || stage === "stage3" || stage === "stage5") {
+    return stats[stage];
+  }
+  return null;
+}
 
 const isRunning = $derived(
   activeStage !== "idle" && activeStage !== "complete" && activeStage !== "stopped",
@@ -491,7 +517,17 @@ async function startRun(overrideStages?: ForgeStage[]): Promise<void> {
     await studioApi.startRun(slug, {
       cleanCache: stagesToRun ? false : cleanCache,
       preserveCheckpoints: !cleanCache && preserveCheckpoints,
-      ...(stagesToRun ? { stages: stagesToRun } : {}),
+      ...(stagesToRun
+        ? {
+            stages: stagesToRun,
+            stageRunFilter: {
+              missing: filterMissing,
+              error: filterError,
+              changed: filterChanged,
+              all: filterAll,
+            },
+          }
+        : {}),
     });
   } catch (err) {
     activeStage = "idle";
@@ -661,8 +697,58 @@ async function stopRun(): Promise<void> {
             : "Click stages to run selectively"}
         </span>
       </div>
-      {#if selectedStages.length > 0}
-        <div class="stage-header-actions">
+      <div class="stage-header-actions">
+        <div class="stage-filter-group" role="group" aria-label="Stage item run filter">
+          <label
+            class="stage-filter-opt"
+            class:dimmed={filterAll}
+            title="Run items that have not been generated yet"
+          >
+            <input
+              type="checkbox"
+              bind:checked={filterMissing}
+              disabled={isRunning || filterAll}
+            />
+            <span>Unfinished</span>
+            {#if stageTotals.missing > 0}
+              <span class="filter-count mono tabular">{stageTotals.missing}</span>
+            {/if}
+          </label>
+          <label
+            class="stage-filter-opt"
+            class:dimmed={filterAll}
+            title="Re-run items that failed on their last run"
+          >
+            <input type="checkbox" bind:checked={filterError} disabled={isRunning || filterAll} />
+            <span>Error</span>
+            {#if stageTotals.error > 0}
+              <span class="filter-count is-error mono tabular">{stageTotals.error}</span>
+            {/if}
+          </label>
+          <label
+            class="stage-filter-opt"
+            class:dimmed={filterAll}
+            title="Re-run items whose inputs changed since last checkpoint"
+          >
+            <input
+              type="checkbox"
+              bind:checked={filterChanged}
+              disabled={isRunning || filterAll}
+            />
+            <span>Changed</span>
+            {#if stageTotals.changed > 0}
+              <span class="filter-count is-changed mono tabular">{stageTotals.changed}</span>
+            {/if}
+          </label>
+          <label
+            class="stage-filter-opt"
+            title="Force re-run all items in selected stage(s), ignoring cache"
+          >
+            <input type="checkbox" bind:checked={filterAll} disabled={isRunning} />
+            <span>Force all</span>
+          </label>
+        </div>
+        {#if selectedStages.length > 0}
           <button
             type="button"
             class="btn btn-sm"
@@ -675,19 +761,20 @@ async function stopRun(): Promise<void> {
             type="button"
             class="btn btn-sm btn-primary"
             onclick={() => startRun(selectedStages)}
-            disabled={starting || isRunning}
+            disabled={starting || isRunning || !hasStageFilter}
           >
             <Icon name="play" size={12} />
             <span>Run Selected</span>
           </button>
-        </div>
-      {/if}
+        {/if}
+      </div>
     </div>
     <div class="stage-grid">
       {#each ALL_STAGES as item}
         {@const live = stages.find((s) => s.stage === item.id)}
         {@const selected = selectedStages.includes(item.id)}
         {@const canEdit = item.editable && stageHasCachedArtifact(item.id)}
+        {@const stats = stageStatsFor(item.id)}
         <div
           class="stage-card"
           class:selected
@@ -713,6 +800,23 @@ async function stopRun(): Promise<void> {
               <span class="stage-tag edited">Edited</span>
             {/if}
           </div>
+          {#if stats && stats.total > 0}
+            <div class="stage-stats-row mono tabular">
+              {#if stats.missing === 0 && stats.error === 0 && stats.changed === 0}
+                <span class="stat-pill is-done">{stats.done}/{stats.total} ok</span>
+              {:else}
+                {#if stats.missing > 0}
+                  <span class="stat-pill is-missing">{stats.missing} unfinished</span>
+                {/if}
+                {#if stats.error > 0}
+                  <span class="stat-pill is-error">{stats.error} error</span>
+                {/if}
+                {#if stats.changed > 0}
+                  <span class="stat-pill is-changed">{stats.changed} changed</span>
+                {/if}
+              {/if}
+            </div>
+          {/if}
           <div class="stage-card-bottom">
             <span class="stage-meta mono tabular">{stageCachedLabel(item.id)}</span>
             <div class="stage-card-actions">
@@ -731,8 +835,10 @@ async function stopRun(): Promise<void> {
                 type="button"
                 class="stage-mini-btn primary"
                 onclick={() => startRun([item.id])}
-                disabled={starting || isRunning}
-                title="Run only {item.label}"
+                disabled={starting || isRunning || (item.editable && !hasStageFilter)}
+                title={filterAll
+                  ? `Force re-run all items in ${item.label}`
+                  : `Run matching items in ${item.label}`}
               >
                 Run
               </button>
@@ -1089,8 +1195,90 @@ async function stopRun(): Promise<void> {
   .stage-header-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
+  }
+
+  .stage-filter-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 4px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .stage-filter-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .stage-filter-opt.dimmed {
+    opacity: 0.45;
+  }
+
+  .filter-count {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--ink-muted);
+  }
+
+  .filter-count.is-error {
+    color: var(--danger);
+    border-color: var(--danger-border, rgba(220, 38, 38, 0.35));
+  }
+
+  .filter-count.is-changed {
+    color: var(--warning);
+    border-color: var(--warning-border, rgba(217, 119, 6, 0.35));
+  }
+
+  .stage-stats-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .stat-pill {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--ink-muted);
+  }
+
+  .stat-pill.is-done {
+    color: var(--success);
+    border-color: var(--success-border);
+    background: var(--success-soft);
+  }
+
+  .stat-pill.is-missing {
+    color: var(--ink-secondary);
+  }
+
+  .stat-pill.is-error {
+    color: var(--danger);
+    border-color: var(--danger-border, rgba(220, 38, 38, 0.35));
+  }
+
+  .stat-pill.is-changed {
+    color: var(--warning);
+    border-color: var(--warning-border, rgba(217, 119, 6, 0.35));
   }
 
   .stage-grid {

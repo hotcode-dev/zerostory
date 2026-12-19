@@ -722,6 +722,12 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           cleanCache?: boolean;
           preserveCheckpoints?: boolean;
           stages?: string[];
+          stageRunFilter?: {
+            missing?: boolean;
+            error?: boolean;
+            changed?: boolean;
+            all?: boolean;
+          };
           skipPlaywright?: boolean;
           skipTranslation?: boolean;
         };
@@ -762,6 +768,16 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           cleanCache: Boolean(body.cleanCache),
           preserveCheckpoints: Boolean(body.preserveCheckpoints),
           stages: validatedStages,
+          ...(body.stageRunFilter
+            ? {
+                stageRunFilter: {
+                  missing: Boolean(body.stageRunFilter.missing),
+                  error: Boolean(body.stageRunFilter.error),
+                  changed: Boolean(body.stageRunFilter.changed),
+                  all: Boolean(body.stageRunFilter.all),
+                },
+              }
+            : {}),
           skipPlaywright: body.skipPlaywright ?? ctx.skipPlaywrightDefault ?? false,
           monteCarloRunsPerStrategy: ctx.monteCarloRunsPerStrategy ?? 200,
           signal: controller.signal,

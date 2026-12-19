@@ -8,7 +8,12 @@ import {
   WorldRecipeSchema,
 } from "@zerostory/schema";
 import { readZerostoryEnv } from "./env-store.ts";
-import { type ForgeStage, isForgeStage, runForgePipeline } from "./pipeline.ts";
+import {
+  type ForgeStage,
+  type StageRunFilter,
+  isForgeStage,
+  runForgePipeline,
+} from "./pipeline.ts";
 import {
   isEditableStage,
   listStageArtifacts,
@@ -33,6 +38,7 @@ async function main(): Promise<void> {
   let recipePath = "";
   let cleanCache = false;
   let preserveCheckpoints = false;
+  let stageRunFilter: StageRunFilter | undefined;
   let skipPlaywright = false;
   let skipTranslation = false;
   let stages: ForgeStage[] | undefined;
@@ -43,8 +49,10 @@ async function main(): Promise<void> {
   let inputArg: string | undefined;
   let cliBaseUrl: string | undefined;
   let cliModel: string | undefined;
+  let cliMaxContext: number | undefined;
   let cliTranslationBaseUrl: string | undefined;
   let cliTranslationModel: string | undefined;
+  let cliTranslationMaxContext: number | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -54,6 +62,27 @@ async function main(): Promise<void> {
       cleanCache = true;
     } else if (arg === "--preserve-checkpoints") {
       preserveCheckpoints = true;
+    } else if (arg === "--incremental") {
+      stageRunFilter = { missing: true, error: true, changed: true };
+    } else if (arg === "--only" && args[i + 1]) {
+      const parts = (args[++i] as string)
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      const next: StageRunFilter = {};
+      for (const p of parts) {
+        if (p === "missing" || p === "unfinished") next.missing = true;
+        else if (p === "error" || p === "errors") next.error = true;
+        else if (p === "changed") next.changed = true;
+        else if (p === "all") next.all = true;
+        else {
+          console.error(
+            `Invalid --only value "${p}". Expected comma-separated: missing, error, changed, all`,
+          );
+          process.exit(1);
+        }
+      }
+      stageRunFilter = next;
     } else if (arg === "--skip-playwright") {
       skipPlaywright = true;
     } else if (arg === "--skip-translation") {
@@ -88,16 +117,20 @@ async function main(): Promise<void> {
       cliBaseUrl = args[++i];
     } else if (arg === "--model" && args[i + 1]) {
       cliModel = args[++i];
+    } else if (arg === "--max-context" && args[i + 1]) {
+      cliMaxContext = Number(args[++i]);
     } else if (arg === "--translation-base-url" && args[i + 1]) {
       cliTranslationBaseUrl = args[++i];
     } else if (arg === "--translation-model" && args[i + 1]) {
       cliTranslationModel = args[++i];
+    } else if (arg === "--translation-max-context" && args[i + 1]) {
+      cliTranslationMaxContext = Number(args[++i]);
     }
   }
 
   if (!recipePath || !existsSync(recipePath)) {
     console.error(
-      "Usage: bun run forge --world <recipe.json> [--stages stage1,stage3,...] [--preserve-checkpoints] [--clean-cache] [--skip-playwright] [--skip-translation] [--list-stages] [--get-stage <stage> [--item <id>]] [--set-stage <stage> --input <file.json> [--item <id>]] [--base-url <url>] [--model <model>] [--translation-base-url <url>] [--translation-model <model>]",
+      "Usage: bun run forge --world <recipe.json> [--stages stage1,stage3,...] [--only missing,error,changed|all] [--incremental] [--preserve-checkpoints] [--clean-cache] [--skip-playwright] [--skip-translation] [--list-stages] [--get-stage <stage> [--item <id>]] [--set-stage <stage> --input <file.json> [--item <id>]] [--base-url <url>] [--model <model>] [--translation-base-url <url>] [--translation-model <model>]",
     );
     process.exit(1);
   }
@@ -146,6 +179,13 @@ async function main(): Promise<void> {
   const saved = loadSavedProviderSettings(process.cwd());
   const savedEnv = readZerostoryEnv(process.cwd());
 
+  const resolvedMaxContext =
+    cliMaxContext ??
+    (process.env.ZEROSTORY_MAX_CONTEXT_TOKENS
+      ? Number(process.env.ZEROSTORY_MAX_CONTEXT_TOKENS)
+      : undefined) ??
+    saved.maxContextTokens;
+
   // Precedence: CLI flags > env vars > .zerostory/settings.json > defaults
   const provider = ProviderConfigSchema.parse({
     baseUrl:
@@ -155,6 +195,7 @@ async function main(): Promise<void> {
     extraBody: saved.extraBody,
     timeoutMs: saved.timeoutMs ?? 120_000,
     maxCalls: saved.maxCalls,
+    maxContextTokens: resolvedMaxContext,
   });
 
   const resolvedTranslationBaseUrl =
@@ -165,6 +206,13 @@ async function main(): Promise<void> {
     cliTranslationModel ??
     process.env.ZEROSTORY_TRANSLATION_MODEL ??
     saved.translationProvider?.model;
+  const resolvedTranslationMaxContext =
+    cliTranslationMaxContext ??
+    (process.env.ZEROSTORY_TRANSLATION_MAX_CONTEXT_TOKENS
+      ? Number(process.env.ZEROSTORY_TRANSLATION_MAX_CONTEXT_TOKENS)
+      : undefined) ??
+    saved.translationProvider?.maxContextTokens ??
+    provider.maxContextTokens;
 
   let translationProvider: ProviderConfig | undefined;
   if (resolvedTranslationBaseUrl || resolvedTranslationModel) {
@@ -176,6 +224,7 @@ async function main(): Promise<void> {
       extraBody: saved.translationProvider?.extraBody,
       timeoutMs: saved.translationProvider?.timeoutMs ?? provider.timeoutMs,
       maxCalls: saved.translationProvider?.maxCalls,
+      maxContextTokens: resolvedTranslationMaxContext,
     });
   }
 
@@ -196,6 +245,7 @@ async function main(): Promise<void> {
     cleanCache,
     preserveCheckpoints,
     stages,
+    stageRunFilter,
     skipPlaywright,
     onEvent: (ev) => {
       if (ev.type === "stage_start") console.log(`[forge] starting ${ev.stage}`);

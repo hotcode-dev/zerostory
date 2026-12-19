@@ -18,6 +18,7 @@ export interface TranslateChunkOptions {
   exemplars: ReadonlyArray<string>;
   chunkId: string;
   batchSize?: number;
+  maxContextTokens?: number;
   maxRetries?: number;
   enableProseTokens?: boolean;
   onMetrics?: (
@@ -31,18 +32,76 @@ export interface TranslateChunkOptions {
 
 const TranslationBatchSchema = z.record(z.string(), z.string());
 
+function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 3);
+}
+
+function buildTranslationBatches(
+  sourceEn: LocaleChunk,
+  targetLocale: string,
+  exemplars: ReadonlyArray<string>,
+  enableProseTokens: boolean,
+  batchSize?: number,
+  maxContextTokens?: number,
+): Array<{ id: string; keys: string[] }> {
+  const keys = Object.keys(sourceEn);
+  if (keys.length === 0) return [];
+
+  if (batchSize !== undefined || !maxContextTokens) {
+    const fixed = batchSize ?? 25;
+    const batches: Array<{ id: string; keys: string[] }> = [];
+    for (let i = 0; i < keys.length; i += fixed) {
+      batches.push({ id: String(i), keys: keys.slice(i, i + fixed) });
+    }
+    return batches;
+  }
+
+  // Reserve 25% safety headroom and account for non-Latin output (~2.5x input tokens)
+  const basePromptTokens = estimateTokens(
+    JSON.stringify(buildStage5Messages({}, targetLocale, exemplars, undefined, enableProseTokens)),
+  );
+  const usableBudget = Math.max(512, Math.floor(maxContextTokens * 0.75) - basePromptTokens);
+
+  const batches: Array<{ id: string; keys: string[] }> = [];
+  let current: string[] = [];
+  let currentTokens = 0;
+  let startIdx = 0;
+
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i] as string;
+    const val = sourceEn[key] ?? "";
+    const inputTokens = estimateTokens(JSON.stringify({ [key]: val }));
+    const totalKeyTokens = inputTokens + Math.ceil(inputTokens * 2.5);
+
+    if (current.length > 0 && currentTokens + totalKeyTokens > usableBudget) {
+      batches.push({ id: String(startIdx), keys: current });
+      current = [key];
+      currentTokens = totalKeyTokens;
+      startIdx = i;
+    } else {
+      current.push(key);
+      currentTokens += totalKeyTokens;
+    }
+  }
+  if (current.length > 0) {
+    batches.push({ id: String(startIdx), keys: current });
+  }
+  return batches;
+}
+
 export async function translateLocaleChunk(options: TranslateChunkOptions): Promise<LocaleChunk> {
   const { llm, sourceEn, targetLocale, exemplars, chunkId } = options;
-  const batchSize = options.batchSize ?? 25;
   const maxRetries = options.maxRetries ?? 3;
 
-  const keys = Object.keys(sourceEn);
   const translated: LocaleChunk = {};
-
-  const queue: Array<{ id: string; keys: string[] }> = [];
-  for (let i = 0; i < keys.length; i += batchSize) {
-    queue.push({ id: String(i), keys: keys.slice(i, i + batchSize) });
-  }
+  const queue = buildTranslationBatches(
+    sourceEn,
+    targetLocale,
+    exemplars,
+    Boolean(options.enableProseTokens),
+    options.batchSize,
+    options.maxContextTokens,
+  );
 
   while (queue.length > 0) {
     const batch = queue.shift() as { id: string; keys: string[] };

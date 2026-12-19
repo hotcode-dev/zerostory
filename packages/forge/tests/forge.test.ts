@@ -233,6 +233,32 @@ describe("@zerostory/forge", () => {
     expect(recent.length).toBe(2);
     expect(recent[0]?.body.response_format).toEqual({ type: "json_object" });
     expect(recent[0]?.body.chat_template_kwargs).toEqual({ enable_thinking: false });
+
+    // Large maxContextTokens packs all 30 keys into a single LLM call
+    const bigCtxStart = mockServer.requests.length;
+    const translatedBigCtx = await translateLocaleChunk({
+      llm,
+      sourceEn: bigLocale,
+      targetLocale: "th",
+      exemplars: ["ตัวอย่างภาษาไทย"],
+      chunkId: "day-1",
+      maxContextTokens: 32_768,
+    });
+    expect(Object.keys(translatedBigCtx).length).toBe(30);
+    expect(mockServer.requests.length - bigCtxStart).toBe(1);
+
+    // Small maxContextTokens splits the 30 keys into multiple batches
+    const smallCtxStart = mockServer.requests.length;
+    const translatedSmallCtx = await translateLocaleChunk({
+      llm,
+      sourceEn: bigLocale,
+      targetLocale: "th",
+      exemplars: ["ตัวอย่างภาษาไทย"],
+      chunkId: "day-1",
+      maxContextTokens: 1_500,
+    });
+    expect(Object.keys(translatedSmallCtx).length).toBe(30);
+    expect(mockServer.requests.length - smallCtxStart).toBeGreaterThan(1);
   });
 
   test("exporter fails fast when shellDir is missing", () => {
@@ -1481,6 +1507,114 @@ describe("@zerostory/forge", () => {
         ),
       ) as Record<string, string>;
       expect(exportedChunkEn[s2Data.storylet.titleKey]).toBe(editedTitle);
+
+      // 4. Incremental stage2 run skips all cached unchanged items (0 LLM calls)
+      const reqsBeforeIncUnchanged = mockServer.requests.length;
+      await runForgePipeline({
+        recipe: base,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage2"],
+        stageRunFilter: { missing: true, error: true, changed: true },
+      });
+      expect(mockServer.requests.length).toBe(reqsBeforeIncUnchanged);
+
+      // 5. Inspect changed stats & verify { missing: true } skips changed items while { changed: true } runs them
+      const changedRecipe = {
+        ...base,
+        enExemplars: ["A fresh voice exemplar that changes stage2 hashes."],
+      };
+      const changedProgress = inspectForgeProgress({
+        recipe: changedRecipe,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(changedProgress.stageStats.stage2.changed).toBe(summary.stage2.items.length - 1);
+      expect(changedProgress.stageStats.stage2.done).toBe(1); // manual override preserved
+      expect(changedProgress.stageStats.stage2.missing).toBe(0);
+      expect(changedProgress.stageStats.stage2.error).toBe(0);
+
+      const reqsBeforeMissingOnly = mockServer.requests.length;
+      await runForgePipeline({
+        recipe: changedRecipe,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage2"],
+        stageRunFilter: { missing: true },
+      });
+      expect(mockServer.requests.length).toBe(reqsBeforeMissingOnly);
+
+      const reqsBeforeChangedOnly = mockServer.requests.length;
+      await runForgePipeline({
+        recipe: changedRecipe,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage2"],
+        stageRunFilter: { changed: true },
+      });
+      const incChangedCalls = mockServer.requests.length - reqsBeforeChangedOnly;
+      expect(incChangedCalls).toBe(summary.stage2.items.length - 1);
+
+      // 6. Error tracking: record an error on one storylet, verify error count and { error: true } runs only that 1 item
+      const secondStoryletId = summary.stage2.items[1] as string;
+      const store = new CheckpointStore(base.slug, cacheRoot);
+      store.recordError("stage2", "Simulated validation failure", secondStoryletId);
+      const errorProgress = inspectForgeProgress({
+        recipe: changedRecipe,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(errorProgress.stageStats.stage2.error).toBe(1);
+
+      const reqsBeforeErrorOnly = mockServer.requests.length;
+      await runForgePipeline({
+        recipe: changedRecipe,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage2"],
+        stageRunFilter: { error: true },
+      });
+      expect(mockServer.requests.length - reqsBeforeErrorOnly).toBe(1);
+      const afterErrorProgress = inspectForgeProgress({
+        recipe: changedRecipe,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(afterErrorProgress.stageStats.stage2.error).toBe(0);
+
+      // 7. Force all stage2 run re-runs every outline item
+      const reqsBeforeForce = mockServer.requests.length;
+      await runForgePipeline({
+        recipe: base,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage2"],
+        stageRunFilter: { all: true },
+      });
+      expect(mockServer.requests.length - reqsBeforeForce).toBeGreaterThan(incChangedCalls);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

@@ -33,6 +33,12 @@ export interface CheckpointIndex {
     stage3?: Record<string, boolean>;
     stage5?: Record<string, boolean>;
   };
+  errors?: {
+    stage1?: string;
+    stage2?: Record<string, string>;
+    stage3?: Record<string, string>;
+    stage5?: Record<string, string>;
+  };
 }
 
 function sha256(value: unknown): string {
@@ -228,6 +234,9 @@ export class CheckpointStore {
           index.overrides.stage1 = undefined;
         }
       }
+      if (stage === "stage1" && index.errors?.stage1 !== undefined) {
+        index.errors.stage1 = undefined;
+      }
     } else if (itemKey) {
       index[stage] = { ...(index[stage] ?? {}), [itemKey]: hash };
       if (override !== undefined) {
@@ -239,6 +248,11 @@ export class CheckpointStore {
           delete map[itemKey];
         }
         index.overrides[stage] = map;
+      }
+      if (index.errors?.[stage]?.[itemKey] !== undefined) {
+        const errMap = { ...index.errors[stage] };
+        delete errMap[itemKey];
+        index.errors[stage] = errMap;
       }
     }
     this.writeIndex(index);
@@ -284,6 +298,27 @@ export class CheckpointStore {
     }
     if (!itemKey) return false;
     return Boolean(index.overrides?.[stage]?.[itemKey]);
+  }
+
+  hasError(stage: EditableStage, itemKey?: string): boolean {
+    const index = this.readIndex();
+    if (stage === "stage1") {
+      return Boolean(index.errors?.stage1);
+    }
+    if (!itemKey) return false;
+    return Boolean(index.errors?.[stage]?.[itemKey]);
+  }
+
+  recordError(stage: EditableStage, message: string, itemKey?: string): void {
+    const index = this.readIndex();
+    index.errors = index.errors ?? {};
+    const clipped = message.slice(0, 500);
+    if (stage === "stage1") {
+      index.errors.stage1 = clipped;
+    } else if (itemKey) {
+      index.errors[stage] = { ...(index.errors[stage] ?? {}), [itemKey]: clipped };
+    }
+    this.writeIndex(index);
   }
 
   readWithFallback<T>(

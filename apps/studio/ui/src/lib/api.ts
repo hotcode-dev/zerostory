@@ -10,6 +10,21 @@ export interface ProjectSummary {
 export type ForgeStage = "stage1" | "stage2" | "stage3" | "stage4" | "stage5" | "stage6";
 export type EditableStage = "stage1" | "stage2" | "stage3" | "stage5";
 
+export interface StageProgressStats {
+  total: number;
+  done: number;
+  missing: number;
+  error: number;
+  changed: number;
+}
+
+export interface StageRunFilter {
+  missing?: boolean;
+  error?: boolean;
+  changed?: boolean;
+  all?: boolean;
+}
+
 export interface ForgeCheckpointProgress {
   hasCheckpoint: boolean;
   hasLatestCheckpoint: boolean;
@@ -21,6 +36,12 @@ export interface ForgeCheckpointProgress {
   stage3Total: number;
   stage5Done: number;
   stage5Total: number;
+  stageStats: {
+    stage1: StageProgressStats;
+    stage2: StageProgressStats;
+    stage3: StageProgressStats;
+    stage5: StageProgressStats;
+  };
   nextStage: ForgeStage;
 }
 
@@ -180,6 +201,7 @@ export const studioApi = {
       cleanCache?: boolean;
       preserveCheckpoints?: boolean;
       stages?: ForgeStage[];
+      stageRunFilter?: StageRunFilter;
       skipPlaywright?: boolean;
       skipTranslation?: boolean;
     },

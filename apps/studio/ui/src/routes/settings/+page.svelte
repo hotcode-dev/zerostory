@@ -15,6 +15,7 @@ let structuredOutputMode = $state<"json_schema" | "json_object">("json_schema");
 let extraBodyText = $state("");
 let timeoutMs = $state(120000);
 let maxCalls = $state<number | undefined>(undefined);
+let maxContextTokens = $state<number | undefined>(undefined);
 let hasApiKey = $state(false);
 let apiKeySource = $state<"saved" | "env" | "none">("none");
 
@@ -24,6 +25,7 @@ let trBaseUrl = $state("http://127.0.0.1:8001/v1");
 let trModel = $state("openthaigpt-2.0-27b");
 let trStructuredOutputMode = $state<"json_schema" | "json_object">("json_object");
 let trTimeoutMs = $state(120000);
+let trMaxContextTokens = $state<number | undefined>(undefined);
 let trApiKeyInput = $state("");
 let showTrApiKey = $state(false);
 let editingTrApiKey = $state(false);
@@ -72,6 +74,7 @@ function buildConfigFromForm() {
     extraBody,
     timeoutMs: Number(timeoutMs),
     maxCalls: maxCalls ? Number(maxCalls) : undefined,
+    maxContextTokens: maxContextTokens ? Number(maxContextTokens) : undefined,
     ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
     ...(useTranslationProvider
       ? {
@@ -80,6 +83,7 @@ function buildConfigFromForm() {
             model: trModel.trim(),
             structuredOutputMode: trStructuredOutputMode,
             timeoutMs: Number(trTimeoutMs),
+            maxContextTokens: trMaxContextTokens ? Number(trMaxContextTokens) : undefined,
           },
           ...(trApiKeyInput.trim() ? { translationApiKey: trApiKeyInput.trim() } : {}),
         }
@@ -169,6 +173,7 @@ onMount(async () => {
     extraBodyText = res.config.extraBody ? JSON.stringify(res.config.extraBody, null, 2) : "";
     timeoutMs = res.config.timeoutMs;
     maxCalls = res.config.maxCalls;
+    maxContextTokens = res.config.maxContextTokens;
     hasApiKey = res.hasApiKey;
     apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
     hasTranslationApiKey = Boolean(res.hasTranslationApiKey);
@@ -179,6 +184,7 @@ onMount(async () => {
       trModel = res.config.translationProvider.model;
       trStructuredOutputMode = res.config.translationProvider.structuredOutputMode;
       trTimeoutMs = res.config.translationProvider.timeoutMs;
+      trMaxContextTokens = res.config.translationProvider.maxContextTokens;
     }
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
@@ -542,21 +548,41 @@ const keyBadgeLabel = $derived(
               </div>
             </div>
 
-            <div class="field">
-              <label class="field-label" for="provider-max-calls">
-                Max Calls Circuit Breaker (optional)
-              </label>
-              <input
-                id="provider-max-calls"
-                class="input mono tabular"
-                type="number"
-                min="1"
-                placeholder="Unlimited"
-                bind:value={maxCalls}
-              />
-              <span class="field-hint">
-                Stops a Forge run automatically if total LLM requests exceed this limit.
-              </span>
+            <div class="field-row">
+              <div class="field">
+                <label class="field-label" for="provider-max-context">
+                  Max Context Size (tokens, optional)
+                </label>
+                <input
+                  id="provider-max-context"
+                  class="input mono tabular"
+                  type="number"
+                  min="1024"
+                  step="1024"
+                  placeholder="Default (25 keys/batch) — e.g. 32768"
+                  bind:value={maxContextTokens}
+                />
+                <span class="field-hint">
+                  Packs translation batches up to this context size to reduce LLM calls.
+                </span>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="provider-max-calls">
+                  Max Calls Circuit Breaker (optional)
+                </label>
+                <input
+                  id="provider-max-calls"
+                  class="input mono tabular"
+                  type="number"
+                  min="1"
+                  placeholder="Unlimited"
+                  bind:value={maxCalls}
+                />
+                <span class="field-hint">
+                  Stops a Forge run automatically if total LLM requests exceed this limit.
+                </span>
+              </div>
             </div>
 
             <div class="field">
@@ -629,6 +655,25 @@ const keyBadgeLabel = $derived(
                     required
                   />
                 </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="tr-max-context">
+                  Translation Max Context Size (tokens, optional)
+                </label>
+                <input
+                  id="tr-max-context"
+                  class="input mono tabular"
+                  type="number"
+                  min="1024"
+                  step="1024"
+                  placeholder="Default (25 keys/batch) — e.g. 32768"
+                  bind:value={trMaxContextTokens}
+                />
+                <span class="field-hint">
+                  Packs Stage 5 translation batches up to this model's context limit to reduce LLM
+                  calls.
+                </span>
               </div>
 
               <div class="field">

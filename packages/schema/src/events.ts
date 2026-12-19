@@ -108,6 +108,7 @@ export const ProviderConfigSchema = z.object({
   extraBody: z.record(z.string(), z.unknown()).optional(),
   timeoutMs: z.number().int().positive().default(120_000),
   maxCalls: z.number().int().positive().optional(),
+  maxContextTokens: z.number().int().min(1024).optional(),
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
