@@ -736,6 +736,16 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (subPath.startsWith("preview/") && req.method === "GET") {
         const distDir = resolve(worldDir, "dist");
         const rel = subPath.slice("preview/".length) || "index.html";
+        // Serve the live web shell so preview reflects the latest `bun run build:web`
+        // without re-exporting the world (dist/ holds an export-time snapshot).
+        if (rel === "app.js" || rel === "app.css") {
+          const liveShell = join(ctx.shellDir, rel);
+          if (existsSync(liveShell)) {
+            return new Response(Bun.file(liveShell), {
+              headers: { "Content-Type": getMimeType(liveShell), "Cache-Control": "no-store" },
+            });
+          }
+        }
         const target = resolve(distDir, normalize(rel).replace(/^(\.\.[/\\])+/, ""));
         if (!target.startsWith(distDir) || !existsSync(target)) {
           return new Response("Preview asset not found", { status: 404 });
