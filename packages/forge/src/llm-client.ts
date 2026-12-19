@@ -290,15 +290,30 @@ export class LlmClient {
     this.callCount++;
 
     const wantStream = Boolean(options?.onDelta);
+    const extra = this.config.extraBody ?? {};
     const payload: Record<string, unknown> = {
       model: this.config.model,
       messages,
       temperature: 0.7,
-      ...(this.config.extraBody ?? {}),
+      ...extra,
       ...(wantStream ? { stream: true } : {}),
     };
     if (responseFormat) {
       payload.response_format = responseFormat;
+    }
+    if (
+      this.config.maxContextTokens &&
+      payload.max_tokens === undefined &&
+      payload.max_completion_tokens === undefined
+    ) {
+      const promptChars =
+        messages.reduce((sum, m) => sum + m.content.length, 0) +
+        (responseFormat ? JSON.stringify(responseFormat).length : 0);
+      const estimatedInputTokens = Math.ceil(promptChars / 3) + 256;
+      const availableOutput = this.config.maxContextTokens - estimatedInputTokens;
+      if (availableOutput >= 512) {
+        payload.max_tokens = Math.floor(availableOutput * 0.9);
+      }
     }
 
     const start = performance.now();

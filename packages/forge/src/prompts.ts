@@ -93,13 +93,15 @@ export function buildStage2Prefix(
     "You are ZeroStory Forge Stage 2. Expand a single QBN storylet and its English locale strings.",
     "Rules:",
     "1. Use ONLY stats, axes, flags, items, and bgTagIds declared in WORLD_BIBLE.",
-    "2. Include at least 1 unconditional action (no condition field).",
+    '2. At least one action MUST omit the "condition" field completely (an unconditional fallback choice; do NOT put a condition on every action).',
     "3. Keep titles <= 60 chars, bodies <= 320 chars, button labels <= 48 chars.",
     "4. Match the voice and pacing of EN_EXEMPLARS.",
+    "5. Include meaningful stat_delta (and axis_delta when relevant) trade-offs across actions — including real risk/damage (e.g. -15 to -35 on 0-100 stats) on risky choices so failure/death endings are genuinely reachable, alongside safer or recovery choices.",
+    '6. Every titleKey, bodyKey, action labelKey, action outcomeTextKey, and add_milestone milestoneKey MUST exist in enStrings (never prefix keys with "en.").',
   ];
   if (enableProseTokens) {
     rules.push(
-      "5. You may optionally use {{persona.name}}, {{persona.city}}, and {{persona.country}} ONLY in storylet body (*.body) prose using gender-neutral 2nd-person phrasing. NEVER use {{persona.*}} in titles (*.title), button labels (*.label), outcome text (*.outcome), or ending epilogues.",
+      "7. You may optionally use {{persona.name}}, {{persona.city}}, and {{persona.country}} ONLY in storylet body (*.body) prose using gender-neutral 2nd-person phrasing. NEVER use {{persona.*}} in titles (*.title), button labels (*.label), outcome text (*.outcome), or ending epilogues.",
     );
   }
   rules.push(
@@ -121,6 +123,7 @@ export function buildStage2UserMessage(
   const lines = [
     "Expand this storylet outline item into a full Storylet + English strings:",
     JSON.stringify(outlineItem),
+    'REQUIRED: At least one action in storylet.actions MUST omit the "condition" field completely (an unconditional fallback choice).',
   ];
   if (negativeConstraint) {
     lines.push(

@@ -36,6 +36,8 @@ import {
   runForgePipeline,
   sanitizeSvg,
   translateLocaleChunk,
+  validateStage1BgTags,
+  validateStoryletLocaleKeys,
   writeStageArtifact,
 } from "../src/index.ts";
 import { type MockLlmServerHandle, startMockLlmServer } from "./mock-llm.ts";
@@ -1800,5 +1802,106 @@ describe("@zerostory/forge", () => {
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  test("validateStage1BgTags and validateStoryletLocaleKeys catch undeclared bgTags and missing locale/milestone keys", () => {
+    const bgTagErrors = validateStage1BgTags({
+      stats: ["health"],
+      axes: [],
+      flags: [],
+      items: [],
+      phases: [1],
+      bgTags: [{ id: "beach_day", brief: "Sunny beach" }],
+      endings: [
+        {
+          id: "ending_fallen",
+          priority: 100,
+          category: "death",
+          trigger: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: 0 },
+          titleKey: "ending.fallen.title",
+          epilogueKey: "ending.fallen.epilogue",
+          bgTag: "hallway_dark",
+        },
+      ],
+      archetypes: [],
+      outline: [
+        {
+          id: "s1",
+          chunkId: "night_1",
+          bgTag: "missing_bg",
+          isBeatCheckpoint: false,
+          premise: "Test",
+          producesFlags: [],
+          requiresFlags: [],
+        },
+      ],
+    });
+    expect(bgTagErrors.length).toBe(2);
+    expect(bgTagErrors[0]).toContain("hallway_dark");
+    expect(bgTagErrors[1]).toContain("missing_bg");
+
+    const localeDiags = validateStoryletLocaleKeys(
+      {
+        id: "t1",
+        chunkId: "night_1",
+        titleKey: "en.t1.title",
+        bodyKey: "t1.body",
+        bgTag: "beach_day",
+        isBeatCheckpoint: true,
+        priority: 10,
+        weight: 10,
+        cooldownTurns: 0,
+        repeatable: false,
+        actions: [
+          {
+            id: "a1",
+            labelKey: "t1.a1.label",
+            outcomeTextKey: "t1.a1.outcome",
+            timeCost: 1,
+            effects: [{ op: "add_milestone", milestoneKey: "survived_night_one" }],
+          },
+        ],
+      },
+      {
+        "t1.body": "Body text",
+        "t1.a1.label": "Wait",
+        "t1.a1.outcome": "You wait.",
+      },
+      {},
+    );
+    expect(localeDiags.map((d) => d.message)).toEqual([
+      expect.stringContaining("en.t1.title"),
+      expect.stringContaining("survived_night_one"),
+    ]);
+  });
+
+  test("LlmClient derives max_tokens from maxContextTokens while respecting explicit extraBody.max_tokens", async () => {
+    const reqStart = mockServer.requests.length;
+    const autoClient = new LlmClient({
+      config: {
+        baseUrl: mockServer.baseUrl,
+        model: "mock-qwen4-35b",
+        structuredOutputMode: "json_schema",
+        timeoutMs: 10_000,
+        maxContextTokens: 55296,
+      },
+    });
+    await autoClient.completeText([{ role: "user", content: "Ping" }]);
+    const autoMaxTokens = mockServer.requests[reqStart]?.body.max_tokens as number;
+    expect(autoMaxTokens).toBeGreaterThan(40_000);
+    expect(autoMaxTokens).toBeLessThan(55296);
+
+    const overrideClient = new LlmClient({
+      config: {
+        baseUrl: mockServer.baseUrl,
+        model: "mock-qwen4-35b",
+        structuredOutputMode: "json_schema",
+        timeoutMs: 10_000,
+        maxContextTokens: 55296,
+        extraBody: { max_tokens: 4096 },
+      },
+    });
+    await overrideClient.completeText([{ role: "user", content: "Ping" }]);
+    expect(mockServer.requests[reqStart + 1]?.body.max_tokens).toBe(4096);
   });
 });
