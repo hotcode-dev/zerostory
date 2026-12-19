@@ -17,36 +17,306 @@ const MAX_SAMPLE_ATTEMPTS = 64;
 
 type FakerLocaleKey = keyof typeof allFakers;
 
+interface CityEntry {
+  en: string;
+  th: string;
+}
+
 interface CountryCatalogEntry {
   fakerLocale: FakerLocaleKey;
   populationWeight: number;
+  cities: ReadonlyArray<CityEntry>;
 }
 
 const COUNTRY_CATALOG: Record<IdentityCountryCode, CountryCatalogEntry> = {
-  TH: { fakerLocale: "th", populationWeight: 72 },
-  JP: { fakerLocale: "ja", populationWeight: 124 },
-  KR: { fakerLocale: "ko", populationWeight: 52 },
-  CN: { fakerLocale: "zh_CN", populationWeight: 1410 },
-  IN: { fakerLocale: "en_IN", populationWeight: 1440 },
-  ID: { fakerLocale: "id_ID", populationWeight: 280 },
-  VN: { fakerLocale: "vi", populationWeight: 100 },
-  PH: { fakerLocale: "en", populationWeight: 118 },
-  US: { fakerLocale: "en_US", populationWeight: 340 },
-  GB: { fakerLocale: "en_GB", populationWeight: 68 },
-  CA: { fakerLocale: "en_CA", populationWeight: 40 },
-  AU: { fakerLocale: "en_AU", populationWeight: 27 },
-  DE: { fakerLocale: "de", populationWeight: 84 },
-  FR: { fakerLocale: "fr", populationWeight: 68 },
-  IT: { fakerLocale: "it", populationWeight: 59 },
-  ES: { fakerLocale: "es", populationWeight: 48 },
-  BR: { fakerLocale: "pt_BR", populationWeight: 216 },
-  MX: { fakerLocale: "es_MX", populationWeight: 129 },
-  NG: { fakerLocale: "en_NG", populationWeight: 229 },
-  EG: { fakerLocale: "ar", populationWeight: 114 },
-  TR: { fakerLocale: "tr", populationWeight: 86 },
-  PL: { fakerLocale: "pl", populationWeight: 38 },
-  NL: { fakerLocale: "nl", populationWeight: 18 },
-  SE: { fakerLocale: "sv", populationWeight: 11 },
+  TH: {
+    fakerLocale: "th",
+    populationWeight: 72,
+    cities: [
+      { en: "Bangkok", th: "กรุงเทพฯ" },
+      { en: "Chiang Mai", th: "เชียงใหม่" },
+      { en: "Phuket", th: "ภูเก็ต" },
+      { en: "Pattaya", th: "พัทยา" },
+      { en: "Khon Kaen", th: "ขอนแก่น" },
+      { en: "Hat Yai", th: "หาดใหญ่" },
+    ],
+  },
+  JP: {
+    fakerLocale: "ja",
+    populationWeight: 124,
+    cities: [
+      { en: "Tokyo", th: "โตเกียว" },
+      { en: "Osaka", th: "โอซากะ" },
+      { en: "Kyoto", th: "เกียวโต" },
+      { en: "Sapporo", th: "ซัปโปโร" },
+      { en: "Fukuoka", th: "ฟุกุโอกะ" },
+      { en: "Nagoya", th: "นาโกย่า" },
+    ],
+  },
+  KR: {
+    fakerLocale: "ko",
+    populationWeight: 52,
+    cities: [
+      { en: "Seoul", th: "โซล" },
+      { en: "Busan", th: "ปูซาน" },
+      { en: "Incheon", th: "อินชอน" },
+      { en: "Daegu", th: "แทกู" },
+      { en: "Daejeon", th: "แทจอน" },
+      { en: "Jeju", th: "เชจู" },
+    ],
+  },
+  CN: {
+    fakerLocale: "zh_CN",
+    populationWeight: 1410,
+    cities: [
+      { en: "Beijing", th: "ปักกิ่ง" },
+      { en: "Shanghai", th: "เซี่ยงไฮ้" },
+      { en: "Guangzhou", th: "กว่างโจว" },
+      { en: "Shenzhen", th: "เซินเจิ้น" },
+      { en: "Chengdu", th: "เฉิงตู" },
+      { en: "Hangzhou", th: "หางโจว" },
+    ],
+  },
+  IN: {
+    fakerLocale: "en_IN",
+    populationWeight: 1440,
+    cities: [
+      { en: "Mumbai", th: "มุมไบ" },
+      { en: "New Delhi", th: "นิวเดลี" },
+      { en: "Bengaluru", th: "เบงกาลูรู" },
+      { en: "Chennai", th: "เชนไน" },
+      { en: "Kolkata", th: "โกลกาตา" },
+      { en: "Jaipur", th: "ชัยปุระ" },
+    ],
+  },
+  ID: {
+    fakerLocale: "id_ID",
+    populationWeight: 280,
+    cities: [
+      { en: "Jakarta", th: "จาการ์ตา" },
+      { en: "Surabaya", th: "สุราบายา" },
+      { en: "Bandung", th: "บันดุง" },
+      { en: "Medan", th: "เมดาน" },
+      { en: "Denpasar", th: "เดนปาซาร์" },
+      { en: "Yogyakarta", th: "ยอกยาการ์ตา" },
+    ],
+  },
+  VN: {
+    fakerLocale: "vi",
+    populationWeight: 100,
+    cities: [
+      { en: "Hanoi", th: "ฮานอย" },
+      { en: "Ho Chi Minh City", th: "โฮจิมินห์" },
+      { en: "Da Nang", th: "ดานัง" },
+      { en: "Hue", th: "เว้" },
+      { en: "Hai Phong", th: "ไฮฟอง" },
+      { en: "Nha Trang", th: "ญาจาง" },
+    ],
+  },
+  PH: {
+    fakerLocale: "en",
+    populationWeight: 118,
+    cities: [
+      { en: "Manila", th: "มะนิลา" },
+      { en: "Cebu", th: "เซบู" },
+      { en: "Davao", th: "ดาเวา" },
+      { en: "Quezon City", th: "เกซอนซิตี" },
+      { en: "Iloilo", th: "อิโลอิโล" },
+      { en: "Baguio", th: "บาเกียว" },
+    ],
+  },
+  US: {
+    fakerLocale: "en_US",
+    populationWeight: 340,
+    cities: [
+      { en: "New York", th: "นิวยอร์ก" },
+      { en: "Los Angeles", th: "ลอสแอนเจลิส" },
+      { en: "Chicago", th: "ชิคาโก" },
+      { en: "Seattle", th: "ซีแอตเทิล" },
+      { en: "Austin", th: "ออสติน" },
+      { en: "Boston", th: "บอสตัน" },
+    ],
+  },
+  GB: {
+    fakerLocale: "en_GB",
+    populationWeight: 68,
+    cities: [
+      { en: "London", th: "ลอนดอน" },
+      { en: "Manchester", th: "แมนเชสเตอร์" },
+      { en: "Edinburgh", th: "เอดินบะระ" },
+      { en: "Liverpool", th: "ลิเวอร์พูล" },
+      { en: "Bristol", th: "บริสตอล" },
+      { en: "Oxford", th: "ออกซ์ฟอร์ด" },
+    ],
+  },
+  CA: {
+    fakerLocale: "en_CA",
+    populationWeight: 40,
+    cities: [
+      { en: "Toronto", th: "โตรอนโต" },
+      { en: "Vancouver", th: "แวนคูเวอร์" },
+      { en: "Montreal", th: "มอนทรีออล" },
+      { en: "Ottawa", th: "ออตตาวา" },
+      { en: "Calgary", th: "แคลกะรี" },
+      { en: "Halifax", th: "แฮลิแฟกซ์" },
+    ],
+  },
+  AU: {
+    fakerLocale: "en_AU",
+    populationWeight: 27,
+    cities: [
+      { en: "Sydney", th: "ซิดนีย์" },
+      { en: "Melbourne", th: "เมลเบิร์น" },
+      { en: "Brisbane", th: "บริสเบน" },
+      { en: "Perth", th: "เพิร์ท" },
+      { en: "Adelaide", th: "แอดิเลด" },
+      { en: "Hobart", th: "โฮบาร์ต" },
+    ],
+  },
+  DE: {
+    fakerLocale: "de",
+    populationWeight: 84,
+    cities: [
+      { en: "Berlin", th: "เบอร์ลิน" },
+      { en: "Munich", th: "มิวนิก" },
+      { en: "Hamburg", th: "ฮัมบูร์ก" },
+      { en: "Frankfurt", th: "แฟรงก์เฟิร์ต" },
+      { en: "Cologne", th: "โคโลญ" },
+      { en: "Stuttgart", th: "ชตุทท์การ์ท" },
+    ],
+  },
+  FR: {
+    fakerLocale: "fr",
+    populationWeight: 68,
+    cities: [
+      { en: "Paris", th: "ปารีส" },
+      { en: "Lyon", th: "ลียง" },
+      { en: "Marseille", th: "มาร์กเซย" },
+      { en: "Nice", th: "นีซ" },
+      { en: "Bordeaux", th: "บอร์กโดซ์" },
+      { en: "Toulouse", th: "ตูลูส" },
+    ],
+  },
+  IT: {
+    fakerLocale: "it",
+    populationWeight: 59,
+    cities: [
+      { en: "Rome", th: "โรม" },
+      { en: "Milan", th: "มิลาน" },
+      { en: "Venice", th: "เวนิส" },
+      { en: "Florence", th: "ฟลอเรนซ์" },
+      { en: "Naples", th: "เนเปิลส์" },
+      { en: "Turin", th: "ตูริน" },
+    ],
+  },
+  ES: {
+    fakerLocale: "es",
+    populationWeight: 48,
+    cities: [
+      { en: "Madrid", th: "มาดริด" },
+      { en: "Barcelona", th: "บาร์เซโลนา" },
+      { en: "Seville", th: "เซบียา" },
+      { en: "Valencia", th: "บาเลนเซีย" },
+      { en: "Bilbao", th: "บิลเบา" },
+      { en: "Granada", th: "กรานาดา" },
+    ],
+  },
+  BR: {
+    fakerLocale: "pt_BR",
+    populationWeight: 216,
+    cities: [
+      { en: "Sao Paulo", th: "เซาเปาลู" },
+      { en: "Rio de Janeiro", th: "รีโอเดจาเนโร" },
+      { en: "Brasilia", th: "บราซิเลีย" },
+      { en: "Salvador", th: "ซัลวาดอร์" },
+      { en: "Recife", th: "เรซีฟี" },
+      { en: "Curitiba", th: "กูรีชีบา" },
+    ],
+  },
+  MX: {
+    fakerLocale: "es_MX",
+    populationWeight: 129,
+    cities: [
+      { en: "Mexico City", th: "เม็กซิโกซิตี" },
+      { en: "Guadalajara", th: "กัวดาลาฮารา" },
+      { en: "Monterrey", th: "มอนเตร์เรย์" },
+      { en: "Puebla", th: "ปวยบลา" },
+      { en: "Cancun", th: "แคนคูน" },
+      { en: "Oaxaca", th: "โออาซากา" },
+    ],
+  },
+  NG: {
+    fakerLocale: "en_NG",
+    populationWeight: 229,
+    cities: [
+      { en: "Lagos", th: "ลากอส" },
+      { en: "Abuja", th: "อาบูจา" },
+      { en: "Kano", th: "คาโน" },
+      { en: "Ibadan", th: "อิบาดัน" },
+      { en: "Port Harcourt", th: "พอร์ตฮาร์คอร์ต" },
+      { en: "Enugu", th: "เอนูกู" },
+    ],
+  },
+  EG: {
+    fakerLocale: "ar",
+    populationWeight: 114,
+    cities: [
+      { en: "Cairo", th: "ไคโร" },
+      { en: "Alexandria", th: "อเล็กซานเดรีย" },
+      { en: "Giza", th: "กิซา" },
+      { en: "Luxor", th: "ลักซอร์" },
+      { en: "Aswan", th: "อัสวาน" },
+      { en: "Suez", th: "สุเอซ" },
+    ],
+  },
+  TR: {
+    fakerLocale: "tr",
+    populationWeight: 86,
+    cities: [
+      { en: "Istanbul", th: "อิสตันบูล" },
+      { en: "Ankara", th: "อังการา" },
+      { en: "Izmir", th: "อิซมีร์" },
+      { en: "Antalya", th: "อันตัลยา" },
+      { en: "Bursa", th: "บูร์ซา" },
+      { en: "Konya", th: "คอนยา" },
+    ],
+  },
+  PL: {
+    fakerLocale: "pl",
+    populationWeight: 38,
+    cities: [
+      { en: "Warsaw", th: "วอร์ซอ" },
+      { en: "Krakow", th: "กรากุฟ" },
+      { en: "Gdansk", th: "กดัญสก์" },
+      { en: "Wroclaw", th: "วรอตสวัฟ" },
+      { en: "Poznan", th: "พอซนัญ" },
+      { en: "Lodz", th: "วุช" },
+    ],
+  },
+  NL: {
+    fakerLocale: "nl",
+    populationWeight: 18,
+    cities: [
+      { en: "Amsterdam", th: "อัมสเตอร์ดัม" },
+      { en: "Rotterdam", th: "รอตเทอร์ดาม" },
+      { en: "Utrecht", th: "อูเทรคต์" },
+      { en: "The Hague", th: "เฮก" },
+      { en: "Eindhoven", th: "ไอนด์โฮเฟน" },
+      { en: "Groningen", th: "โกรนิงเงิน" },
+    ],
+  },
+  SE: {
+    fakerLocale: "sv",
+    populationWeight: 11,
+    cities: [
+      { en: "Stockholm", th: "สตอกโฮล์ม" },
+      { en: "Gothenburg", th: "กอเทนเบิร์ก" },
+      { en: "Malmo", th: "มัลเมอ" },
+      { en: "Uppsala", th: "อุปซอลา" },
+      { en: "Lund", th: "ลุนด์" },
+      { en: "Umea", th: "อูเมโอ" },
+    ],
+  },
 };
 
 function hashSlugToSeed(input: string): number {
@@ -160,16 +430,12 @@ export function compileIdentityPool(recipe: WorldRecipe): IdentityPool {
     }
 
     const cities: Record<string, string[]> = {};
-    for (let lIdx = 0; lIdx < targetLocales.length; lIdx++) {
-      const locale = targetLocales[lIdx] as string;
-      const localeFaker = resolveFakerForLocale(locale);
-      localeFaker.seed((baseSeed + cIdx * 1301 + lIdx * 3571 + 29) >>> 0);
-      cities[locale] = sampleUniqueCapped(
-        CITIES_PER_COUNTRY,
-        20,
-        () => localeFaker.location.city(),
-        `City ${code}`,
-      );
+    for (const locale of targetLocales) {
+      const baseLang = locale.toLowerCase().split(/[-_]/)[0];
+      cities[locale] = entry.cities.slice(0, CITIES_PER_COUNTRY).map((city) => {
+        const localized = baseLang === "th" ? city.th : city.en;
+        return truncateChars(localized, 20);
+      });
     }
 
     countries.push({

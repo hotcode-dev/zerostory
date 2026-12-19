@@ -4,7 +4,6 @@ import {
   type Fetcher,
   GameSession,
   type SessionView,
-  deriveAvatarSeed,
   getSaveKey,
 } from "@zerostory/engine";
 import type {
@@ -181,12 +180,7 @@ async function boot(): Promise<void> {
   let lastAvatarKey: string | null = null;
   let lastAvatarSvg: string | null = null;
   let lastAvatarDataUri: string | null = null;
-  let charGenOpen = false;
-  let charGenSeed = 0;
-  let charGenMood: AvatarMood = "neutral";
   let lastStatDeltas: Record<string, number> = {};
-
-  const CHAR_GEN_MOODS: AvatarMood[] = ["neutral", "happy", "stressed", "distressed"];
 
   function randomSeed(): number {
     return (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
@@ -334,28 +328,6 @@ async function boot(): Promise<void> {
     }
   }
 
-  function isAtStart(view: SessionView): boolean {
-    return view.state.turn === 1 && Object.keys(view.state.visitedStorylets).length === 0;
-  }
-
-  function canCustomizeCharacter(view: SessionView): boolean {
-    return (
-      avatarAsset?.mode === "vector" &&
-      Boolean(view.avatarState) &&
-      !avatarLoadFailed &&
-      !view.isGameOver &&
-      isAtStart(view)
-    );
-  }
-
-  function openCharGen(view: SessionView): void {
-    if (!canCustomizeCharacter(view)) return;
-    charGenSeed = view.state.seed;
-    charGenMood = view.avatarState?.mood ?? "neutral";
-    charGenOpen = true;
-    render(session.getView());
-  }
-
   function renderTopLedger(view: SessionView, isTh: boolean): HTMLElement {
     const ledger = createEl("header", "top-ledger");
 
@@ -475,17 +447,7 @@ async function boot(): Promise<void> {
     sceneStage.appendChild(stageTop);
 
     if (avatarAsset && view.avatarState && !avatarLoadFailed) {
-      const canCustomize = canCustomizeCharacter(view);
-      const badge = canCustomize
-        ? createEl("button", "avatar-badge")
-        : createEl("div", "avatar-badge avatar-badge-static");
-      if (canCustomize && badge instanceof HTMLButtonElement) {
-        badge.type = "button";
-        badge.dataset.action = "open-char-gen";
-        badge.setAttribute("aria-label", isTh ? "สุ่มตัวละคร" : "Character Generator");
-        badge.title = isTh ? "สุ่มตัวละคร" : "Character Generator";
-        badge.addEventListener("click", () => openCharGen(view));
-      }
+      const badge = createEl("div", "avatar-badge avatar-badge-static");
       const avatarImg = buildAvatarImg(view.avatarState, () => {
         badge.hidden = true;
       });
@@ -654,17 +616,7 @@ async function boot(): Promise<void> {
     hero.appendChild(idCol);
     inner.appendChild(hero);
 
-    if (canCustomizeCharacter(view)) {
-      const customBtn = createEl(
-        "button",
-        "action-btn secondary",
-        isTh ? "ปรับแต่ง / สุ่มหน้าตาตัวละคร" : "Customize / Reroll Character",
-      );
-      customBtn.type = "button";
-      customBtn.dataset.action = "open-char-gen";
-      customBtn.addEventListener("click", () => openCharGen(view));
-      inner.appendChild(customBtn);
-    } else if (!view.isGameOver) {
+    if (!view.isGameOver) {
       const rebornBtn = createEl(
         "button",
         "action-btn secondary",
@@ -880,93 +832,6 @@ async function boot(): Promise<void> {
     fragment.appendChild(viewport);
     fragment.appendChild(renderBottomNav(isTh));
 
-    if (charGenOpen && canCustomizeCharacter(view) && view.avatarState) {
-      const backdrop = createEl("div", "char-gen-backdrop");
-      const modal = createEl("div", "char-gen-modal");
-      modal.setAttribute("role", "dialog");
-      modal.setAttribute("aria-modal", "true");
-      modal.appendChild(
-        createEl("h2", "char-gen-title", isTh ? "สร้างตัวละคร" : "Character Generator"),
-      );
-
-      const previewFrame = createEl("div", "char-gen-preview");
-      if (avatarModule) {
-        try {
-          const previewSvg = avatarModule.renderAvatarSvg({
-            seed: deriveAvatarSeed(charGenSeed),
-            mood: charGenMood,
-            ageStage: view.avatarState.ageStage,
-          });
-          const previewImg = createEl("img", "avatar-img");
-          previewImg.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewSvg)}`;
-          previewImg.alt = "";
-          previewFrame.appendChild(previewImg);
-        } catch (err) {
-          console.error("[zerostory]", { assetKind: "char-gen-preview", err });
-        }
-      }
-      modal.appendChild(previewFrame);
-      modal.appendChild(createEl("div", "char-gen-seed", `Seed #${charGenSeed}`));
-
-      const moodsRow = createEl("div", "char-gen-moods");
-      for (const m of CHAR_GEN_MOODS) {
-        const chip = createEl(
-          "button",
-          m === charGenMood ? "char-gen-chip active" : "char-gen-chip",
-          formatMood(m, isTh),
-        );
-        chip.type = "button";
-        chip.addEventListener("click", () => {
-          charGenMood = m;
-          render(session.getView());
-        });
-        moodsRow.appendChild(chip);
-      }
-      modal.appendChild(moodsRow);
-
-      const actions = createEl("div", "char-gen-actions");
-      const rerollBtn = createEl(
-        "button",
-        "action-btn secondary",
-        isTh ? "สุ่มหน้าใหม่" : "Reroll Character",
-      );
-      rerollBtn.type = "button";
-      rerollBtn.dataset.action = "char-gen-reroll";
-      rerollBtn.addEventListener("click", () => {
-        charGenSeed = randomSeed();
-        render(session.getView());
-      });
-      actions.appendChild(rerollBtn);
-
-      const row = createEl("div", "char-gen-row");
-      const cancelBtn = createEl("button", "action-btn secondary", isTh ? "ยกเลิก" : "Cancel");
-      cancelBtn.type = "button";
-      cancelBtn.dataset.action = "char-gen-cancel";
-      cancelBtn.addEventListener("click", () => {
-        charGenOpen = false;
-        render(session.getView());
-      });
-      row.appendChild(cancelBtn);
-
-      const applyBtn = createEl(
-        "button",
-        "action-btn primary",
-        isTh ? "ใช้ตัวละครนี้" : "Use Character",
-      );
-      applyBtn.type = "button";
-      applyBtn.dataset.action = "char-gen-apply";
-      applyBtn.addEventListener("click", () => {
-        charGenOpen = false;
-        void handleApplySeed(charGenSeed);
-      });
-      row.appendChild(applyBtn);
-      actions.appendChild(row);
-
-      modal.appendChild(actions);
-      backdrop.appendChild(modal);
-      fragment.appendChild(backdrop);
-    }
-
     root.replaceChildren(fragment);
   }
 
@@ -1037,10 +902,6 @@ async function boot(): Promise<void> {
       errorMessage = "Failed to restart session.";
       render(session.getView());
     }
-  }
-
-  async function handleApplySeed(nextSeed: number): Promise<void> {
-    await handleReset(nextSeed);
   }
 
   try {

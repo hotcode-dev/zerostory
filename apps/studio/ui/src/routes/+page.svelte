@@ -67,7 +67,7 @@ onMount(() => {
     <div>
       <h1>Worlds</h1>
       <p class="page-desc">
-        Author WorldRecipe specs, run the Forge &amp; Harness pipeline, and export 9:16 mobile builds.
+        Author WorldRecipe specs, run the Forge &amp; Harness pipeline, and export static mobile &amp; desktop builds.
       </p>
     </div>
     <button

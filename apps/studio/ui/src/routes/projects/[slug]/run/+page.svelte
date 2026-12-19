@@ -604,10 +604,10 @@ async function stopRun(): Promise<void> {
 
   {#if activeStage === "complete"}
     <div class="banner banner-success" role="status">
-      <span>Build complete. Coverage report and 9:16 mobile bundle are ready to inspect.</span>
+      <span>Build complete. Coverage report and playable bundle are ready to inspect.</span>
       <div class="complete-links">
         <a class="btn btn-sm" href="/projects/{slug}/coverage">Inspect Coverage</a>
-        <a class="btn btn-sm btn-primary" href="/projects/{slug}/preview">Open 9:16 Preview</a>
+        <a class="btn btn-sm btn-primary" href="/projects/{slug}/preview">Open Preview</a>
       </div>
     </div>
   {/if}

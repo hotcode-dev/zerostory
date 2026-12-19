@@ -835,6 +835,10 @@ describe("@zerostory/forge", () => {
     const thCountry = poolA.countries.find((c) => c.code === "TH");
     expect(thCountry?.labels.en).toBe("Thailand");
     expect(thCountry?.labels.th).toBe("ไทย");
+    const egCountry = poolA.countries.find((c) => c.code === "EG");
+    expect(egCountry?.cities.en?.[0]).toBe("Cairo");
+    expect(egCountry?.cities.th?.[0]).toBe("ไคโร");
+    expect(egCountry?.cities.th).not.toContain("พัทยา");
     for (const c of poolA.countries) {
       expect(Object.keys(c.names).sort()).toEqual(["en", "th"]);
       for (const list of Object.values(c.names)) {

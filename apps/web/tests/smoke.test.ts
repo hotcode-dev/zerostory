@@ -292,7 +292,7 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
     );
   });
 
-  test("in-game Character Generator modal opens from avatar badge, rerolls seed, and applies character", async () => {
+  test("renders vector avatar badge without character customization and allows Reborn / Restart from Character tab", async () => {
     if (!browser) throw new Error("Browser not launched");
     const distAvatarsDir = resolve(DIST_SHELL_DIR, "../dist-avatars");
     const avatarBundleDir = mkdtempSync(join(tmpdir(), "zerostory-chargen-"));
@@ -339,42 +339,26 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
       await page.goto(`http://127.0.0.1:${localServer.port}/?lang=en&seed=42`, {
         waitUntil: "networkidle",
       });
-      const badgeBtn = page.locator('button[data-action="open-char-gen"]');
-      await badgeBtn.waitFor({ state: "visible", timeout: 5_000 });
-      await page.locator(".avatar-badge img").waitFor({ state: "visible", timeout: 5_000 });
-      await badgeBtn.click();
-
-      await page.locator(".char-gen-modal").waitFor({ state: "visible", timeout: 5_000 });
-      const initialSeedText = await page.locator(".char-gen-seed").textContent();
-      expect(initialSeedText).toBe("Seed #42");
-
-      await page.locator('button[data-action="char-gen-reroll"]').click();
-      const rerolledSeedText = await page.locator(".char-gen-seed").textContent();
-      expect(rerolledSeedText).not.toBe("Seed #42");
-
-      await page.locator('button[data-action="char-gen-apply"]').click();
-      await page.locator(".char-gen-modal").waitFor({ state: "detached", timeout: 5_000 });
-      await page.locator(".avatar-badge img").waitFor({ state: "visible", timeout: 5_000 });
-
-      // Take one choice to advance midgame: character reroll must be disabled midgame
-      await page.locator(".action-btn[data-action-id]").first().click();
       await page
-        .locator(".avatar-badge.avatar-badge-static")
+        .locator(".avatar-badge.avatar-badge-static img")
         .waitFor({ state: "visible", timeout: 5_000 });
       expect(await page.locator('button[data-action="open-char-gen"]').count()).toBe(0);
 
-      // Character tab offers Reborn / Restart instead of reroll midgame
+      // Character tab offers Reborn / Restart and never Customize / Reroll
       await page.locator('button[data-tab="character"]').click();
       await page
         .locator('button[data-action="reborn-restart"]')
         .waitFor({ state: "visible", timeout: 5_000 });
       expect(await page.locator('button[data-action="open-char-gen"]').count()).toBe(0);
+      expect(await page.locator(".dossier-foot").textContent()).toContain("Seed #42");
 
-      // Clicking Reborn / Restart resets to turn 1 where character customization is available again
+      // Clicking Reborn / Restart resets to a new character seed
       await page.locator('button[data-action="reborn-restart"]').click();
       await page
-        .locator('button[data-action="open-char-gen"]')
+        .locator(".avatar-badge.avatar-badge-static img")
         .waitFor({ state: "visible", timeout: 5_000 });
+      await page.locator('button[data-tab="character"]').click();
+      expect(await page.locator(".dossier-foot").textContent()).not.toContain("Seed #42");
       expect(errors).toEqual([]);
     } finally {
       await context.close();
