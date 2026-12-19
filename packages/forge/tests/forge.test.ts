@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import type { PipelineEvent, WorldRecipe } from "@zerostory/schema";
+import type { PipelineEvent, ProviderConfig, WorldRecipe } from "@zerostory/schema";
 import {
   CheckpointStore,
   ForgeAbortedError,
@@ -30,6 +30,7 @@ import {
   loadLocalAvatarPack,
   loadLocalScenePack,
   logStudioChatSession,
+  mergePreservedStage1Bible,
   readStageArtifact,
   renderProceduralVectorScene,
   runForgePipeline,
@@ -1615,6 +1616,187 @@ describe("@zerostory/forge", () => {
         stageRunFilter: { all: true },
       });
       expect(mockServer.requests.length - reqsBeforeForce).toBeGreaterThan(incChangedCalls);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("incremental Stage 1 re-run preserves cached Stage 2 storylets and Stage 3 bgTags", async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-inc-s1-"));
+    const worldDir = join(tmpRoot, "world");
+    const cacheRoot = join(tmpRoot, "cache");
+    const base = makeTestRecipe();
+    const provider: ProviderConfig = {
+      baseUrl: mockServer.baseUrl,
+      model: "mock-qwen4-35b",
+      structuredOutputMode: "json_schema",
+      timeoutMs: 15_000,
+    };
+
+    try {
+      // 1. Run Stages 1-3 to populate Stage 1, Stage 2, and Stage 3 checkpoints
+      await runForgePipeline({
+        recipe: base,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage1", "stage2", "stage3"],
+      });
+
+      const initialProgress = inspectForgeProgress({
+        recipe: base,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(initialProgress.stageStats.stage1.done).toBe(1);
+      expect(initialProgress.stageStats.stage2.done).toBe(10);
+      expect(initialProgress.stageStats.stage3.done).toBe(2);
+
+      // 2. Edit structural recipe fields (targetStorylets 10 -> 12 and themePrompt)
+      const expandedRecipe: WorldRecipe = {
+        ...base,
+        targetStorylets: 12,
+        themePrompt: `${base.themePrompt} Add two new cliffside encounters.`,
+      };
+      const beforeS1Progress = inspectForgeProgress({
+        recipe: expandedRecipe,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(beforeS1Progress.stageStats.stage1.changed).toBe(1);
+
+      // 3. Re-run ONLY Stage 1 with { changed: true }
+      const reqsBeforeS1 = mockServer.requests.length;
+      await runForgePipeline({
+        recipe: expandedRecipe,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage1"],
+        stageRunFilter: { changed: true },
+      });
+
+      // Verify the Stage 1 prompt carried incremental preservation context
+      const s1Req = mockServer.requests[reqsBeforeS1];
+      expect(JSON.stringify(s1Req?.body.response_format)).not.toContain('"propertyNames"');
+      const s1Messages = (s1Req?.body.messages as Array<{ role: string; content: string }>) ?? [];
+      expect(s1Messages[0]?.content).toContain("INCREMENTAL PRESERVATION MODE");
+      expect(s1Messages[1]?.content).toContain('"preservation"');
+      expect(s1Messages[1]?.content).toContain('"lockedOutlineItems"');
+      expect(s1Messages[1]?.content).toContain('"beach_day"');
+      expect(s1Messages[1]?.content).toContain('"jungle_night"');
+
+      // Existing 10 Stage 2 storylets stay done; only the 2 new outline items are missing; Stage 3 stays done
+      const afterS1Progress = inspectForgeProgress({
+        recipe: expandedRecipe,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(afterS1Progress.stageStats.stage1.done).toBe(1);
+      expect(afterS1Progress.stageStats.stage1.changed).toBe(0);
+      expect(afterS1Progress.stageStats.stage2.total).toBe(12);
+      expect(afterS1Progress.stageStats.stage2.done).toBe(10);
+      expect(afterS1Progress.stageStats.stage2.missing).toBe(2);
+      expect(afterS1Progress.stageStats.stage2.changed).toBe(0);
+      expect(afterS1Progress.stageStats.stage3.done).toBe(2);
+
+      // 4. Running Stage 2 with { missing: true } generates ONLY the 2 new storylets
+      const reqsBeforeS2Missing = mockServer.requests.length;
+      await runForgePipeline({
+        recipe: expandedRecipe,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage2"],
+        stageRunFilter: { missing: true },
+      });
+      expect(mockServer.requests.length - reqsBeforeS2Missing).toBe(2);
+
+      // 5. Unit-verify mergePreservedStage1Bible restores locked items/vocab even if LLM drops them
+      const merged = mergePreservedStage1Bible(
+        {
+          stats: ["health", "hydration"],
+          axes: ["cautious_bold"],
+          flags: ["new_flag"],
+          items: ["new_item"],
+          phases: [1, 2],
+          bgTags: [{ id: "cliff_dusk", brief: "Red cliff at dusk" }],
+          endings: [],
+          archetypes: [],
+          outline: [
+            {
+              id: "s_new_1",
+              chunkId: "day-2",
+              bgTag: "cliff_dusk",
+              isBeatCheckpoint: false,
+              premise: "New cliff scene",
+              producesFlags: ["new_flag"],
+              requiresFlags: [],
+            },
+          ],
+        },
+        {
+          lockedOutlineItems: [
+            {
+              id: "s_locked_1",
+              chunkId: "day-1",
+              bgTag: "beach_day",
+              isBeatCheckpoint: true,
+              premise: "Original beach scene",
+              producesFlags: ["signal_lit"],
+              requiresFlags: [],
+            },
+          ],
+          lockedFlags: ["signal_lit"],
+          lockedItems: ["flare_gun"],
+          lockedBgTags: [{ id: "beach_day", brief: "Sunny deserted beach" }],
+        },
+      );
+      expect(merged.flags).toEqual(expect.arrayContaining(["new_flag", "signal_lit"]));
+      expect(merged.items).toEqual(expect.arrayContaining(["new_item", "flare_gun"]));
+      expect(merged.bgTags.map((b) => b.id)).toEqual(
+        expect.arrayContaining(["cliff_dusk", "beach_day"]),
+      );
+      expect(merged.outline.map((o) => o.id)).toEqual(["s_locked_1", "s_new_1"]);
+
+      // 6. If enExemplars ALSO changed when Stage 1 re-runs, Stage 2 items stay `changed` (not falsely marked `done`)
+      const exemplarsAndPromptChanged: WorldRecipe = {
+        ...expandedRecipe,
+        themePrompt: `${expandedRecipe.themePrompt} Shift voice.`,
+        enExemplars: ["A completely new voice exemplar."],
+      };
+      await runForgePipeline({
+        recipe: exemplarsAndPromptChanged,
+        provider,
+        worldDir,
+        cacheRoot,
+        logsRoot: false,
+        shellDir: DIST_SHELL_DIR,
+        skipPlaywright: true,
+        stages: ["stage1"],
+        stageRunFilter: { changed: true },
+      });
+      const afterExemplarProgress = inspectForgeProgress({
+        recipe: exemplarsAndPromptChanged,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(afterExemplarProgress.stageStats.stage1.done).toBe(1);
+      expect(afterExemplarProgress.stageStats.stage2.changed).toBe(12);
+      expect(afterExemplarProgress.stageStats.stage2.done).toBe(0);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

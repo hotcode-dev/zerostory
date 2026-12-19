@@ -20,6 +20,8 @@ const PREMISES = [
   "Moonlit lagoon reflects distant freighter deck lights flickering past the reef.",
   "Bitter salt spray stings your face near the jagged outer breakwater rocks.",
   "Quiet cove shelters a weathered wooden skiff tucked beneath mangrove roots.",
+  "Wind-carved limestone arches echo with nesting seabirds above the southern headland.",
+  "Black obsidian shingle crunches underfoot beside a sunken brass telescope casing.",
 ];
 
 function translateMockToThai(batch: Record<string, string>): Record<string, string> {
@@ -105,7 +107,9 @@ export function startMockLlmServer(options?: MockLlmServerOptions): MockLlmServe
             });
           }
         } else if (sys.includes("Stage 1")) {
-          const outline = Array.from({ length: 10 }, (_, idx) => ({
+          const targetMatch = usr.match(/"targetStorylets"\s*:\s*(\d+)/);
+          const outlineLen = Math.max(10, Number(targetMatch?.[1] ?? 10));
+          const outline = Array.from({ length: outlineLen }, (_, idx) => ({
             id: `s${idx + 1}`,
             chunkId: idx < 5 ? "day-1" : "day-2",
             bgTag: idx < 5 ? "beach_day" : "jungle_night",

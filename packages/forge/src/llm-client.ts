@@ -106,16 +106,18 @@ export interface LlmClientOptions {
   onCallLog?: (entry: LlmCallLogEntry) => void;
 }
 
-function enforceAdditionalPropertiesFalse(schema: unknown): unknown {
+function sanitizeJsonSchema(schema: unknown): unknown {
   if (typeof schema !== "object" || schema === null) return schema;
-  if (Array.isArray(schema)) return schema.map(enforceAdditionalPropertiesFalse);
-  const obj = { ...(schema as Record<string, unknown>) };
+  if (Array.isArray(schema)) return schema.map(sanitizeJsonSchema);
+  // Zod v4 emits `propertyNames: { type: "string" }` for z.record(), which
+  // OpenAI-compatible strict json_schema backends reject as unsupported.
+  const { propertyNames: _propertyNames, ...obj } = schema as Record<string, unknown>;
   if (obj.type === "object" && obj.additionalProperties === undefined) {
     obj.additionalProperties = false;
   }
   for (const [k, v] of Object.entries(obj)) {
     if (typeof v === "object" && v !== null) {
-      obj[k] = enforceAdditionalPropertiesFalse(v);
+      obj[k] = sanitizeJsonSchema(v);
     }
   }
   return obj;
@@ -539,10 +541,7 @@ export class LlmClient {
     messages: ReadonlyArray<ChatMessage>,
     options?: LlmCompletionOptions,
   ): Promise<LlmStructuredResponse<T>> {
-    const rawJsonSchema = enforceAdditionalPropertiesFalse(z.toJSONSchema(schema)) as Record<
-      string,
-      unknown
-    >;
+    const rawJsonSchema = sanitizeJsonSchema(z.toJSONSchema(schema)) as Record<string, unknown>;
 
     let finalMessages: ChatMessage[] = [...messages];
     let responseFormat: Record<string, unknown>;

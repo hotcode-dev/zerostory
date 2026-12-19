@@ -19,6 +19,7 @@ import {
 } from "@zerostory/harness";
 import {
   ArchetypeRuleSchema,
+  type BgTagBrief,
   BgTagBriefSchema,
   BoundedPredicateSchema,
   type BridgeBrief,
@@ -27,6 +28,7 @@ import {
   EndingCategorySchema,
   type HarnessDiagnostic,
   type LocaleChunk,
+  type OutlineItem,
   OutlineItemSchema,
   type PipelineEvent,
   type ProviderConfig,
@@ -52,6 +54,7 @@ import { compileIdentityPool } from "./identity-compiler.ts";
 import { LlmClient, type LlmStreamProgress } from "./llm-client.ts";
 import {
   PROMPT_VERSION,
+  type Stage1PreservationContext,
   buildStage1Messages,
   buildStage2Prefix,
   buildStage2UserMessage,
@@ -202,6 +205,173 @@ export interface StageRunFilter {
   changed?: boolean;
   /** Force re-run all items, including already up-to-date cached items. */
   all?: boolean;
+}
+
+interface CachedStage2Record {
+  id: string;
+  outlineItem: OutlineItem;
+  entry: { storylet: Storylet; enStrings: LocaleChunk };
+}
+
+interface Stage1PreservationBundle {
+  previousStage1: { bible: WorldBible; globalEn: LocaleChunk } | null;
+  preservation: Stage1PreservationContext;
+  cachedStorylets: CachedStage2Record[];
+  preservedBgTagBriefs: Map<string, BgTagBrief>;
+}
+
+function collectStage1Preservation(cache: CheckpointStore): Stage1PreservationBundle | undefined {
+  const cachedIds = cache.listItems("stage2");
+  if (cachedIds.length === 0) return undefined;
+
+  const previousStage1 = cache.readLatest<{ bible: WorldBible; globalEn: LocaleChunk }>("stage1");
+  const prevOutlineMap = new Map<string, OutlineItem>(
+    (previousStage1?.bible.outline ?? []).map((item) => [item.id, item]),
+  );
+  const prevBgTagMap = new Map<string, BgTagBrief>(
+    (previousStage1?.bible.bgTags ?? []).map((bg) => [bg.id, bg]),
+  );
+
+  // Preserve original outline ordering first, then any extra cached Stage 2 storylets
+  const orderedIds: string[] = [];
+  const seenIds = new Set<string>();
+  for (const item of previousStage1?.bible.outline ?? []) {
+    if (cachedIds.includes(item.id) && !seenIds.has(item.id)) {
+      orderedIds.push(item.id);
+      seenIds.add(item.id);
+    }
+  }
+  for (const id of cachedIds) {
+    if (!seenIds.has(id)) {
+      orderedIds.push(id);
+      seenIds.add(id);
+    }
+  }
+
+  const lockedFlagSet = new Set<string>();
+  const lockedItemSet = new Set<string>();
+  const lockedBgTagIdSet = new Set<string>();
+  const lockedOutlineItems: OutlineItem[] = [];
+  const cachedStorylets: CachedStage2Record[] = [];
+
+  for (const id of orderedIds) {
+    const entry = cache.readLatest<{ storylet: Storylet; enStrings: LocaleChunk }>("stage2", id);
+    if (!entry?.storylet) continue;
+    const s = entry.storylet;
+    const producedFlags = new Set<string>();
+    const requiredFlags = new Set<string>();
+
+    lockedBgTagIdSet.add(s.bgTag);
+    if (s.condition) {
+      const refs = collectPredicateRefs(s.condition);
+      for (const f of refs.flags) {
+        lockedFlagSet.add(f);
+        requiredFlags.add(f);
+      }
+      for (const it of refs.items) lockedItemSet.add(it);
+    }
+    for (const action of s.actions) {
+      if (action.condition) {
+        const refs = collectPredicateRefs(action.condition);
+        for (const f of refs.flags) {
+          lockedFlagSet.add(f);
+          requiredFlags.add(f);
+        }
+        for (const it of refs.items) lockedItemSet.add(it);
+      }
+      const eRefs = collectEffectRefs(action.effects);
+      for (const f of eRefs.setFlags) {
+        lockedFlagSet.add(f);
+        producedFlags.add(f);
+      }
+      for (const f of eRefs.clearFlags) lockedFlagSet.add(f);
+      for (const it of eRefs.addItems) lockedItemSet.add(it);
+      for (const it of eRefs.removeItems) lockedItemSet.add(it);
+    }
+
+    const outlineItem: OutlineItem = prevOutlineMap.get(id) ?? {
+      id: s.id,
+      chunkId: s.chunkId,
+      bgTag: s.bgTag,
+      isBeatCheckpoint: s.isBeatCheckpoint,
+      premise: entry.enStrings[s.bodyKey] || entry.enStrings[s.titleKey] || s.id,
+      producesFlags: Array.from(producedFlags),
+      requiresFlags: Array.from(requiredFlags),
+    };
+    for (const f of outlineItem.producesFlags) lockedFlagSet.add(f);
+    for (const f of outlineItem.requiresFlags) lockedFlagSet.add(f);
+    lockedBgTagIdSet.add(outlineItem.bgTag);
+
+    lockedOutlineItems.push(outlineItem);
+    cachedStorylets.push({ id, outlineItem, entry });
+  }
+
+  if (lockedOutlineItems.length === 0) return undefined;
+
+  const lockedBgTags: BgTagBrief[] = Array.from(lockedBgTagIdSet).map(
+    (id) => prevBgTagMap.get(id) ?? { id, brief: id },
+  );
+
+  // Preserve existing bgTag briefs for locked Stage 2 bgTags and cached Stage 3 bgTags
+  const preservedBgTagBriefs = new Map<string, BgTagBrief>();
+  for (const bg of lockedBgTags) {
+    preservedBgTagBriefs.set(bg.id, bg);
+  }
+  for (const s3Id of cache.listItems("stage3")) {
+    const prevBrief = prevBgTagMap.get(s3Id);
+    if (prevBrief && !preservedBgTagBriefs.has(s3Id)) {
+      preservedBgTagBriefs.set(s3Id, prevBrief);
+    }
+  }
+
+  return {
+    previousStage1,
+    preservation: {
+      lockedOutlineItems,
+      lockedFlags: Array.from(lockedFlagSet),
+      lockedItems: Array.from(lockedItemSet),
+      lockedBgTags,
+      ...(previousStage1?.bible.endings ? { existingEndings: previousStage1.bible.endings } : {}),
+      ...(previousStage1?.bible.archetypes
+        ? { existingArchetypes: previousStage1.bible.archetypes }
+        : {}),
+    },
+    cachedStorylets,
+    preservedBgTagBriefs,
+  };
+}
+
+export function mergePreservedStage1Bible(
+  generatedBible: WorldBible,
+  preservation: Stage1PreservationContext,
+  preservedBgTagBriefs?: ReadonlyMap<string, BgTagBrief>,
+): WorldBible {
+  const flags = Array.from(new Set([...generatedBible.flags, ...preservation.lockedFlags]));
+  const items = Array.from(new Set([...generatedBible.items, ...preservation.lockedItems]));
+
+  const bgTagsById = new Map<string, BgTagBrief>();
+  for (const bg of generatedBible.bgTags) {
+    bgTagsById.set(bg.id, preservedBgTagBriefs?.get(bg.id) ?? bg);
+  }
+  for (const bg of preservation.lockedBgTags) {
+    if (!bgTagsById.has(bg.id)) {
+      bgTagsById.set(bg.id, preservedBgTagBriefs?.get(bg.id) ?? bg);
+    }
+  }
+
+  const lockedIds = new Set(preservation.lockedOutlineItems.map((item) => item.id));
+  const outline: OutlineItem[] = [
+    ...preservation.lockedOutlineItems,
+    ...generatedBible.outline.filter((item) => !lockedIds.has(item.id)),
+  ];
+
+  return {
+    ...generatedBible,
+    flags,
+    items,
+    bgTags: Array.from(bgTagsById.values()),
+    outline,
+  };
 }
 
 function emptyStageStats(total = 0): StageProgressStats {
@@ -597,10 +767,11 @@ export async function runForgePipeline(
     }
 
     if (!stage1Data && (!hasExplicitStages || runStage1Explicitly)) {
+      const preservationBundle = collectStage1Preservation(cache);
       let lastError = "";
       for (let attempt = 1; attempt <= 3; attempt++) {
         assertNotAborted(options.signal, "stage1");
-        const msgs = buildStage1Messages(recipe);
+        const msgs = buildStage1Messages(recipe, preservationBundle?.preservation);
         if (lastError) {
           msgs.push({
             role: "user",
@@ -640,7 +811,19 @@ export async function runForgePipeline(
         const endings: Ending[] = res.data.bible.endings;
         const boundsDiags = validateEndingBounds(endings, recipe.stats, recipe.axes);
         if (boundsDiags.length === 0) {
+          const parsedBible: WorldBible = {
+            ...res.data.bible,
+            archetypes: res.data.bible.archetypes.map((a) => ArchetypeRuleSchema.parse(a)),
+          };
+          const mergedBible = preservationBundle
+            ? mergePreservedStage1Bible(
+                parsedBible,
+                preservationBundle.preservation,
+                preservationBundle.preservedBgTagBriefs,
+              )
+            : parsedBible;
           const globalEn: LocaleChunk = {
+            ...(preservationBundle?.previousStage1?.globalEn ?? {}),
             "ui.world_title": recipe.title,
             "ui.default_archetype": "Survivor",
             "ui.free_text_disabled": "Choose one of the available actions.",
@@ -650,13 +833,40 @@ export async function runForgePipeline(
             ...res.data.globalEn,
           };
           stage1Data = {
-            bible: {
-              ...res.data.bible,
-              archetypes: res.data.bible.archetypes.map((a) => ArchetypeRuleSchema.parse(a)),
-            },
+            bible: mergedBible,
             globalEn,
           };
           cache.write("stage1", stage1Hash, stage1Data);
+
+          // Re-index preserved Stage 2 storylets that remain valid and up-to-date so Stage 1
+          // additions don't needlessly mark compatible cached storylets as changed.
+          if (preservationBundle?.previousStage1) {
+            const proseTokensEnabled = Boolean(recipe.identity?.enableProseTokens);
+            for (const { id, outlineItem, entry } of preservationBundle.cachedStorylets) {
+              if (cache.isOverride("stage2", id)) continue;
+              if (validateStoryletAgainstBible(entry.storylet, mergedBible).length > 0) continue;
+              const prevHash = computeStage2Hash(
+                preservationBundle.previousStage1.bible,
+                outlineItem,
+                recipe.enExemplars,
+                PROMPT_VERSION,
+                provider.model,
+                proseTokensEnabled,
+              );
+              if (cache.read("stage2", prevHash) === null) continue;
+              const nextHash = computeStage2Hash(
+                mergedBible,
+                outlineItem,
+                recipe.enExemplars,
+                PROMPT_VERSION,
+                provider.model,
+                proseTokensEnabled,
+              );
+              if (nextHash !== prevHash) {
+                cache.write("stage2", nextHash, entry, id);
+              }
+            }
+          }
           break;
         }
 

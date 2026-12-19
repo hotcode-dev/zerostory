@@ -9,31 +9,64 @@ import type { ChatMessage } from "./llm-client.ts";
 
 export const PROMPT_VERSION = "v1";
 
-export function buildStage1Messages(recipe: WorldRecipe): ChatMessage[] {
+export interface Stage1PreservationContext {
+  lockedOutlineItems: OutlineItem[];
+  lockedFlags: string[];
+  lockedItems: string[];
+  lockedBgTags: BgTagBrief[];
+  existingEndings?: WorldBible["endings"];
+  existingArchetypes?: WorldBible["archetypes"];
+}
+
+export function buildStage1Messages(
+  recipe: WorldRecipe,
+  preservation?: Stage1PreservationContext,
+): ChatMessage[] {
+  const hasLockedStorylets = Boolean(preservation && preservation.lockedOutlineItems.length > 0);
+  const systemParts = [
+    "You are ZeroStory Forge Stage 1. Design a complete, coherent Quality-Based Narrative (QBN) WorldBible JSON with stats, axes, flags, items, phases, bgTags, endings, archetypes, and a storylet outline. Every ending trigger must use only declared stats, axes, flags, and items, with numeric thresholds inside stat/axis bounds and zero duplicate triggers. For multi-phase worlds (maxPhase >= 2), include at least one reflective phase-transition storylet with isBeatCheckpoint: true and repeatable: false per phase boundary that records a milestone (add_milestone).",
+  ];
+
+  if (hasLockedStorylets) {
+    systemParts.push(
+      "INCREMENTAL PRESERVATION MODE: Existing Stage 2 storylets are already generated and cached. You MUST preserve every item in preservation.lockedOutlineItems with its exact id, chunkId, bgTag, and isBeatCheckpoint (do not delete or rename them), and keep all preservation.lockedFlags, preservation.lockedItems, and preservation.lockedBgTags declared in bible.flags, bible.items, and bible.bgTags. Build on top of them by adding new outline items, flags, items, or bgTags and updating endings/archetypes/globalEn as needed to satisfy the updated recipe.",
+    );
+  }
+
+  const userPayload: Record<string, unknown> = {
+    title: recipe.title,
+    themePrompt: recipe.themePrompt,
+    chunkStrategy: recipe.chunkStrategy,
+    ticksPerPhase: recipe.ticksPerPhase,
+    maxPhase: recipe.maxPhase,
+    targetStorylets: recipe.targetStorylets,
+    targetEndings: recipe.targetEndings,
+    stats: recipe.stats,
+    axes: recipe.axes,
+    enExemplars: recipe.enExemplars,
+  };
+
+  if (hasLockedStorylets && preservation) {
+    userPayload.preservation = {
+      lockedOutlineItems: preservation.lockedOutlineItems,
+      lockedFlags: preservation.lockedFlags,
+      lockedItems: preservation.lockedItems,
+      lockedBgTags: preservation.lockedBgTags,
+      ...(preservation.existingEndings ? { existingEndings: preservation.existingEndings } : {}),
+      ...(preservation.existingArchetypes
+        ? { existingArchetypes: preservation.existingArchetypes }
+        : {}),
+    };
+  }
+
   return [
     {
       role: "system",
-      content:
-        "You are ZeroStory Forge Stage 1. Design a complete, coherent Quality-Based Narrative (QBN) WorldBible JSON with stats, axes, flags, items, phases, bgTags, endings, archetypes, and a storylet outline. Every ending trigger must use only declared stats, axes, flags, and items, with numeric thresholds inside stat/axis bounds and zero duplicate triggers. For multi-phase worlds (maxPhase >= 2), include at least one reflective phase-transition storylet with isBeatCheckpoint: true and repeatable: false per phase boundary that records a milestone (add_milestone).",
+      content: systemParts.join("\n\n"),
     },
     {
       role: "user",
-      content: JSON.stringify(
-        {
-          title: recipe.title,
-          themePrompt: recipe.themePrompt,
-          chunkStrategy: recipe.chunkStrategy,
-          ticksPerPhase: recipe.ticksPerPhase,
-          maxPhase: recipe.maxPhase,
-          targetStorylets: recipe.targetStorylets,
-          targetEndings: recipe.targetEndings,
-          stats: recipe.stats,
-          axes: recipe.axes,
-          enExemplars: recipe.enExemplars,
-        },
-        null,
-        2,
-      ),
+      content: JSON.stringify(userPayload, null, 2),
     },
   ];
 }
