@@ -441,4 +441,60 @@ describe("@zerostory/studio server", () => {
       enableProseTokens: true,
     });
   }, 30_000);
+
+  test("supports configurable hostname and allowedOrigins for reverse proxy access", async () => {
+    const proxiedStudio = startStudioServer({
+      hostname: "0.0.0.0",
+      port: 0,
+      allowedOrigins: ["https://pi.ntsd.dev:10011"],
+      rootDir: tmpRoot,
+      shellDir: DIST_SHELL_DIR,
+    });
+
+    try {
+      expect(proxiedStudio.hostname).toBe("0.0.0.0");
+      const localBase = `http://127.0.0.1:${proxiedStudio.port}`;
+
+      // Authenticate with proxied Host header
+      const authRes = await fetch(`${localBase}/auth?token=${proxiedStudio.launchSecret}`, {
+        redirect: "manual",
+        headers: { Host: "pi.ntsd.dev:10011" },
+      });
+      expect(authRes.status).toBe(302);
+      const proxiedCookie = (authRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      expect(proxiedCookie).toContain("zerostory_session=");
+
+      // Allowed Host + Origin succeeds
+      const okRes = await fetch(`${localBase}/api/projects`, {
+        headers: {
+          Host: "pi.ntsd.dev:10011",
+          Origin: "https://pi.ntsd.dev:10011",
+          Cookie: proxiedCookie,
+        },
+      });
+      expect(okRes.status).toBe(200);
+
+      // Disallowed Origin is still rejected
+      const badOriginRes = await fetch(`${localBase}/api/projects`, {
+        headers: {
+          Host: "pi.ntsd.dev:10011",
+          Origin: "https://evil.example",
+          Cookie: proxiedCookie,
+        },
+      });
+      expect(badOriginRes.status).toBe(403);
+
+      // Disallowed Host is still rejected
+      const badHostRes = await fetch(`${localBase}/api/projects`, {
+        headers: {
+          Host: "evil.example",
+          Origin: "https://pi.ntsd.dev:10011",
+          Cookie: proxiedCookie,
+        },
+      });
+      expect(badHostRes.status).toBe(403);
+    } finally {
+      proxiedStudio.stop();
+    }
+  });
 });

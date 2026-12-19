@@ -50,6 +50,7 @@ export interface StudioContext {
   shellDir: string;
   avatarsDir: string;
   launchSecret: string;
+  allowedOrigins?: string[];
   hub: RunEventHub;
   skipPlaywrightDefault?: boolean;
   monteCarloRunsPerStrategy?: number;
@@ -91,17 +92,58 @@ function safeTokenEquals(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-export function isLocalHostHeader(host: string | null): boolean {
-  if (!host) return false;
-  const hostname = host.split(":")[0]?.toLowerCase() ?? "";
-  return hostname === "127.0.0.1" || hostname === "localhost";
+export function parseAllowedOrigins(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        out.push(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return out;
 }
 
-export function isLocalOriginHeader(origin: string | null): boolean {
+export function isLocalHostHeader(
+  host: string | null,
+  allowedOrigins: readonly string[] = [],
+): boolean {
+  if (!host) return false;
+  const hostLower = host.trim().toLowerCase();
+  const hostname = hostLower.split(":")[0] ?? "";
+  if (hostname === "127.0.0.1" || hostname === "localhost") {
+    return true;
+  }
+  for (const origin of allowedOrigins) {
+    try {
+      const parsed = new URL(origin);
+      if (hostLower === parsed.host.toLowerCase() || hostLower === parsed.hostname.toLowerCase()) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return false;
+}
+
+export function isLocalOriginHeader(
+  origin: string | null,
+  allowedOrigins: readonly string[] = [],
+): boolean {
   if (!origin) return true;
   try {
     const parsed = new URL(origin);
-    return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+    if (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") {
+      return true;
+    }
+    return allowedOrigins.includes(parsed.origin);
   } catch {
     return false;
   }
@@ -118,9 +160,13 @@ export function parseCookie(cookieHeader: string | null, name: string): string |
   return null;
 }
 
-export function isAuthenticatedRequest(req: Request, launchSecret: string): boolean {
-  if (!isLocalHostHeader(req.headers.get("host"))) return false;
-  if (!isLocalOriginHeader(req.headers.get("origin"))) return false;
+export function isAuthenticatedRequest(
+  req: Request,
+  launchSecret: string,
+  allowedOrigins: readonly string[] = [],
+): boolean {
+  if (!isLocalHostHeader(req.headers.get("host"), allowedOrigins)) return false;
+  if (!isLocalOriginHeader(req.headers.get("origin"), allowedOrigins)) return false;
   const cookie = parseCookie(req.headers.get("cookie"), SESSION_COOKIE_NAME);
   if (!cookie) return false;
   return safeTokenEquals(cookie, launchSecret);
@@ -309,8 +355,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
   const url = new URL(req.url);
 
   if (
-    !isLocalHostHeader(req.headers.get("host")) ||
-    !isLocalOriginHeader(req.headers.get("origin"))
+    !isLocalHostHeader(req.headers.get("host"), ctx.allowedOrigins) ||
+    !isLocalOriginHeader(req.headers.get("origin"), ctx.allowedOrigins)
   ) {
     return Response.json({ error: "Forbidden host or origin" }, { status: 403 });
   }
@@ -332,7 +378,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
   // All API and protected iframe/export routes require valid session cookie
   if (url.pathname.startsWith("/api/")) {
-    if (!isAuthenticatedRequest(req, ctx.launchSecret)) {
+    if (!isAuthenticatedRequest(req, ctx.launchSecret, ctx.allowedOrigins)) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -811,7 +857,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
   }
 
   // Static SvelteKit SPA assets (require authenticated session)
-  if (!isAuthenticatedRequest(req, ctx.launchSecret)) {
+  if (!isAuthenticatedRequest(req, ctx.launchSecret, ctx.allowedOrigins)) {
     return new Response(
       "Unauthorized. Open ZeroStory Studio using the launch URL printed in your terminal.",
       { status: 401, headers: { "Content-Type": "text/plain; charset=utf-8" } },

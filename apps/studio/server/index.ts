@@ -1,10 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
-import { type StudioContext, handleStudioRequest, isAuthenticatedRequest } from "./routes.ts";
+import {
+  type StudioContext,
+  handleStudioRequest,
+  isAuthenticatedRequest,
+  parseAllowedOrigins,
+} from "./routes.ts";
 import { RunEventHub, type WsClientData } from "./ws.ts";
 
 export interface StartStudioOptions {
+  hostname?: string;
   port?: number;
+  allowedOrigins?: string[];
   rootDir?: string;
   uiBuildDir?: string;
   shellDir?: string;
@@ -24,6 +31,10 @@ export interface StudioServerHandle {
 }
 
 export function startStudioServer(options: StartStudioOptions = {}): StudioServerHandle {
+  const hostname = options.hostname?.trim() || "127.0.0.1";
+  const allowedOrigins = (options.allowedOrigins ?? []).flatMap((entry) =>
+    parseAllowedOrigins(entry),
+  );
   const rootDir = resolve(options.rootDir ?? process.cwd());
   const uiBuildDir = resolve(options.uiBuildDir ?? joinUiBuildDir());
   const shellDir = resolve(options.shellDir ?? resolve(rootDir, "apps/web/dist-shell"));
@@ -37,6 +48,7 @@ export function startStudioServer(options: StartStudioOptions = {}): StudioServe
     shellDir,
     avatarsDir,
     launchSecret,
+    allowedOrigins,
     hub,
     skipPlaywrightDefault: options.skipPlaywrightDefault,
     monteCarloRunsPerStrategy: options.monteCarloRunsPerStrategy,
@@ -44,12 +56,12 @@ export function startStudioServer(options: StartStudioOptions = {}): StudioServe
   };
 
   const server = Bun.serve<WsClientData>({
-    hostname: "127.0.0.1",
+    hostname,
     port: options.port ?? 4173,
     fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/ws/runs") {
-        if (!isAuthenticatedRequest(req, launchSecret)) {
+        if (!isAuthenticatedRequest(req, launchSecret, allowedOrigins)) {
           return new Response("Unauthorized", { status: 401 });
         }
         const upgraded = srv.upgrade(req, { data: { authenticated: true } });
@@ -89,8 +101,17 @@ function joinUiBuildDir(): string {
 }
 
 if (import.meta.main) {
+  const hostname = process.env.ZEROSTORY_STUDIO_HOST?.trim() || "127.0.0.1";
   const port = Number.parseInt(process.env.ZEROSTORY_STUDIO_PORT ?? "4173", 10);
-  const handle = startStudioServer({ port: Number.isFinite(port) ? port : 4173 });
+  const allowedOrigins = parseAllowedOrigins(process.env.ZEROSTORY_STUDIO_ALLOW_ORIGIN);
+  const handle = startStudioServer({
+    hostname,
+    port: Number.isFinite(port) ? port : 4173,
+    allowedOrigins,
+  });
   console.log(`ZeroStory Studio running at ${handle.url}`);
   console.log(`Open this launch URL to authenticate:\n  ${handle.authUrl}`);
+  for (const origin of allowedOrigins) {
+    console.log(`Allowed origin launch URL:\n  ${origin}/auth?token=${handle.launchSecret}`);
+  }
 }
