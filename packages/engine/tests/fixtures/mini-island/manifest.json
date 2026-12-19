@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "worldHash": "mini-island-v1",
   "defaultLocale": "en",
   "locales": ["en", "th"],
@@ -19,7 +19,12 @@
     }
   },
   "assets": {
-    "beach_day": { "path": "assets/beach_day.svg", "width": 1080, "height": 1920 },
-    "jungle_night": { "path": "assets/jungle_night.svg", "width": 1080, "height": 1920 }
+    "beach_day": { "path": "assets/beach_day.svg", "width": 1280, "height": 640, "format": "svg" },
+    "jungle_night": {
+      "path": "assets/jungle_night.svg",
+      "width": 1280,
+      "height": 640,
+      "format": "svg"
+    }
   }
 }

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PipelineEvent } from "@zerostory/schema";
@@ -317,5 +317,30 @@ describe("@zerostory/studio server", () => {
     expect((editedLocaleText as Record<string, string>)["ui.world_title"]).toBe(
       "Stormbound Island Edited",
     );
+
+    // 8. Verify sceneArt.packPath persistence and .webp preview MIME type
+    const packRecipeRes = await fetch(`${studio.url}/api/projects/studio-island/recipe`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...recipePayload, sceneArt: { packPath: "packs/custom" } }),
+    });
+    expect(packRecipeRes.status).toBe(200);
+    const savedPackRecipe = (await packRecipeRes.json()) as {
+      sceneArt?: { packPath?: string };
+    };
+    expect(savedPackRecipe.sceneArt?.packPath).toBe("packs/custom");
+
+    const webpAssetDir = join(tmpRoot, "worlds/studio-island/dist/assets");
+    mkdirSync(webpAssetDir, { recursive: true });
+    writeFileSync(
+      join(webpAssetDir, "sample.webp"),
+      Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")]),
+    );
+    const webpPreviewRes = await fetch(
+      `${studio.url}/api/projects/studio-island/preview/assets/sample.webp`,
+      { headers: { Cookie: cookieHeader } },
+    );
+    expect(webpPreviewRes.status).toBe(200);
+    expect(webpPreviewRes.headers.get("content-type")).toBe("image/webp");
   }, 30_000);
 });

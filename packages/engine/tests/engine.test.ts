@@ -495,4 +495,63 @@ describe("@zerostory/engine", () => {
     expect(session.getView().locale).toBe("en");
     expect(session.getView().currentStorylet?.title).toBe("Wreckage at Dawn");
   });
+
+  test("SessionView & ResultCardPayload expose bgAsset, bgUrl, palette, localized fallbacks, and skip webp SVG prefetch", async () => {
+    const requestedUrls: string[] = [];
+    const baseFetcher = createFixtureFetcher({ onRequest: (u) => requestedUrls.push(u) });
+    const webpFetcher: Fetcher = async (rawUrl) => {
+      const res = await baseFetcher(rawUrl);
+      if (rawUrl.includes("manifest.json") && res.ok) {
+        const manifest = (await res.json()) as WorldManifest;
+        manifest.assets.beach_day = {
+          path: "assets/beach_day.webp",
+          width: 640,
+          height: 320,
+          format: "webp",
+          pixelated: true,
+        };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => manifest,
+          text: async () => JSON.stringify(manifest),
+        };
+      }
+      return res;
+    };
+
+    const loader = new ChunkLoader({ fetcher: webpFetcher, sleep: async () => {} });
+    const session = new GameSession({ loader, seed: 42 });
+    const v1 = await session.init();
+
+    expect(v1.palette).toEqual(["#0B132B", "#5BC0BE", "#F4A261"]);
+    expect(v1.uiPhaseLabel).toBe("Day 1/2 • Turn 1");
+    expect(v1.currentStorylet?.bgAsset).toEqual({
+      path: "assets/beach_day.webp",
+      width: 640,
+      height: 320,
+      format: "webp",
+      pixelated: true,
+    });
+    expect(v1.currentStorylet?.bgUrl).toContain("assets/beach_day.webp");
+    expect(loader.tryTranslate("ui.phase_label")).toBeUndefined();
+    expect(requestedUrls.some((u) => u.includes("assets/beach_day.webp"))).toBe(false);
+
+    const vTh = await session.switchLocale("th");
+    expect(vTh.uiPhaseLabel).toBe("วันที่ 1/2 • ตา 1");
+
+    // Trigger rescue ending and verify ResultCardPayload fields
+    await session.choose({ kind: "button", actionId: "a1_search_wreck" });
+    const nextAction = session.getView().currentStorylet?.actions[0]?.id as string;
+    await session.choose({ kind: "button", actionId: nextAction });
+    await session.choose({ kind: "button", actionId: "a1_fire_flare" });
+
+    const card = session.getResultCardPayload();
+    expect(card).not.toBeNull();
+    expect(card?.bgUrl).toContain("assets/beach_day.webp");
+    expect(card?.bgAsset?.format).toBe("webp");
+    expect(card?.palette).toEqual(["#0B132B", "#5BC0BE", "#F4A261"]);
+    expect(card?.milestonesHeading).toBe("เหตุการณ์สำคัญ");
+    expect(card?.phaseLabel).toContain("วันที่");
+  });
 });

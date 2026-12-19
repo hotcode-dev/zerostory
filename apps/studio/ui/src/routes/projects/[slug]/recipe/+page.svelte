@@ -157,6 +157,17 @@ function removePaletteColor(index: number): void {
   syncFromForm();
 }
 
+function handlePackPathInput(rawValue: string): void {
+  if (!recipe) return;
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) {
+    recipe.sceneArt = undefined;
+  } else {
+    recipe.sceneArt = { packPath: trimmed };
+  }
+  syncFromForm();
+}
+
 function addExemplar(kind: "enExemplars" | "thExemplars"): void {
   if (!recipe) return;
   recipe[kind] = [...recipe[kind], ""];
@@ -637,6 +648,17 @@ async function save(): Promise<void> {
                     </button>
                   </div>
                 {/each}
+              </div>
+              <div class="field">
+                <label class="field-label" for="r-pack-path">Local Scene Pack Path (Optional)</label>
+                <input
+                  id="r-pack-path"
+                  class="input mono"
+                  type="text"
+                  placeholder="packs/my-scenes (relative to worldDir)"
+                  value={recipe.sceneArt?.packPath ?? ""}
+                  oninput={(e) => handlePackPathInput((e.currentTarget as HTMLInputElement).value)}
+                />
               </div>
             </div>
           </section>

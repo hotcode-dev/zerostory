@@ -20,7 +20,12 @@ export function computeStage1Hash(
   promptVersion: string,
   modelId: string,
 ): string {
-  const { svgPalette: _svgPalette, thExemplars: _thExemplars, ...structuralRecipe } = recipe;
+  const {
+    svgPalette: _svgPalette,
+    thExemplars: _thExemplars,
+    sceneArt: _sceneArt,
+    ...structuralRecipe
+  } = recipe;
   return sha256({ structuralRecipe, promptVersion, modelId });
 }
 

@@ -1,7 +1,7 @@
 :root {
   --bg: #0b132b;
-  --surface: rgba(15, 23, 42, 0.86);
-  --surface-strong: rgba(15, 23, 42, 0.95);
+  --surface: rgba(255, 255, 255, 0.06);
+  --surface-strong: rgba(255, 255, 255, 0.04);
   --border: rgba(255, 255, 255, 0.14);
   --text: #f8fafc;
   --muted: #cbd5e1;
@@ -48,11 +48,14 @@ body {
   flex-direction: column;
 }
 
-.scene-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
+.scene-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  flex: 0 0 auto;
   overflow: hidden;
+  background: #050914;
+  border-bottom: 2px solid var(--accent);
 }
 
 .scene-svg {
@@ -63,22 +66,22 @@ body {
   transition: opacity 0.25s ease;
 }
 
-.scene-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    to bottom,
-    rgba(11, 19, 43, 0.72) 0%,
-    rgba(11, 19, 43, 0.25) 34%,
-    rgba(11, 19, 43, 0.86) 66%,
-    rgba(11, 19, 43, 0.98) 100%
-  );
+.scene-svg.pixelated {
+  image-rendering: pixelated;
+}
+
+.play-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .hud {
-  position: relative;
-  z-index: 2;
-  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -89,6 +92,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .phase-pill {
@@ -100,10 +104,15 @@ body {
   font-weight: 600;
   color: var(--teal);
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .locale-bar {
   display: flex;
+  flex: 0 0 auto;
   gap: 6px;
 }
 
@@ -171,9 +180,6 @@ body {
 }
 
 .banner {
-  position: relative;
-  z-index: 3;
-  margin: 0 14px 8px;
   padding: 10px 12px;
   border-radius: 10px;
   background: rgba(231, 111, 81, 0.92);
@@ -197,24 +203,14 @@ body {
   cursor: pointer;
 }
 
-.stage-spacer {
-  flex: 1 1 auto;
-  min-height: 16px;
-}
-
 .card-panel {
-  position: relative;
-  z-index: 2;
-  margin: 0 12px calc(12px + env(safe-area-inset-bottom, 0px));
-  padding: 16px;
+  padding: 14px;
   background: var(--surface-strong);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 70%;
-  overflow-y: auto;
 }
 
 .outcome-note {
@@ -226,14 +222,14 @@ body {
 }
 
 .story-title {
-  font-size: 1.15rem;
+  font-size: 1.12rem;
   font-weight: 700;
   line-height: 1.45;
   overflow-wrap: break-word;
 }
 
 .story-body {
-  font-size: 0.95rem;
+  font-size: 0.94rem;
   line-height: 1.55;
   color: var(--muted);
   overflow-wrap: break-word;
@@ -332,7 +328,7 @@ body {
 
 .card-preview {
   width: 100%;
-  max-height: 160px;
+  max-height: 180px;
   object-fit: contain;
   border-radius: 10px;
   border: 1px solid var(--border);

@@ -9,13 +9,6 @@ export interface MockLlmServerHandle {
   stop(): void;
 }
 
-const VALID_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
-  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0B132B"/><stop offset="100%" stop-color="#5BC0BE"/></linearGradient></defs>
-  <rect x="0" y="0" width="1080" height="1920" fill="url(#bg)"/>
-  <circle cx="780" cy="360" r="120" fill="#F4A261"/>
-  <rect x="0" y="1280" width="1080" height="640" fill="#E9C46A"/>
-</svg>`;
-
 const PREMISES = [
   "Driftwood wreckage washes onto the golden shore at sunrise with scattered crates.",
   "Towering coconut palms bend in the warm coastal trade winds above the dunes.",
@@ -34,7 +27,13 @@ function translateMockToThai(batch: Record<string, string>): Record<string, stri
   for (const [key, val] of Object.entries(batch)) {
     const tokens = val.match(/\{\{[^}]+\}\}/g) ?? [];
     const tokenSuffix = tokens.length > 0 ? ` ${tokens.join(" ")}` : "";
-    if (key.endsWith(".label")) {
+    if (key === "ui.phase_label") {
+      out[key] = "วันที่";
+    } else if (key === "ui.turn_label") {
+      out[key] = "ตา";
+    } else if (key === "ui.key_milestones") {
+      out[key] = "เหตุการณ์สำคัญ";
+    } else if (key.endsWith(".label")) {
       out[key] = `เลือกดำเนินการทันที${tokenSuffix}`.slice(0, 44);
     } else if (key.endsWith(".title")) {
       out[key] = `เหตุการณ์บนเกาะร้าง${tokenSuffix}`.slice(0, 56);
@@ -230,7 +229,27 @@ export function startMockLlmServer(): MockLlmServerHandle {
             },
           });
         } else if (sys.includes("Stage 3")) {
-          content = VALID_SVG;
+          const isNight =
+            usr.toLowerCase().includes("night") || usr.toLowerCase().includes("jungle");
+          content = JSON.stringify(
+            isNight
+              ? {
+                  biome: "jungle",
+                  timeOfDay: "night",
+                  weather: "clear",
+                  lighting: "moonlit",
+                  motif: "campfire",
+                  accentHex: "#F4A261",
+                }
+              : {
+                  biome: "coast",
+                  timeOfDay: "day",
+                  weather: "clear",
+                  lighting: "warm",
+                  motif: "palm_grove",
+                  accentHex: "#F4A261",
+                },
+          );
         } else if (sys.includes("Translate the following JSON")) {
           const jsonPart = usr.split("\n\nRespond with a valid JSON object")[0] ?? usr;
           const batch = JSON.parse(jsonPart) as Record<string, string>;

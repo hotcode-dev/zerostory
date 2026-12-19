@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
+import { SceneArtConfigSchema } from "./scene.ts";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const ChunkStrategySchema = z.enum(["by_day", "by_chapter", "by_region", "by_phase"]);
 export type ChunkStrategy = z.infer<typeof ChunkStrategySchema>;
@@ -76,6 +77,7 @@ export const GlobalChunkSchema = z.object({
   fallbackEndingId: z.string().min(1),
   archetypes: z.array(ArchetypeRuleSchema),
   globalStorylets: z.array(StoryletSchema),
+  palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
 });
 export type GlobalChunk = z.infer<typeof GlobalChunkSchema>;
 
@@ -96,6 +98,8 @@ export const AssetManifestEntrySchema = z.object({
   path: z.string().min(1),
   width: z.number().int().positive(),
   height: z.number().int().positive(),
+  format: z.enum(["svg", "webp"]).optional(),
+  pixelated: z.boolean().optional(),
 });
 export type AssetManifestEntry = z.infer<typeof AssetManifestEntrySchema>;
 
@@ -143,6 +147,7 @@ export const WorldRecipeSchema = z.object({
     })
     .default({ min: 0.35, max: 0.6 }),
   maxEndingShare: z.number().min(0).max(1).default(0.3),
+  sceneArt: SceneArtConfigSchema.optional(),
 });
 export type WorldRecipe = z.infer<typeof WorldRecipeSchema>;
 

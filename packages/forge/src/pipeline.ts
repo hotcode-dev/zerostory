@@ -24,6 +24,8 @@ import {
   type PipelineEvent,
   type ProviderConfig,
   SCHEMA_VERSION,
+  type SceneSpec,
+  SceneSpecSchema,
   type Storylet,
   type WorldBible,
   type WorldRecipe,
@@ -46,8 +48,40 @@ import {
   buildStage3Messages,
   buildStage4BridgeUserMessage,
 } from "./prompts.ts";
-import { sanitizeSvg } from "./svg-sanitizer.ts";
+import { loadLocalScenePack } from "./scene-art/local-pack.ts";
+import { renderProceduralVectorScene } from "./scene-art/procedural-vector.ts";
+import type { CompiledSceneAsset } from "./scene-art/types.ts";
 import { translateLocaleChunk } from "./translator.ts";
+
+const DEFAULT_SCENE_SPEC: SceneSpec = {
+  biome: "coast",
+  timeOfDay: "dusk",
+  weather: "clear",
+  lighting: "warm",
+  motif: "none",
+};
+
+function defaultPhaseLabelForStrategy(strategy: WorldRecipe["chunkStrategy"]): string {
+  switch (strategy) {
+    case "by_day":
+      return "Day";
+    case "by_chapter":
+      return "Chapter";
+    case "by_region":
+      return "Region";
+    case "by_phase":
+      return "Phase";
+  }
+}
+
+function backfillGlobalUiKeys(globalEn: LocaleChunk, recipe: WorldRecipe): LocaleChunk {
+  return {
+    "ui.phase_label": defaultPhaseLabelForStrategy(recipe.chunkStrategy),
+    "ui.turn_label": "Turn",
+    "ui.key_milestones": "KEY MILESTONES",
+    ...globalEn,
+  };
+}
 
 // Bounded-depth schemas for local LLM structured outputs (no recursive $ref)
 const BoundedActionSchema = z.object({
@@ -144,6 +178,7 @@ export function inspectForgeProgress(options: {
   recipe: WorldRecipe;
   modelId: string;
   cacheRoot?: string;
+  worldDir?: string;
 }): ForgeCheckpointProgress {
   const { recipe, modelId } = options;
   const cache = new CheckpointStore(recipe.slug, options.cacheRoot ?? ".zerostory-cache");
@@ -164,7 +199,8 @@ export function inspectForgeProgress(options: {
     };
   }
 
-  const { bible, globalEn } = stage1Data;
+  const { bible } = stage1Data;
+  const globalEn = backfillGlobalUiKeys(stage1Data.globalEn, recipe);
   const enByChunk: Record<string, LocaleChunk> = { global: { ...globalEn } };
   let stage2Done = 0;
   for (const item of bible.outline) {
@@ -180,11 +216,25 @@ export function inspectForgeProgress(options: {
   }
 
   let stage3Done = 0;
-  for (const bgBrief of bible.bgTags) {
-    const svgHash = computeStage3Hash(bgBrief, recipe.svgPalette, PROMPT_VERSION, modelId);
-    const cachedSvg = cache.read<{ svg: string }>("stage3", svgHash);
-    if (cachedSvg?.svg) {
-      stage3Done++;
+  if (recipe.sceneArt?.packPath) {
+    if (options.worldDir) {
+      try {
+        const pack = loadLocalScenePack(recipe.sceneArt.packPath, options.worldDir);
+        for (const bgBrief of bible.bgTags) {
+          pack.resolveScene(bgBrief.id);
+          stage3Done++;
+        }
+      } catch {
+        stage3Done = 0;
+      }
+    }
+  } else {
+    for (const bgBrief of bible.bgTags) {
+      const specHash = computeStage3Hash(bgBrief, recipe.svgPalette, PROMPT_VERSION, modelId);
+      const cachedSpec = cache.read<{ spec?: SceneSpec }>("stage3", specHash);
+      if (cachedSpec?.spec) {
+        stage3Done++;
+      }
     }
   }
 
@@ -350,7 +400,8 @@ export async function runForgePipeline(
   if (!stage1Data) {
     throw new Error("Stage 1 produced no WorldBible");
   }
-  const { bible, globalEn } = stage1Data;
+  const { bible } = stage1Data;
+  const globalEn = backfillGlobalUiKeys(stage1Data.globalEn, recipe);
 
   emit({
     type: "stage_done",
@@ -490,58 +541,89 @@ export async function runForgePipeline(
   });
 
   // ---------------------------------------------------------------------------
-  // Stage 3: SVG Asset Palette + fast-xml-parser Sanitizer
+  // Stage 3: Build-Time Procedural Vector Scenes or Local pack.json Assets
   // ---------------------------------------------------------------------------
   assertNotAborted(options.signal, "stage3");
   const s3Start = Date.now();
   emit({ type: "stage_start", stage: "stage3", timestamp: s3Start });
 
-  const svgs: Record<string, string> = {};
-  for (const bgBrief of bible.bgTags) {
-    assertNotAborted(options.signal, "stage3");
-    const svgHash = computeStage3Hash(bgBrief, recipe.svgPalette, PROMPT_VERSION, provider.model);
-    const cachedSvg = cache.read<{ svg: string }>("stage3", svgHash);
-    if (cachedSvg?.svg) {
-      svgs[bgBrief.id] = cachedSvg.svg;
-      continue;
-    }
-
-    let reason = "";
-    for (let attempt = 1; attempt <= 3; attempt++) {
+  const scenes: Record<string, CompiledSceneAsset> = {};
+  if (recipe.sceneArt?.packPath) {
+    const localPack = loadLocalScenePack(recipe.sceneArt.packPath, worldDir);
+    for (const bgBrief of bible.bgTags) {
       assertNotAborted(options.signal, "stage3");
-      const msgs = buildStage3Messages(bgBrief, recipe.svgPalette);
-      if (reason) {
-        msgs.push({
-          role: "user",
-          content: `Your previous SVG was rejected: ${reason}. Output valid 1080x1920 SVG primitives only.`,
-        });
+      scenes[bgBrief.id] = localPack.resolveScene(bgBrief.id);
+    }
+  } else {
+    for (const bgBrief of bible.bgTags) {
+      assertNotAborted(options.signal, "stage3");
+      const specHash = computeStage3Hash(
+        bgBrief,
+        recipe.svgPalette,
+        PROMPT_VERSION,
+        provider.model,
+      );
+      const cached = cache.read<{ spec?: SceneSpec }>("stage3", specHash);
+      if (cached?.spec) {
+        scenes[bgBrief.id] = renderProceduralVectorScene(
+          cached.spec,
+          recipe.svgPalette,
+          `${recipe.slug}:${bgBrief.id}`,
+        );
+        emit({ type: "inner_gate", itemId: bgBrief.id, attempt: 1, passed: true });
+        continue;
       }
-      let res: Awaited<ReturnType<typeof llm.completeText>>;
-      try {
-        res = await llm.completeText(msgs);
-      } catch (err) {
-        assertNotAborted(options.signal, "stage3");
-        throw err;
-      }
-      emit({
-        type: "llm_metrics",
-        stage: "stage3",
-        itemId: bgBrief.id,
-        tokensPerSec: res.metrics.tokensPerSec,
-        promptTokens: res.metrics.promptTokens,
-        completionTokens: res.metrics.completionTokens,
-      });
 
-      const sanitized = sanitizeSvg(res.content);
-      if (sanitized.ok) {
-        svgs[bgBrief.id] = sanitized.svg;
-        cache.write("stage3", svgHash, { svg: sanitized.svg });
-        break;
+      let resolvedSpec: SceneSpec | null = null;
+      let reason = "";
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        assertNotAborted(options.signal, "stage3");
+        const msgs = buildStage3Messages(bgBrief, recipe.svgPalette);
+        if (reason) {
+          msgs.push({
+            role: "user",
+            content: `Your previous SceneSpec failed validation: ${reason}. Return valid closed-vocabulary SceneSpec JSON only.`,
+          });
+        }
+        try {
+          const res = await llm.completeStructured("stage3_scene_spec", SceneSpecSchema, msgs);
+          emit({
+            type: "llm_metrics",
+            stage: "stage3",
+            itemId: bgBrief.id,
+            tokensPerSec: res.metrics.tokensPerSec,
+            promptTokens: res.metrics.promptTokens,
+            completionTokens: res.metrics.completionTokens,
+          });
+          resolvedSpec = res.data;
+          cache.write("stage3", specHash, { spec: resolvedSpec });
+          emit({ type: "inner_gate", itemId: bgBrief.id, attempt, passed: true });
+          break;
+        } catch (err) {
+          assertNotAborted(options.signal, "stage3");
+          reason = err instanceof Error ? err.message : String(err);
+          emit({
+            type: "inner_gate",
+            itemId: bgBrief.id,
+            attempt,
+            passed: false,
+            reason,
+          });
+        }
       }
-      reason = sanitized.reason;
-      if (attempt === 3) {
-        throw new Error(`SVG "${bgBrief.id}" failed sanitization after 3 attempts: ${reason}`);
+
+      if (!resolvedSpec) {
+        console.warn(
+          `[zerostory] Stage 3 fallback SceneSpec for "${bgBrief.id}" after 3 failed attempts: ${reason}`,
+        );
+        resolvedSpec = DEFAULT_SCENE_SPEC;
       }
+
+      scenes[bgBrief.id] = renderProceduralVectorScene(
+        resolvedSpec,
+        recipe.svgPalette,
+        `${recipe.slug}:${bgBrief.id}`,
+      );
     }
   }
 
@@ -593,9 +675,15 @@ export async function runForgePipeline(
         allowFreeText: false,
         chunks: manifestChunks,
         assets: Object.fromEntries(
-          Object.keys(svgs).map((id) => [
+          Object.entries(scenes).map(([id, asset]) => [
             id,
-            { path: `assets/${id}.svg`, width: 1080, height: 1920 },
+            {
+              path: `assets/${id}.${asset.format === "webp" ? "webp" : "svg"}`,
+              width: asset.width,
+              height: asset.height,
+              format: asset.format,
+              ...(asset.pixelated ? { pixelated: true } : {}),
+            },
           ]),
         ),
       },
@@ -622,6 +710,7 @@ export async function runForgePipeline(
         fallbackEndingId: fallbackEnding?.id ?? "",
         archetypes: bible.archetypes,
         globalStorylets: [],
+        palette: [...recipe.svgPalette],
       },
       chunks,
       locales: { en: enByChunk },
@@ -776,7 +865,7 @@ export async function runForgePipeline(
     bible,
     storylets,
     locales,
-    svgs,
+    scenes,
     distDir,
     shellDir: options.shellDir,
   });

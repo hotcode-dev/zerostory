@@ -3,6 +3,11 @@ import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Browser, chromium } from "playwright";
+import {
+  normalizeCardSurface,
+  selectReadableTextColor,
+  truncateMilestonesToHeight,
+} from "../src/card-renderer.ts";
 
 const DIST_SHELL_DIR = resolve(import.meta.dir, "../dist-shell");
 const MINI_ISLAND_DIR = resolve(
@@ -16,6 +21,7 @@ const MIME_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml; charset=utf-8",
+  ".webp": "image/webp",
   ".png": "image/png",
 };
 
@@ -80,7 +86,7 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
   ] as const;
 
   for (const { locale, width, height } of matrix) {
-    test(`plays through in ${locale} at ${width}x${height} with lazy chunk-2 load and 1080x1920 PNG card`, async () => {
+    test(`plays through in ${locale} at ${width}x${height} with lazy chunk-2 load and 1080x1350 PNG card`, async () => {
       if (!browser) throw new Error("Browser not launched");
       const context = await browser.newContext({ viewport: { width, height } });
       const page = await context.newPage();
@@ -191,7 +197,7 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
 
       expect(cardStats).not.toBeNull();
       expect(cardStats?.width).toBe(1080);
-      expect(cardStats?.height).toBe(1920);
+      expect(cardStats?.height).toBe(1350);
       expect(cardStats?.variance ?? 0).toBeGreaterThan(25);
 
       // Verify chunk-2 lazy-load fetch happened
@@ -206,4 +212,24 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
       await context.close();
     }, 30_000);
   }
+
+  test("card-renderer pure helpers enforce WCAG surface luminance, readable text color, and Thai truncation", () => {
+    expect(normalizeCardSurface(undefined)).toBe("#0B132B");
+    expect(normalizeCardSurface(["#0B132B"])).toBe("#0B132B");
+    // Bright white surface is darkened well below bright luminance
+    const darkened = normalizeCardSurface(["#FFFFFF"]);
+    expect(darkened).not.toBe("#FFFFFF");
+    expect(selectReadableTextColor(darkened)).toBe("#F8FAFC");
+    expect(selectReadableTextColor("#F8FAFC")).toBe("#0B132B");
+
+    const thaiLines = [
+      "• จุดไฟสัญญาณบนยอดผาหินท่ามกลางพายุฝน",
+      "• ค้นพบแหล่งน้ำจืดกลางป่าทึบในวันที่สอง",
+      "• ซ่อมวิทยุฉุกเฉินจากซากเรืออับปางสำเร็จ",
+      "• ส่งสัญญาณขอความช่วยเหลือไปยังเรือสินค้า",
+    ];
+    const truncated = truncateMilestonesToHeight(thaiLines, 38, 960, 1040);
+    expect(truncated.length).toBe(3);
+    expect(truncated[2]?.endsWith("…")).toBe(true);
+  });
 });

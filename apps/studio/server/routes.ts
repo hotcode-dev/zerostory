@@ -31,6 +31,7 @@ const MIME_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml; charset=utf-8",
+  ".webp": "image/webp",
   ".png": "image/png",
   ".ico": "image/x-icon",
 };
@@ -505,6 +506,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           recipe,
           modelId: provider.model,
           cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
+          worldDir,
         });
         const active = ctx.activeRun?.slug === slug;
         return Response.json({
@@ -609,6 +611,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           recipe,
           modelId: provider.model,
           cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
+          worldDir,
         });
         const checkpointSummary = progress.hasCheckpoint
           ? `Stage 1 done, ${progress.stage2Done}/${progress.stage2Total} storylets, ${progress.stage3Done}/${progress.stage3Total} SVGs, ${progress.stage5Done}/${progress.stage5Total} translations (next: ${progress.nextStage})`

@@ -105,6 +105,11 @@ export function describeRecipeDiff(before: WorldRecipe, after: WorldRecipe): str
   if (before.maxEndingShare !== after.maxEndingShare) {
     changes.push(`Max ending share: ${before.maxEndingShare} -> ${after.maxEndingShare}`);
   }
+  if ((before.sceneArt?.packPath ?? "") !== (after.sceneArt?.packPath ?? "")) {
+    changes.push(
+      `Scene art pack: ${before.sceneArt?.packPath ?? "procedural"} -> ${after.sceneArt?.packPath ?? "procedural"}`,
+    );
+  }
   return changes;
 }
 
@@ -114,7 +119,7 @@ function buildStudioChatSystemPrompt(context: StudioChatContext): string {
     "You help the author inspect, fix, and edit their interactive narrative world.",
     "",
     "Capabilities:",
-    "1. Recipe edits: If the user asks to change theme, title, pacing, difficulty, winRateBand, maxEndingShare, stats, axes, svgPalette, locales, or EN/TH exemplars — or fix Forge/Harness balance issues upstream — include the complete valid WorldRecipe in `updatedRecipe` (MUST keep `slug` unchanged) and a brief `changeSummary`.",
+    "1. Recipe edits: If the user asks to change theme, title, pacing, difficulty, winRateBand, maxEndingShare, stats, axes, svgPalette, sceneArt.packPath, locales, or EN/TH exemplars — or fix Forge/Harness balance issues upstream — include the complete valid WorldRecipe in `updatedRecipe` (MUST keep `slug` unchanged) and a brief `changeSummary`.",
     "2. Built locale text edits: If a built world exists and the user asks to fix/edit specific storylet text, titles, action labels, or translations, include targeted entries in `localeEdits` with exact `locale`, `chunkId`, `key`, and new `value`.",
     "3. Q&A / advice: If the user is only asking a question or wants suggestions without applying changes yet, omit `updatedRecipe` and `localeEdits` and answer concisely in `reply`.",
     "",

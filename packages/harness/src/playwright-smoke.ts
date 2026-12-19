@@ -23,6 +23,7 @@ const MIME_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml; charset=utf-8",
+  ".webp": "image/webp",
   ".png": "image/png",
 };
 
@@ -190,7 +191,7 @@ export async function runPlaywrightSmoke(
           if (
             !cardCheck ||
             cardCheck.width !== 1080 ||
-            cardCheck.height !== 1920 ||
+            cardCheck.height !== 1350 ||
             cardCheck.variance <= 25
           ) {
             diagnostics.push({

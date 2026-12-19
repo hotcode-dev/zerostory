@@ -1,7 +1,11 @@
 import type { ResultCardPayload } from "@zerostory/engine";
 
 const CARD_WIDTH = 1080;
-const CARD_HEIGHT = 1920;
+const CARD_HEIGHT = 1350;
+const SCENE_BAND_HEIGHT = 540;
+const DIVIDER_HEIGHT = 3;
+const DEFAULT_SURFACE_HEX = "#0B132B";
+const MAX_SURFACE_LUMINANCE = 0.12;
 const FONT_STACK =
   'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Sarabun", "Thonburi", "Noto Sans Thai", sans-serif';
 
@@ -11,6 +15,91 @@ interface SegmenterLike {
 
 interface IntlWithSegmenter {
   Segmenter?: new (locale: string, options: { granularity: "word" | "grapheme" }) => SegmenterLike;
+}
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const match = hex.trim().match(/^#([0-9a-fA-F]{6})$/);
+  if (!match?.[1]) return null;
+  const n = Number.parseInt(match[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function toHexRgb(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const hex = (v: number) => clamp(v).toString(16).padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}`.toUpperCase();
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  const linearize = (channel: number) => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+function contrastRatio(lumA: number, lumB: number): number {
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
+ * Normalizes palette[0] to a dark surface with WCAG relative luminance <= 0.12.
+ * Defaults to #0B132B when palette is missing or invalid.
+ */
+export function normalizeCardSurface(palette?: readonly string[]): string {
+  const candidate = palette?.[0];
+  const rgb = candidate ? parseHexRgb(candidate) : null;
+  if (!rgb) {
+    return DEFAULT_SURFACE_HEX;
+  }
+
+  let [r, g, b] = rgb;
+  let lum = relativeLuminance(r, g, b);
+  let guard = 0;
+  while (lum > MAX_SURFACE_LUMINANCE && guard < 24) {
+    r *= 0.84;
+    g *= 0.84;
+    b *= 0.84;
+    lum = relativeLuminance(r, g, b);
+    guard++;
+  }
+  return toHexRgb(r, g, b);
+}
+
+/**
+ * Selects #F8FAFC or #0B132B maximizing WCAG AA contrast (>= 4.5:1) against surfaceHex.
+ */
+export function selectReadableTextColor(surfaceHex: string): "#F8FAFC" | "#0B132B" {
+  const rgb = parseHexRgb(surfaceHex) ?? [11, 19, 43];
+  const bgLum = relativeLuminance(rgb[0], rgb[1], rgb[2]);
+  const lightLum = relativeLuminance(248, 250, 252);
+  const darkLum = relativeLuminance(11, 19, 43);
+  return contrastRatio(lightLum, bgLum) >= contrastRatio(darkLum, bgLum) ? "#F8FAFC" : "#0B132B";
+}
+
+/**
+ * Truncates milestone lines to fit strictly before maxY, appending "…" when truncated.
+ */
+export function truncateMilestonesToHeight(
+  lines: readonly string[],
+  lineHeight: number,
+  startY: number,
+  maxY: number,
+): string[] {
+  if (lines.length === 0 || lineHeight <= 0 || startY > maxY) {
+    return [];
+  }
+  const maxLines = Math.max(1, Math.floor((maxY - startY) / lineHeight) + 1);
+  if (lines.length <= maxLines) {
+    return [...lines];
+  }
+  const kept = lines.slice(0, maxLines);
+  const lastIdx = kept.length - 1;
+  const last = kept[lastIdx] ?? "";
+  kept[lastIdx] = last.endsWith("…") ? last : `${last.replace(/[\s.]+$/, "")}…`;
+  return kept;
 }
 
 function segmentText(text: string, locale: string, granularity: "word" | "grapheme"): string[] {
@@ -58,7 +147,6 @@ function wrapText(
         current = word;
       }
 
-      // Grapheme-cluster fallback if a single segment still exceeds maxWidth
       if (ctx.measureText(current).width > maxWidth) {
         const graphemes = segmentText(current, locale, "grapheme");
         let chunk = "";
@@ -82,25 +170,49 @@ function wrapText(
   return lines;
 }
 
-async function drawSvgBackground(ctx: CanvasRenderingContext2D, svgText: string): Promise<void> {
-  const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
+async function drawSceneBand(
+  ctx: CanvasRenderingContext2D,
+  bgUrl: string,
+  pixelated: boolean,
+): Promise<void> {
+  const response = await fetch(bgUrl);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} loading scene asset ${bgUrl}`);
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
   try {
     const img = new Image();
-    img.width = CARD_WIDTH;
-    img.height = CARD_HEIGHT;
-    img.src = url;
+    img.src = objectUrl;
     await img.decode();
-    ctx.drawImage(img, 0, 0, CARD_WIDTH, CARD_HEIGHT);
+
+    const srcW = img.naturalWidth || CARD_WIDTH;
+    const srcH = img.naturalHeight || SCENE_BAND_HEIGHT;
+    const targetAspect = CARD_WIDTH / SCENE_BAND_HEIGHT;
+    const srcAspect = srcW / srcH;
+
+    let sx = 0;
+    let sy = 0;
+    let sw = srcW;
+    let sh = srcH;
+    if (srcAspect > targetAspect) {
+      sw = srcH * targetAspect;
+      sx = (srcW - sw) / 2;
+    } else if (srcAspect < targetAspect) {
+      sh = srcW / targetAspect;
+      sy = (srcH - sh) / 2;
+    }
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = !pixelated;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, CARD_WIDTH, SCENE_BAND_HEIGHT);
+    ctx.restore();
   } finally {
-    URL.revokeObjectURL(url);
+    URL.revokeObjectURL(objectUrl);
   }
 }
 
-export async function renderResultCardPng(
-  payload: ResultCardPayload,
-  svgText: string,
-): Promise<File> {
+export async function renderResultCardPng(payload: ResultCardPayload): Promise<File> {
   const canvas = document.createElement("canvas");
   canvas.width = CARD_WIDTH;
   canvas.height = CARD_HEIGHT;
@@ -109,121 +221,131 @@ export async function renderResultCardPng(
     throw new Error("Canvas 2D context unavailable");
   }
 
-  // Fallback dark background
-  ctx.fillStyle = "#0B132B";
-  ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+  const surfaceColor = normalizeCardSurface(payload.palette);
+  const fgColor = selectReadableTextColor(surfaceColor);
+  const secondaryHighlight = payload.palette?.[1] ?? "#5BC0BE";
+  const accentColor = payload.palette?.[2] ?? "#F4A261";
+  const mutedColor = fgColor === "#F8FAFC" ? "#CBD5E1" : "#334155";
+
+  // Top scene band backdrop
+  ctx.fillStyle = "#050914";
+  ctx.fillRect(0, 0, CARD_WIDTH, SCENE_BAND_HEIGHT);
 
   try {
-    await drawSvgBackground(ctx, svgText);
-  } catch {
-    // Keep gradient backdrop if SVG decode fails
+    await drawSceneBand(ctx, payload.bgUrl, Boolean(payload.bgAsset?.pixelated));
+  } catch (err) {
+    console.error("[zerostory]", {
+      assetKind: "card-scene",
+      bgTag: payload.bgTag,
+      locale: payload.locale,
+      err,
+    });
   }
 
-  // Scrim overlay for contrast
-  const scrim = ctx.createLinearGradient(0, 0, 0, CARD_HEIGHT);
-  scrim.addColorStop(0, "rgba(11, 19, 43, 0.55)");
-  scrim.addColorStop(0.45, "rgba(11, 19, 43, 0.45)");
-  scrim.addColorStop(0.75, "rgba(11, 19, 43, 0.92)");
-  scrim.addColorStop(1, "rgba(11, 19, 43, 0.98)");
-  ctx.fillStyle = scrim;
-  ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+  // Bottom solid typography band (zero scrim over scene art)
+  ctx.fillStyle = surfaceColor;
+  ctx.fillRect(0, SCENE_BAND_HEIGHT, CARD_WIDTH, CARD_HEIGHT - SCENE_BAND_HEIGHT);
 
-  const padX = 84;
+  // 3px accent divider separating scene and typography bands
+  ctx.fillStyle = accentColor;
+  ctx.fillRect(0, SCENE_BAND_HEIGHT, CARD_WIDTH, DIVIDER_HEIGHT);
+
+  const padX = 72;
   const contentWidth = CARD_WIDTH - padX * 2;
-  let cursorY = 120;
+  // Constrain top row to x < 820, keeping Milestone 2's reserved horizon avatar slot (x >= 830) clear
+  const topRowMaxWidth = 820 - padX;
 
-  // World title
-  ctx.fillStyle = "#5BC0BE";
-  ctx.font = `700 34px ${FONT_STACK}`;
-  ctx.fillText(payload.worldTitle.toUpperCase(), padX, cursorY);
-
-  // Category badge
-  cursorY += 56;
+  // Top typography row: Ending Category Badge + World Title
   const badgeText = payload.endingCategory.toUpperCase();
-  ctx.font = `700 28px ${FONT_STACK}`;
-  const badgeWidth = ctx.measureText(badgeText).width + 44;
-  ctx.fillStyle =
-    payload.endingCategory === "death" ? "rgba(231, 111, 81, 0.85)" : "rgba(42, 157, 143, 0.9)";
-  ctx.fillRect(padX, cursorY - 34, badgeWidth, 48);
-  ctx.fillStyle = "#FFFFFF";
-  ctx.fillText(badgeText, padX + 22, cursorY);
+  ctx.font = `700 24px ${FONT_STACK}`;
+  const badgeWidth = Math.min(topRowMaxWidth, ctx.measureText(badgeText).width + 36);
+  const badgeY = SCENE_BAND_HEIGHT + 34;
+  ctx.fillStyle = payload.endingCategory === "death" ? "#E76F51" : secondaryHighlight;
+  ctx.fillRect(padX, badgeY, badgeWidth, 40);
+  ctx.fillStyle = selectReadableTextColor(
+    payload.endingCategory === "death" ? "#E76F51" : secondaryHighlight,
+  );
+  ctx.fillText(badgeText, padX + 18, badgeY + 28);
 
-  // Move to lower storytelling panel
-  cursorY = 820;
+  const worldTitleX = padX + badgeWidth + 20;
+  const remainingTopWidth = 820 - worldTitleX;
+  if (remainingTopWidth > 120) {
+    ctx.fillStyle = secondaryHighlight;
+    ctx.font = `700 26px ${FONT_STACK}`;
+    const titlePreview =
+      wrapText(ctx, payload.worldTitle.toUpperCase(), remainingTopWidth, payload.locale)[0] ?? "";
+    ctx.fillText(titlePreview, worldTitleX, badgeY + 29, remainingTopWidth);
+  }
 
-  // Authored Ending Title
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = `800 68px ${FONT_STACK}`;
-  const titleLines = wrapText(ctx, payload.endingTitle, contentWidth, payload.locale);
-  for (const line of titleLines.slice(0, 3)) {
+  // Ending Title (max 2 lines)
+  let cursorY = SCENE_BAND_HEIGHT + 136;
+  ctx.fillStyle = fgColor;
+  ctx.font = `800 58px ${FONT_STACK}`;
+  const titleLines = wrapText(ctx, payload.endingTitle, contentWidth, payload.locale).slice(0, 2);
+  for (const line of titleLines) {
     ctx.fillText(line, padX, cursorY);
-    cursorY += 86;
+    cursorY += 72;
   }
 
   // Playstyle Archetype
-  cursorY += 8;
-  ctx.fillStyle = "#F4A261";
-  ctx.font = `700 40px ${FONT_STACK}`;
-  const archLines = wrapText(ctx, payload.archetypeTitle, contentWidth, payload.locale);
-  for (const line of archLines.slice(0, 2)) {
-    ctx.fillText(line, padX, cursorY);
-    cursorY += 54;
-  }
-
-  // Epilogue
-  cursorY += 20;
-  ctx.fillStyle = "#E2E8F0";
-  ctx.font = `400 34px ${FONT_STACK}`;
-  const epilogueLines = wrapText(ctx, payload.endingEpilogue, contentWidth, payload.locale);
-  for (const line of epilogueLines.slice(0, 5)) {
-    ctx.fillText(line, padX, cursorY);
+  ctx.fillStyle = accentColor;
+  ctx.font = `700 34px ${FONT_STACK}`;
+  const archLine = wrapText(ctx, payload.archetypeTitle, contentWidth, payload.locale)[0] ?? "";
+  if (archLine) {
+    cursorY += 4;
+    ctx.fillText(archLine, padX, cursorY);
     cursorY += 50;
   }
 
-  // Milestones
-  if (payload.topMilestones.length > 0) {
-    cursorY += 28;
-    ctx.fillStyle = "#5BC0BE";
-    ctx.font = `700 28px ${FONT_STACK}`;
-    ctx.fillText("KEY MILESTONES", padX, cursorY);
-    cursorY += 44;
+  // Localized Milestones (omitting endingEpilogue; strictly truncated before footer)
+  const footerY = CARD_HEIGHT - 224;
+  const milestonesCeiling = footerY - 26;
+  if (payload.topMilestones.length > 0 && cursorY + 40 < milestonesCeiling) {
+    cursorY += 16;
+    ctx.fillStyle = secondaryHighlight;
+    ctx.font = `700 24px ${FONT_STACK}`;
+    ctx.fillText(payload.milestonesHeading, padX, cursorY);
+    cursorY += 40;
 
-    ctx.fillStyle = "#CBD5E1";
-    ctx.font = `400 30px ${FONT_STACK}`;
+    ctx.fillStyle = mutedColor;
+    ctx.font = `400 28px ${FONT_STACK}`;
+    const wrappedMilestones: string[] = [];
     for (const milestone of payload.topMilestones.slice(0, 3)) {
       const mLines = wrapText(ctx, `• ${milestone}`, contentWidth, payload.locale);
-      for (const line of mLines.slice(0, 2)) {
-        ctx.fillText(line, padX, cursorY);
-        cursorY += 42;
-      }
+      wrappedMilestones.push(...mLines.slice(0, 2));
+    }
+    const visibleMilestones = truncateMilestonesToHeight(
+      wrappedMilestones,
+      38,
+      cursorY,
+      milestonesCeiling,
+    );
+    for (const line of visibleMilestones) {
+      ctx.fillText(line, padX, cursorY);
+      cursorY += 38;
     }
   }
 
   // Stats Footer Box
-  const footerY = CARD_HEIGHT - 270;
   ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-  ctx.fillRect(padX, footerY, contentWidth, 160);
+  ctx.fillRect(padX, footerY, contentWidth, 132);
 
   const statCount = Math.max(1, payload.stats.length);
   const colW = contentWidth / statCount;
   payload.stats.forEach((stat, index) => {
     const x = padX + index * colW + 24;
-    ctx.fillStyle = "#94A3B8";
-    ctx.font = `600 26px ${FONT_STACK}`;
-    ctx.fillText(stat.label, x, footerY + 56);
-    ctx.fillStyle = "#FFFFFF";
-    ctx.font = `800 44px ${FONT_STACK}`;
-    ctx.fillText(`${stat.value}/${stat.max}`, x, footerY + 116);
+    ctx.fillStyle = mutedColor;
+    ctx.font = `600 24px ${FONT_STACK}`;
+    ctx.fillText(stat.label, x, footerY + 46);
+    ctx.fillStyle = fgColor;
+    ctx.font = `800 40px ${FONT_STACK}`;
+    ctx.fillText(`${stat.value}/${stat.max}`, x, footerY + 100);
   });
 
-  // Bottom metadata
-  ctx.fillStyle = "#94A3B8";
-  ctx.font = `600 26px ${FONT_STACK}`;
-  ctx.fillText(
-    `DAY ${payload.phase}/${payload.maxPhase}  •  TURN ${payload.turn}  •  ZEROSTORY`,
-    padX,
-    CARD_HEIGHT - 56,
-  );
+  // Bottom localized metadata
+  ctx.fillStyle = mutedColor;
+  ctx.font = `600 24px ${FONT_STACK}`;
+  ctx.fillText(`${payload.phaseLabel}  •  ZEROSTORY`, padX, CARD_HEIGHT - 44);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((result) => {

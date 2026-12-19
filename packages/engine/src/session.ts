@@ -1,4 +1,12 @@
-import type { ActionRouter, Ending, GameState, PlayerInput, Storylet } from "@zerostory/schema";
+import type {
+  ActionRouter,
+  AssetManifestEntry,
+  Ending,
+  GameState,
+  GlobalChunk,
+  PlayerInput,
+  Storylet,
+} from "@zerostory/schema";
 import type { ChunkLoader } from "./chunk-loader.ts";
 import {
   evaluateArchetype,
@@ -38,6 +46,7 @@ export interface StoryletView {
   body: string;
   bgTag: string;
   bgUrl: string;
+  bgAsset?: AssetManifestEntry;
   actions: ActionView[];
 }
 
@@ -48,6 +57,7 @@ export interface EndingView {
   epilogue: string;
   bgTag: string;
   bgUrl: string;
+  bgAsset?: AssetManifestEntry;
 }
 
 export interface ResultCardPayload {
@@ -63,6 +73,11 @@ export interface ResultCardPayload {
   maxPhase: number;
   turn: number;
   bgTag: string;
+  bgUrl: string;
+  bgAsset?: AssetManifestEntry;
+  palette?: string[];
+  phaseLabel: string;
+  milestonesHeading: string;
   locale: string;
 }
 
@@ -76,6 +91,8 @@ export interface SessionView {
   ticksPerPhase: number;
   maxPhase: number;
   turn: number;
+  uiPhaseLabel: string;
+  palette?: string[];
   stats: StatView[];
   currentStorylet: StoryletView | null;
   lastOutcomeText: string | null;
@@ -275,6 +292,7 @@ export class GameSession {
     const archetype = evaluateArchetype(state, globalChunk);
     const topMilestoneKeys = selectTopMilestones(state.milestones, 3);
     const stats = this.buildStatViews(state);
+    const locale = this.loader.getLocale();
 
     return {
       worldTitle: this.loader.translate("ui.world_title", state),
@@ -291,8 +309,27 @@ export class GameSession {
       maxPhase: globalChunk.maxPhase,
       turn: state.turn,
       bgTag: ending.bgTag,
-      locale: this.loader.getLocale(),
+      bgUrl: this.loader.getAssetUrl(ending.bgTag),
+      bgAsset: this.loader.getAssetEntry(ending.bgTag),
+      palette: globalChunk.palette,
+      phaseLabel: this.formatPhaseLabel(state, globalChunk, locale),
+      milestonesHeading: this.getMilestonesHeading(state, locale),
+      locale,
     };
+  }
+
+  private formatPhaseLabel(state: GameState, globalChunk: GlobalChunk, locale: string): string {
+    const isThai = locale === "th";
+    const phaseWord = this.loader.tryTranslate("ui.phase_label", state) ?? (isThai ? "วันที่" : "Day");
+    const turnWord = this.loader.tryTranslate("ui.turn_label", state) ?? (isThai ? "ตา" : "Turn");
+    return `${phaseWord} ${state.phase}/${globalChunk.maxPhase} • ${turnWord} ${state.turn}`;
+  }
+
+  private getMilestonesHeading(state: GameState, locale: string): string {
+    return (
+      this.loader.tryTranslate("ui.key_milestones", state) ??
+      (locale === "th" ? "เหตุการณ์สำคัญ" : "KEY MILESTONES")
+    );
   }
 
   private buildStatViews(state: GameState): StatView[] {
@@ -333,6 +370,7 @@ export class GameSession {
         body: this.loader.translate(this.currentStorylet.bodyKey, state),
         bgTag: this.currentStorylet.bgTag,
         bgUrl: this.loader.getAssetUrl(this.currentStorylet.bgTag),
+        bgAsset: this.loader.getAssetEntry(this.currentStorylet.bgTag),
         actions: visibleActions,
       };
     }
@@ -346,12 +384,15 @@ export class GameSession {
         epilogue: this.loader.translate(this.currentEnding.epilogueKey, state),
         bgTag: this.currentEnding.bgTag,
         bgUrl: this.loader.getAssetUrl(this.currentEnding.bgTag),
+        bgAsset: this.loader.getAssetEntry(this.currentEnding.bgTag),
       };
     }
 
+    const locale = this.loader.getLocale();
+
     return {
       state,
-      locale: this.loader.getLocale(),
+      locale,
       availableLocales: [...manifest.locales],
       worldTitle: this.loader.translate("ui.world_title", state),
       phase: state.phase,
@@ -359,6 +400,8 @@ export class GameSession {
       ticksPerPhase: globalChunk.ticksPerPhase,
       maxPhase: globalChunk.maxPhase,
       turn: state.turn,
+      uiPhaseLabel: this.formatPhaseLabel(state, globalChunk, locale),
+      palette: globalChunk.palette,
       stats,
       currentStorylet: storyletView,
       lastOutcomeText: this.lastOutcomeTextKey

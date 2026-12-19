@@ -95,14 +95,19 @@ export function buildStage3Messages(
     {
       role: "system",
       content: [
-        "You are ZeroStory Forge Stage 3. Output ONLY a clean 1080x1920 SVG document (no markdown fences, no <script>, no <style>, no <foreignObject>, no external URLs).",
-        "Use only standard SVG vector primitives: svg, g, path, rect, circle, ellipse, polygon, polyline, line, defs, linearGradient, radialGradient, stop.",
-        `Use colors primarily from this palette: ${svgPalette.join(", ")}.`,
+        "You are ZeroStory Forge Stage 3. Classify a scene brief into a closed-vocabulary SceneSpec JSON object.",
+        "Allowed enum values:",
+        '- biome: "coast" | "ocean" | "jungle" | "forest" | "mountain" | "desert" | "city" | "village" | "interior" | "ruins" | "lighthouse" | "storm_sea"',
+        '- timeOfDay: "dawn" | "day" | "dusk" | "night" | "eclipse"',
+        '- weather: "clear" | "cloudy" | "rain" | "storm" | "fog" | "snow" | "ash"',
+        '- lighting: "warm" | "cool" | "moonlit" | "harsh" | "eerie"',
+        '- motif: "lighthouse" | "wrecked_boat" | "campfire" | "cabin" | "shrine" | "tower" | "pine_grove" | "palm_grove" | "waves" | "dock" | "cliff_arch" | "lantern" | "ruin_pillar" | "skyline" | "moon_gate" | "none"',
+        `- accentHex (optional): pick a #RRGGBB highlight color from ${svgPalette.join(", ")}.`,
       ].join("\n"),
     },
     {
       role: "user",
-      content: `Create a 1080x1920 vertical scene SVG for bgTag "${bgTagBrief.id}": ${bgTagBrief.brief}`,
+      content: `Produce a SceneSpec JSON for bgTag "${bgTagBrief.id}": ${bgTagBrief.brief}`,
     },
   ];
 }

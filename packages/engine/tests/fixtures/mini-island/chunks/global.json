@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "worldHash": "mini-island-v1",
   "ticksPerPhase": 12,
   "maxPhase": 2,
@@ -100,5 +100,6 @@
       "condition": { "op": "cmp_phase", "cmp": "gte", "value": 1 }
     }
   ],
-  "globalStorylets": []
+  "globalStorylets": [],
+  "palette": ["#0B132B", "#5BC0BE", "#F4A261"]
 }

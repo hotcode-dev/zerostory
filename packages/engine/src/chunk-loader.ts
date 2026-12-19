@@ -1,4 +1,5 @@
 import type {
+  AssetManifestEntry,
   GameState,
   GlobalChunk,
   LocaleChunk,
@@ -311,12 +312,16 @@ export class ChunkLoader {
     const key = `svg:${bgTag}`;
     if (this.inflightPrefetches.has(key)) return;
     const manifest = this.manifest;
-    if (!manifest?.assets[bgTag]) return;
+    const asset = manifest?.assets[bgTag];
+    if (!asset || asset.format === "webp") return;
 
     this.inflightPrefetches.add(key);
     void this.getAssetSvg(bgTag)
-      .catch(() => {
-        // Fire-and-forget prefetch ignores transient failures
+      .catch((err) => {
+        const g = globalThis as {
+          console?: { error?: (...args: unknown[]) => void };
+        };
+        g.console?.error?.("[zerostory]", { assetKind: "svg", bgTag, err });
       })
       .finally(() => {
         this.inflightPrefetches.delete(key);
@@ -367,6 +372,11 @@ export class ChunkLoader {
     return svgText;
   }
 
+  getAssetEntry(bgTag: string): AssetManifestEntry | undefined {
+    const manifest = this.manifest;
+    return manifest?.assets[bgTag];
+  }
+
   getAssetUrl(bgTag: string): string {
     const manifest = this.getManifest();
     const asset = manifest.assets[bgTag];
@@ -403,7 +413,7 @@ export class ChunkLoader {
     return all;
   }
 
-  translate(key: string, state?: GameState): string {
+  tryTranslate(key: string, state?: GameState): string | undefined {
     const localeMap = this.localeChunks.get(this.currentLocale);
     let raw: string | undefined;
     if (localeMap) {
@@ -414,7 +424,17 @@ export class ChunkLoader {
         }
       }
     }
-    const text = raw ?? key;
-    return state ? interpolateText(text, state) : text;
+    if (raw === undefined) {
+      return undefined;
+    }
+    return state ? interpolateText(raw, state) : raw;
+  }
+
+  translate(key: string, state?: GameState): string {
+    const translated = this.tryTranslate(key, state);
+    if (translated !== undefined) {
+      return translated;
+    }
+    return state ? interpolateText(key, state) : key;
   }
 }

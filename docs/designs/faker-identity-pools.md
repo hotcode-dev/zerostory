@@ -8,7 +8,7 @@
 
 ## Overview
 
-Milestone 1 ([procedural-scene-art-and-4x5-card.md](./procedural-scene-art-and-4x5-card.md)) introduced `2:1` procedural scenes and a `4:5` (`1080x1350`) editorial share card with a reserved identity header slot; Milestone 2 ([reactive-avatars-and-portrait-packs.md](./reactive-avatars-and-portrait-packs.md)) added opt-in mood- and aging-reactive avatars. However, every playthrough of a ZeroStory world still shares the same anonymous 2nd-person protagonist with no randomized birthplace, nationality, name, or personal profile.
+Milestone 1 ([procedural-scene-art-and-4x5-card.md](./procedural-scene-art-and-4x5-card.md)) introduced `2:1` procedural scenes and a `4:5` (`1080x1350`) two-band editorial share card; Milestone 2 ([reactive-avatars-and-portrait-packs.md](./reactive-avatars-and-portrait-packs.md)) added opt-in mood- and aging-reactive avatars. However, every playthrough of a ZeroStory world still shares the same anonymous 2nd-person protagonist with no randomized birthplace, nationality, name, or personal profile.
 
 This design document covers **Milestone 3**: an **opt-in, build-time `@faker-js/faker` identity pool compiler and deterministic runtime persona system** (inspired by viral life-sim games such as *1 in 8 Billion*). At build time, `packages/forge` compiles a compact, character-capped JSON identity pool of weighted countries, English/Latin names, localized cities, and localized occupations. At runtime, `packages/engine` rolls a deterministic identity per playthrough from an isolated sub-seed, displays it in the mobile HUD and `4:5` share card, and optionally interpolates `{{persona.name}}`, `{{persona.city}}`, and `{{persona.country}}` in storylet body prose with live `EN` ↔ `TH` locale switching.
 
@@ -140,13 +140,13 @@ WorldRecipe (optional identity: { enabled, weighting, countries?, enableProseTok
 *   **`packages/engine/src/session.ts`:**
     *   On new run (`init()` / `restart()`), if `loader.getIdentityPool()` is non-null and no valid saved `state.persona` exists, call `rollPersonaIndices(seed, pool)` and persist inside `GameState.persona`.
     *   On `buildView()` and `switchLocale(lang)`, re-resolve `ResolvedPersonaView` against the active `locale` so `country`, `city`, and `job` switch cleanly between `EN` and `TH` while `displayName` stays in English/Latin script.
-    *   Pass `persona` to `interpolateText()` for storylet body and ending epilogue, populate `SessionView.persona`, and populate Milestone 1's reserved `ResultCardPayload.identity` (`{ displayName, subtitle, badge }`).
+    *   Pass `persona` to `interpolateText()` for storylet body and ending epilogue, populate `SessionView.persona`, and extend `ResultCardPayload` with optional `identity?: { displayName: string; subtitle: string; badge: string }`.
 
 ### 4. Mobile HUD, `4:5` Share Card, Harness & Studio (`apps/web`, `packages/harness`, `apps/studio`)
 
 *   **`apps/web/src/main.ts` & `apps/web/src/styles.css`:**
     *   When `view.persona` is present, render a compact single-line `.persona-chip` (`displayName · city, country`) above the stat chips in `.play-panel` (with `text-overflow: ellipsis` safety).
-    *   `apps/web/src/card-renderer.ts` renders `payload.identity` in the Milestone 1 reserved identity header slot (`displayName` + localized `subtitle` + `badge` pill) with WCAG AA contrast and `Intl.Segmenter` wrapping.
+    *   `apps/web/src/card-renderer.ts` renders `payload.identity` in an opt-in identity header row (`displayName` + localized `subtitle` + `badge` pill) with WCAG AA contrast and `Intl.Segmenter` wrapping.
 *   **Harness QA (`packages/harness/src/i18n-qa.ts`, `packages/harness/src/playwright-smoke.ts`):**
     *   Add `I18N_PERSONA_TOKEN_DISALLOWED_SLOT` error in `i18n-qa.ts` whenever `{{persona.*}}` appears in action button labels (`action.*.label`) or storylet titles (`storylet.*.title`), or anywhere when `identity.enableProseTokens` is false. Existing `validateLocalePair()` automatically enforces `EN`/`TH` token parity.
     *   In `playwright-smoke.ts`, when `manifest.identityPoolPath` is present, verify `.persona-chip` renders non-empty text in both `en` and `th` without triggering `SMOKE_TEXT_OVERFLOW` at `375x667` / `390x844`.

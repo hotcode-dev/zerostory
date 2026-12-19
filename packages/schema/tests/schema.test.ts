@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
+  AssetPackManifestSchema,
   BoundedPredicateSchema,
   BridgeBriefSchema,
   EffectSchema,
@@ -14,6 +15,7 @@ import {
   ProviderConfigSchema,
   RouteResultSchema,
   SCHEMA_VERSION,
+  SceneSpecSchema,
   StoryletChunkSchema,
   WorldBibleSchema,
   WorldManifestSchema,
@@ -188,8 +190,10 @@ describe("@zerostory/schema", () => {
         },
       ],
       globalStorylets: [],
+      palette: ["#0B132B", "#5BC0BE", "#F4A261"],
     };
 
+    expect(SCHEMA_VERSION).toBe(2);
     expect(GlobalChunkSchema.safeParse(globalChunk).success).toBe(true);
     expect(
       StoryletChunkSchema.safeParse({ chunkId: "chunk-1", storylets: [storylet] }).success,
@@ -211,7 +215,12 @@ describe("@zerostory/schema", () => {
         },
       },
       assets: {
-        beach_day: { path: "assets/beach_day.svg", width: 1080, height: 1920 },
+        beach_day: {
+          path: "assets/beach_day.svg",
+          width: 1280,
+          height: 640,
+          format: "svg",
+        },
       },
     };
     expect(WorldManifestSchema.safeParse(manifest).success).toBe(true);
@@ -339,5 +348,81 @@ describe("@zerostory/schema", () => {
       structuredOutputMode: "json_schema",
     });
     expect(provider.timeoutMs).toBe(120_000);
+  });
+
+  test("validates SceneSpecSchema and AssetPackManifestSchema", () => {
+    expect(
+      SceneSpecSchema.safeParse({
+        biome: "lighthouse",
+        timeOfDay: "dusk",
+        weather: "storm",
+        lighting: "warm",
+        motif: "lighthouse",
+        accentHex: "#F4A261",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      SceneSpecSchema.safeParse({
+        biome: "volcano",
+        timeOfDay: "dusk",
+        weather: "clear",
+        lighting: "warm",
+        motif: "none",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      SceneSpecSchema.safeParse({
+        biome: "coast",
+        timeOfDay: "day",
+        weather: "clear",
+        lighting: "warm",
+        motif: "none",
+        accentHex: "not-a-hex",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AssetPackManifestSchema.safeParse({
+        schemaVersion: 1,
+        id: "pixel-coast",
+        kind: "scene",
+        format: "webp",
+        width: 640,
+        height: 320,
+        pixelated: true,
+        license: "CC0-1.0",
+        entries: {
+          beach_day: { path: "beach_day.webp" },
+        },
+      }).success,
+    ).toBe(true);
+
+    expect(
+      AssetPackManifestSchema.safeParse({
+        schemaVersion: 1,
+        id: "bad-kind",
+        kind: "avatar",
+        format: "webp",
+        width: 640,
+        height: 320,
+        license: "CC0-1.0",
+        entries: { default: { path: "a.webp" } },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AssetPackManifestSchema.safeParse({
+        schemaVersion: 1,
+        id: "bad-dims",
+        kind: "scene",
+        format: "svg",
+        width: 0,
+        height: 320,
+        license: "MIT",
+        entries: { default: { path: "a.svg" } },
+      }).success,
+    ).toBe(false);
   });
 });

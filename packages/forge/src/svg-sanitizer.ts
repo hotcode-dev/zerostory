@@ -51,6 +51,7 @@ const ALLOWED_ATTRS = new Set([
   "stop-opacity",
   "gradientUnits",
   "gradientTransform",
+  "preserveAspectRatio",
 ]);
 
 const MAX_SVG_BYTES = 32 * 1024;
@@ -58,8 +59,38 @@ const MAX_ELEMENTS = 300;
 const LOCAL_URL_REGEX = /^url\(#[-a-zA-Z0-9_]+\)$/;
 
 export type SanitizeSvgResult =
-  | { ok: true; svg: string; elementCount: number; drawableCount: number }
+  | {
+      ok: true;
+      svg: string;
+      elementCount: number;
+      drawableCount: number;
+      width: number;
+      height: number;
+    }
   | { ok: false; reason: string };
+
+function parsePositiveNumber(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.endsWith("%")) return null;
+  const match = trimmed.match(/^([0-9]+(?:\.[0-9]+)?)(?:px)?$/i);
+  if (!match?.[1]) return null;
+  const num = Number.parseFloat(match[1]);
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+}
+
+function parseViewBoxDimensions(raw: string | undefined): { width: number; height: number } | null {
+  if (!raw) return null;
+  const parts = raw
+    .trim()
+    .split(/[\s,]+/)
+    .map((p) => Number.parseFloat(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
+  const width = parts[2] ?? 0;
+  const height = parts[3] ?? 0;
+  if (width <= 0 || height <= 0) return null;
+  return { width: Math.round(width), height: Math.round(height) };
+}
 
 type OrderedNode = Record<string, unknown>;
 
@@ -132,7 +163,10 @@ function sanitizeNodeList(
   return out;
 }
 
-export function sanitizeSvg(rawSvg: string): SanitizeSvgResult {
+export function sanitizeSvg(
+  rawSvg: string,
+  targetDimensions?: { width: number; height: number },
+): SanitizeSvgResult {
   const markup = extractSvgMarkup(rawSvg);
   if (Buffer.byteLength(markup, "utf8") > MAX_SVG_BYTES) {
     return { ok: false, reason: `SVG exceeds ${MAX_SVG_BYTES} byte limit` };
@@ -172,14 +206,45 @@ export function sanitizeSvg(rawSvg: string): SanitizeSvgResult {
     return { ok: false, reason: "SVG contains 0 drawable elements after sanitization" };
   }
 
-  // Normalize root <svg> attributes to 1080x1920
+  // Normalize root <svg> attributes with explicit numeric width, height, and viewBox
   const rootAttrs = (svgRoot[":@"] as Record<string, string> | undefined) ?? {};
+  let finalWidth: number;
+  let finalHeight: number;
+  let finalViewBox: string;
+
+  if (targetDimensions) {
+    finalWidth = Math.round(targetDimensions.width);
+    finalHeight = Math.round(targetDimensions.height);
+    const existingVb = parseViewBoxDimensions(rootAttrs["@_viewBox"]);
+    finalViewBox = existingVb
+      ? (rootAttrs["@_viewBox"] as string).trim()
+      : `0 0 ${finalWidth} ${finalHeight}`;
+  } else {
+    const attrW = parsePositiveNumber(rootAttrs["@_width"]);
+    const attrH = parsePositiveNumber(rootAttrs["@_height"]);
+    const vbDims = parseViewBoxDimensions(rootAttrs["@_viewBox"]);
+
+    if (attrW && attrH) {
+      finalWidth = attrW;
+      finalHeight = attrH;
+      finalViewBox = vbDims
+        ? (rootAttrs["@_viewBox"] as string).trim()
+        : `0 0 ${finalWidth} ${finalHeight}`;
+    } else if (vbDims) {
+      finalWidth = vbDims.width;
+      finalHeight = vbDims.height;
+      finalViewBox = (rootAttrs["@_viewBox"] as string).trim();
+    } else {
+      return { ok: false, reason: "Missing numeric width/height or viewBox" };
+    }
+  }
+
   svgRoot[":@"] = {
     ...rootAttrs,
     "@_xmlns": "http://www.w3.org/2000/svg",
-    "@_width": "1080",
-    "@_height": "1920",
-    "@_viewBox": "0 0 1080 1920",
+    "@_width": String(finalWidth),
+    "@_height": String(finalHeight),
+    "@_viewBox": finalViewBox,
   };
 
   const builder = new XMLBuilder({
@@ -199,5 +264,7 @@ export function sanitizeSvg(rawSvg: string): SanitizeSvgResult {
     svg: built,
     elementCount: counters.elements,
     drawableCount: counters.drawables,
+    width: finalWidth,
+    height: finalHeight,
   };
 }

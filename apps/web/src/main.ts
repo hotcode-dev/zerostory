@@ -6,7 +6,7 @@ import {
   type SessionView,
   getSaveKey,
 } from "@zerostory/engine";
-import { renderResultCardPng, shareResultCard } from "./card-renderer.ts";
+import { normalizeCardSurface, renderResultCardPng, shareResultCard } from "./card-renderer.ts";
 
 class SafeStorage {
   private readonly memory = new Map<string, string>();
@@ -124,14 +124,19 @@ async function boot(): Promise<void> {
     }
 
     try {
-      const svgText = await session.getAssetSvg(payload.bgTag);
-      const file = await renderResultCardPng(payload, svgText);
+      const file = await renderResultCardPng(payload);
       clearCardCache();
       renderedCardFile = file;
       renderedCardEndingId = `${payload.endingId}:${payload.locale}`;
       renderedCardUrl = URL.createObjectURL(file);
       render(session.getView());
-    } catch {
+    } catch (err) {
+      console.error("[zerostory]", {
+        assetKind: "card",
+        bgTag: payload.bgTag,
+        locale: payload.locale,
+        err,
+      });
       errorMessage = "Could not render result card PNG.";
       render(session.getView());
     }
@@ -141,28 +146,37 @@ async function boot(): Promise<void> {
     document.documentElement.lang = view.locale;
     document.title = view.worldTitle;
 
+    if (view.palette && view.palette.length > 0) {
+      root.style.setProperty("--bg", normalizeCardSurface(view.palette));
+      if (view.palette[1]) {
+        root.style.setProperty("--teal", view.palette[1]);
+      }
+      if (view.palette[2]) {
+        root.style.setProperty("--accent", view.palette[2]);
+      }
+    }
+
     const fragment = document.createDocumentFragment();
 
-    // Background SVG stage
-    const sceneLayer = createEl("div", "scene-layer");
+    // Unobstructed 2:1 top scene stage (zero scrim, zero floating controls)
+    const sceneStage = createEl("div", "scene-stage");
     const bgUrl = view.ending?.bgUrl ?? view.currentStorylet?.bgUrl;
+    const bgAsset = view.ending?.bgAsset ?? view.currentStorylet?.bgAsset;
     if (bgUrl) {
-      const img = createEl("img", "scene-svg");
+      const img = createEl("img", bgAsset?.pixelated ? "scene-svg pixelated" : "scene-svg");
       img.src = bgUrl;
       img.alt = "";
-      sceneLayer.appendChild(img);
+      sceneStage.appendChild(img);
     }
-    sceneLayer.appendChild(createEl("div", "scene-scrim"));
-    fragment.appendChild(sceneLayer);
+    fragment.appendChild(sceneStage);
 
-    // HUD
+    // Solid bottom play panel (HUD + storylet/ending + choices)
+    const playPanel = createEl("div", "play-panel");
+
+    // HUD inside solid bottom panel
     const hud = createEl("header", "hud");
     const hudTop = createEl("div", "hud-top");
-    const phaseLabel =
-      view.locale === "th"
-        ? `วันที่ ${view.phase}/${view.maxPhase} • ตา ${view.turn}`
-        : `Day ${view.phase}/${view.maxPhase} • Turn ${view.turn}`;
-    hudTop.appendChild(createEl("div", "phase-pill", phaseLabel));
+    hudTop.appendChild(createEl("div", "phase-pill", view.uiPhaseLabel));
 
     const localeBar = createEl("div", "locale-bar");
     for (const loc of view.availableLocales) {
@@ -200,7 +214,7 @@ async function boot(): Promise<void> {
       statsRow.appendChild(chip);
     }
     hud.appendChild(statsRow);
-    fragment.appendChild(hud);
+    playPanel.appendChild(hud);
 
     // Error / retry banner
     if (errorMessage) {
@@ -219,10 +233,8 @@ async function boot(): Promise<void> {
         });
         banner.appendChild(retryBtn);
       }
-      fragment.appendChild(banner);
+      playPanel.appendChild(banner);
     }
-
-    fragment.appendChild(createEl("div", "stage-spacer"));
 
     // Main Card Panel
     const panel = createEl("section", "card-panel");
@@ -313,7 +325,8 @@ async function boot(): Promise<void> {
       panel.appendChild(actions);
     }
 
-    fragment.appendChild(panel);
+    playPanel.appendChild(panel);
+    fragment.appendChild(playPanel);
     root.replaceChildren(fragment);
   }
 

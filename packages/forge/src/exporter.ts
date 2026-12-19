@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   type ChunkManifestEntry,
@@ -13,15 +13,25 @@ import {
   type WorldManifest,
   type WorldRecipe,
 } from "@zerostory/schema";
+import type { CompiledSceneAsset } from "./scene-art/types.ts";
 
 export interface ExportWorldInput {
   recipe: WorldRecipe;
   bible: WorldBible;
   storylets: ReadonlyArray<Storylet>;
   locales: Record<string, Record<string, LocaleChunk>>;
-  svgs: Record<string, string>;
+  scenes: Record<string, CompiledSceneAsset>;
   distDir: string;
   shellDir?: string;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 }
 
 export interface ExportWorldResult {
@@ -48,7 +58,7 @@ function buildChunkTrigger(
 }
 
 export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
-  const { recipe, bible, storylets, locales, svgs, distDir } = input;
+  const { recipe, bible, storylets, locales, scenes, distDir } = input;
   const shellDir = input.shellDir ?? resolve(process.cwd(), "apps/web/dist-shell");
 
   if (!existsSync(join(shellDir, "app.js")) || !existsSync(join(shellDir, "index.html"))) {
@@ -72,10 +82,25 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     throw new Error("Cannot export world with 0 storylets");
   }
 
-  const worldHash = createHash("sha256")
-    .update(JSON.stringify({ slug: recipe.slug, storylets, endings: bible.endings, locales, svgs }))
-    .digest("hex")
-    .slice(0, 12);
+  const hasher = createHash("sha256");
+  hasher.update(
+    JSON.stringify({
+      slug: recipe.slug,
+      palette: recipe.svgPalette,
+      storylets,
+      endings: bible.endings,
+      locales,
+    }),
+  );
+  for (const bgTag of Object.keys(scenes).sort()) {
+    const asset = scenes[bgTag];
+    if (!asset) continue;
+    hasher.update(
+      `|${bgTag}:${asset.format}:${asset.width}x${asset.height}:${Boolean(asset.pixelated)}|`,
+    );
+    hasher.update(asset.buffer);
+  }
+  const worldHash = hasher.digest("hex").slice(0, 12);
 
   const initialChunkId = chunkOrder[0] as string;
   const chunkEntries: Record<string, ChunkManifestEntry> = {};
@@ -96,8 +121,15 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
   }
 
   const assets: WorldManifest["assets"] = {};
-  for (const bgTag of Object.keys(svgs)) {
-    assets[bgTag] = { path: `assets/${bgTag}.svg`, width: 1080, height: 1920 };
+  for (const [bgTag, asset] of Object.entries(scenes)) {
+    const ext = asset.format === "webp" ? "webp" : "svg";
+    assets[bgTag] = {
+      path: `assets/${bgTag}.${ext}`,
+      width: asset.width,
+      height: asset.height,
+      format: asset.format,
+      ...(asset.pixelated ? { pixelated: true } : {}),
+    };
   }
 
   const manifest: WorldManifest = {
@@ -141,6 +173,7 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     fallbackEndingId: fallbackEnding.id,
     archetypes: bible.archetypes,
     globalStorylets: [],
+    palette: [...recipe.svgPalette],
   };
 
   // Write static bundle atomically to distDir
@@ -148,8 +181,19 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
   mkdirSync(join(distDir, "chunks"), { recursive: true });
   mkdirSync(join(distDir, "assets"), { recursive: true });
 
-  // Copy prebuilt web shell
+  // Copy prebuilt web shell and inject HTML-attribute-escaped OG metadata
   cpSync(shellDir, distDir, { recursive: true });
+  const indexHtmlPath = join(distDir, "index.html");
+  if (existsSync(indexHtmlPath)) {
+    const rawDesc = (bible.outline[0]?.premise ?? recipe.title)
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+    const updatedHtml = readFileSync(indexHtmlPath, "utf8")
+      .replaceAll("__OG_TITLE__", escapeHtmlAttr(recipe.title))
+      .replaceAll("__OG_DESCRIPTION__", escapeHtmlAttr(rawDesc));
+    writeFileSync(indexHtmlPath, updatedHtml, "utf8");
+  }
 
   writeFileSync(join(distDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
   writeFileSync(join(distDir, "chunks/global.json"), JSON.stringify(globalChunk, null, 2), "utf8");
@@ -165,8 +209,13 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     }
   }
 
-  for (const [bgTag, svgText] of Object.entries(svgs)) {
-    writeFileSync(join(distDir, `assets/${bgTag}.svg`), svgText, "utf8");
+  for (const [bgTag, asset] of Object.entries(scenes)) {
+    const ext = asset.format === "webp" ? "webp" : "svg";
+    if (typeof asset.buffer === "string") {
+      writeFileSync(join(distDir, `assets/${bgTag}.${ext}`), asset.buffer, "utf8");
+    } else {
+      writeFileSync(join(distDir, `assets/${bgTag}.${ext}`), asset.buffer);
+    }
   }
 
   return { distDir, worldHash, manifest, globalChunk, chunks };

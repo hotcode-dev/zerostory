@@ -4,5 +4,8 @@ export * from "./exporter.ts";
 export * from "./llm-client.ts";
 export * from "./pipeline.ts";
 export * from "./prompts.ts";
+export * from "./scene-art/local-pack.ts";
+export * from "./scene-art/procedural-vector.ts";
+export * from "./scene-art/types.ts";
 export * from "./svg-sanitizer.ts";
 export * from "./translator.ts";

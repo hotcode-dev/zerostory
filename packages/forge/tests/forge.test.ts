@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PipelineEvent, WorldRecipe } from "@zerostory/schema";
@@ -14,6 +22,8 @@ import {
   computeStage5Hash,
   exportStaticWorld,
   inspectForgeProgress,
+  loadLocalScenePack,
+  renderProceduralVectorScene,
   runForgePipeline,
   sanitizeSvg,
   translateLocaleChunk,
@@ -57,15 +67,15 @@ describe("@zerostory/forge", () => {
     mockServer.stop();
   });
 
-  test("svg-sanitizer preserves paint order, strips XSS/unsafe attrs, and normalizes 1080x1920", () => {
+  test("svg-sanitizer preserves paint order, strips XSS/unsafe attrs, and normalizes dimensions", () => {
     const dirty = `
-      <svg width="200" height="400" onload="alert(1)" style="background:red">
+      <svg width="1280" height="640" onload="alert(1)" style="background:red">
         <script>alert("xss")</script>
         <foreignObject><div>evil</div></foreignObject>
         <defs>
           <linearGradient id="sky_grad"><stop offset="0%" stop-color="#0B132B"/></linearGradient>
         </defs>
-        <rect x="0" y="0" width="1080" height="1920" fill="url(#sky_grad)" onclick="evil()" />
+        <rect x="0" y="0" width="1280" height="640" fill="url(#sky_grad)" onclick="evil()" />
         <path d="M0 100 L100 200" fill="url(https://evil.example/x.svg#a)" stroke="#F4A261" />
         <circle cx="50" cy="50" r="20" fill="#E9C46A" xlink:href="javascript:alert(1)" />
       </svg>
@@ -74,9 +84,11 @@ describe("@zerostory/forge", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
 
-    expect(res.svg).toContain('width="1080"');
-    expect(res.svg).toContain('height="1920"');
-    expect(res.svg).toContain('viewBox="0 0 1080 1920"');
+    expect(res.width).toBe(1280);
+    expect(res.height).toBe(640);
+    expect(res.svg).toContain('width="1280"');
+    expect(res.svg).toContain('height="640"');
+    expect(res.svg).toContain('viewBox="0 0 1280 640"');
     expect(res.svg).not.toContain("<script");
     expect(res.svg).not.toContain("<foreignObject");
     expect(res.svg).not.toContain("onload");
@@ -90,8 +102,26 @@ describe("@zerostory/forge", () => {
     expect(res.svg.indexOf("<rect")).toBeLessThan(res.svg.indexOf("<path"));
     expect(res.svg.indexOf("<path")).toBeLessThan(res.svg.indexOf("<circle"));
 
+    // Synthesizes explicit numeric width/height from viewBox when percentage width/height is supplied
+    const vbOnly = sanitizeSvg(
+      `<svg width="100%" height="100%" viewBox="0 0 640 320"><rect width="640" height="320" fill="#0B132B"/></svg>`,
+    );
+    expect(vbOnly.ok).toBe(true);
+    if (vbOnly.ok) {
+      expect(vbOnly.width).toBe(640);
+      expect(vbOnly.height).toBe(320);
+      expect(vbOnly.svg).toContain('width="640"');
+      expect(vbOnly.svg).toContain('height="320"');
+    }
+
+    // Rejects SVG missing numeric width/height and viewBox
+    const noDims = sanitizeSvg(`<svg><rect width="10" height="10" fill="#000"/></svg>`);
+    expect(noDims.ok).toBe(false);
+
     // Rejects SVG with 0 drawable elements
-    const empty = sanitizeSvg(`<svg><defs><linearGradient id="g"/></defs></svg>`);
+    const empty = sanitizeSvg(
+      `<svg width="1280" height="640"><defs><linearGradient id="g"/></defs></svg>`,
+    );
     expect(empty.ok).toBe(false);
   });
 
@@ -101,8 +131,9 @@ describe("@zerostory/forge", () => {
       ...recipeA,
       svgPalette: ["#111111", "#222222"],
       thExemplars: ["ตัวอย่างใหม่"],
+      sceneArt: { packPath: "packs/custom" },
     };
-    // Stage 1 hash ignores svgPalette and thExemplars
+    // Stage 1 hash ignores svgPalette, thExemplars, and sceneArt
     expect(computeStage1Hash(recipeA, PROMPT_VERSION, "m1")).toBe(
       computeStage1Hash(recipeB, PROMPT_VERSION, "m1"),
     );
@@ -213,7 +244,7 @@ describe("@zerostory/forge", () => {
         },
         storylets: [],
         locales: {},
-        svgs: {},
+        scenes: {},
         distDir: "/tmp/nonexistent-dist",
         shellDir: "/tmp/definitely-missing-shell-dir",
       }),
@@ -371,4 +402,111 @@ describe("@zerostory/forge", () => {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test("renderProceduralVectorScene produces deterministic sanitized 1280x640 SVG", () => {
+    const spec = {
+      biome: "lighthouse" as const,
+      timeOfDay: "dusk" as const,
+      weather: "storm" as const,
+      lighting: "warm" as const,
+      motif: "lighthouse" as const,
+      accentHex: "#F4A261",
+    };
+    const a = renderProceduralVectorScene(spec, ["#0B132B", "#5BC0BE", "#F4A261"], "demo:beacon");
+    const b = renderProceduralVectorScene(spec, ["#0B132B", "#5BC0BE", "#F4A261"], "demo:beacon");
+    expect(a.format).toBe("svg");
+    expect(a.width).toBe(1280);
+    expect(a.height).toBe(640);
+    expect(a.buffer).toBe(b.buffer);
+    const sanitized = sanitizeSvg(String(a.buffer));
+    expect(sanitized.ok).toBe(true);
+    expect(String(a.buffer)).not.toContain("url(http");
+    expect(String(a.buffer)).not.toContain("href=");
+  });
+
+  test("loadLocalScenePack validates svg/webp packs and rejects symlink escapes and bad magic bytes", () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-pack-"));
+    const worldDir = join(tmpRoot, "world");
+    const packDir = join(worldDir, "my-pack");
+    const outsideFile = join(tmpRoot, "secret.svg");
+    mkdirSync(packDir, { recursive: true });
+    writeFileSync(
+      outsideFile,
+      `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640"><rect width="1280" height="640" fill="#111"/></svg>`,
+    );
+
+    try {
+      // Valid WebP pack
+      const webpBuf = Buffer.concat([
+        Buffer.from("RIFF"),
+        Buffer.alloc(4),
+        Buffer.from("WEBP"),
+        Buffer.alloc(16),
+      ]);
+      writeFileSync(join(packDir, "beach.webp"), webpBuf);
+      writeFileSync(
+        join(packDir, "pack.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: "pixel-pack",
+          kind: "scene",
+          format: "webp",
+          width: 640,
+          height: 320,
+          pixelated: true,
+          license: "CC0-1.0",
+          entries: { beach_day: { path: "beach.webp" } },
+        }),
+      );
+
+      const pack = loadLocalScenePack("my-pack", worldDir);
+      const resolved = pack.resolveScene("beach_day");
+      expect(resolved.format).toBe("webp");
+      expect(resolved.width).toBe(640);
+      expect(resolved.height).toBe(320);
+      expect(resolved.pixelated).toBe(true);
+      expect(() => pack.resolveScene("missing_tag")).toThrow("missing mapping");
+
+      // Invalid WebP magic bytes
+      writeFileSync(join(packDir, "bad.webp"), Buffer.from("NOT_A_WEBP_FILE"));
+      writeFileSync(
+        join(packDir, "pack.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: "bad-webp",
+          kind: "scene",
+          format: "webp",
+          width: 640,
+          height: 320,
+          license: "CC0-1.0",
+          entries: { beach_day: { path: "bad.webp" } },
+        }),
+      );
+      expect(() => loadLocalScenePack("my-pack", worldDir).resolveScene("beach_day")).toThrow(
+        "Invalid WebP binary header",
+      );
+
+      // Symlink escape rejected
+      symlinkSync(outsideFile, join(packDir, "escape.svg"));
+      writeFileSync(
+        join(packDir, "pack.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: "symlink-pack",
+          kind: "scene",
+          format: "svg",
+          width: 1280,
+          height: 640,
+          license: "CC0-1.0",
+          entries: { beach_day: { path: "escape.svg" } },
+        }),
+      );
+      expect(() => loadLocalScenePack("my-pack", worldDir).resolveScene("beach_day")).toThrow(
+        "escapes pack root",
+      );
+      expect(() => loadLocalScenePack("../outside", worldDir)).toThrow("path traversal");
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
