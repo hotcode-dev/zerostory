@@ -28,7 +28,7 @@ Running a full Forge + Harness build of `worlds/lighthouse-test` (`12` storylets
 
 *   **G1 (Zero unrepaired item/flag ownership gaps):** Reject `remove_item` actions lacking a `has_item` prerequisite in Stage 2's inner gate, flag `CLEAR_FLAG_WITHOUT_PRODUCER` and `TERMINAL_FLAG_CLEARED`, and automatically generate Stage 4 producer bridges for `MISSING_ITEM_PRODUCER` and `MISSING_FLAG_PRODUCER` diagnostics.
 *   **G2 (Detect unreachable phases and stat-drain traps):** Surface `UNRECOVERABLE_STAT_SINK` statically and `UNREACHABLE_CHUNK` / `EARLY_DEATH_SPIRAL` in Monte Carlo so broken pacing fails loudly and is visible in the coverage report.
-*   **G3 (Block mixed-language Thai leaks and enable playthrough QA):** Add `I18N_LATIN_LEAK` to `validateLocalePair` so Stage 5 retries offending Thai keys automatically, and generate deterministic per-ending Markdown transcripts (`en` / `th`) from Monte Carlo traces in `<100 ms` with `0` extra LLM calls.
+*   **G3 (Block mixed-language Thai leaks, decouple Stage 5 translation model, and enable playthrough QA):** Add `I18N_LATIN_LEAK` to `validateLocalePair` so Stage 5 retries offending Thai keys automatically, support an optional `translationProvider` override in settings so Stage 5 can use a Thai-strong LLM (e.g., Typhoon, Gemma 3, or Gemini Flash) independently of Stages 1–4, and generate deterministic per-ending Markdown transcripts (`en` / `th`) from Monte Carlo traces in `<100 ms` with `0` extra LLM calls.
 *   **G4 (Backward-compatible factual grounding):** Support optional `groundingNotes` (capped at `20` items, `240` chars each) in `WorldRecipeSchema` with zero migration required for existing `recipe.json` files and zero cache invalidation when omitted.
 *   **G5 (Overflow-safe Result Card with localized epitaph):** Prevent Canvas text collision with `footerY` in `apps/web/src/card-renderer.ts`, add an optional localized `ui.epitaph_template` interpolated in `GameSession`, and keep `apps/web/dist-shell/app.js` under the `20 KB` gzipped ceiling.
 
@@ -114,8 +114,12 @@ Stage 6 & Runtime (apps/web < 20 KB gz)
     *   In `validateWorldStatic`, collect stats referenced with `lte` / `lt` in `death` ending triggers. For each chunk, check whether at least one unconditional action has a non-negative delta (`>= 0`) on each lethal stat; if every unconditional action drains a lethal stat, emit `UNRECOVERABLE_STAT_SINK` (Tier 2 `warning`).
     *   In `runMonteCarlo`, aggregate `chunkVisits: Record<string, number>` from `storyletVisits` and include it on `MonteCarloReport`. Emit `UNREACHABLE_CHUNK` (Tier 2 `error`) for any manifest chunk with `0` visits across all runs, and emit `EARLY_DEATH_SPIRAL` (Tier 2 `warning`) when `maxPhase >= 2` and `>80%` of runs terminate in `phase === 1`.
 
-### 2. Wave 1B: `I18N_LATIN_LEAK` Gate & Playthrough Locale Transcripts
+### 2. Wave 1B: `I18N_LATIN_LEAK` Gate, Optional `translationProvider` Override & Playthrough Locale Transcripts
 
+*   **Optional Stage 5 `translationProvider` override (`packages/schema/src/events.ts`, `packages/forge/src/pipeline.ts`, `packages/forge/src/cli.ts`, `apps/studio/ui/src/routes/settings/+page.svelte`):**
+    *   Allow an optional `translationProvider?: ProviderConfig` override in `.zerostory/settings.json` and `ForgePipelineOptions` (plus `ZEROSTORY_TRANSLATION_API_KEY` env var fallback).
+    *   When omitted, Stage 5 reuses the primary `provider` and `LlmClient` with zero behavior change. When configured, Stage 5 instantiates a separate `LlmClient` targeting any OpenAI-compatible endpoint (local Typhoon / Gemma 3 on another port, Gemini OpenAI-compatible API, OpenRouter, etc.) while keeping `thExemplars`, `{{token}}` validation, and `I18N_LATIN_LEAK` retries intact.
+    *   Include `translationProvider.model` in `computeStage5Hash` so switching the Stage 5 model cleanly invalidates only Stage 5 translation cache entries without re-running Stages 1–4.
 *   **Mixed-language leak check (`packages/harness/src/i18n-qa.ts`):**
     *   Inside `validateLocalePair` when `targetLocale === "th"`, strip `{{...}}` interpolation tokens from `tgtVal` and scan for contiguous ASCII letter runs matching `/\b[A-Za-z]{3,}\b/g`.
     *   Exclude tokens in an optional configurable allowlist (defaulting to common uppercase acronyms such as `SOS`, `GPS`, `VHF`, `FM`, `AM`, `LED`, `DNA`, `USB`, `OK`, `ID`; exact list tracked in Open Question Q1).
@@ -210,8 +214,10 @@ Stage 6 & Runtime (apps/web < 20 KB gz)
 
 #### 1. `packages/schema/src/events.ts` (Modify)
 *   **Type / Scope:** Shared Zod schema (`@zerostory/schema`)
-*   **Proposed Changes:** Extend `BridgeBriefSchema.shape.reason` from `z.enum(["unreachable_ending", "thin_chunk"])` to `z.enum(["unreachable_ending", "thin_chunk", "missing_producer"])`.
-*   **Rationale:** Allows Stage 4's repair loop to emit typed `bridge_brief` events for static `MISSING_ITEM_PRODUCER` and `MISSING_FLAG_PRODUCER` diagnostics without breaking existing WebSocket/event consumers.
+*   **Proposed Changes:**
+    *   Extend `BridgeBriefSchema.shape.reason` from `z.enum(["unreachable_ending", "thin_chunk"])` to `z.enum(["unreachable_ending", "thin_chunk", "missing_producer"])`.
+    *   Add optional `translationProvider: ProviderConfigSchema.optional()` to `ProviderConfigSchema` (or a sibling `StudioSettingsSchema` extending `ProviderConfigSchema`) so Stage 5 can target a separate OpenAI-compatible endpoint/model.
+*   **Rationale:** Allows Stage 4's repair loop to emit typed `bridge_brief` events for static missing-producer diagnostics and lets authors pair a fast local Forge model with a Thai-strong Stage 5 translation model without adding new SDK dependencies.
 
 #### 2. `packages/schema/src/world.ts` (Modify)
 *   **Type / Scope:** Shared Zod schema (`@zerostory/schema`)
@@ -276,6 +282,7 @@ Stage 6 & Runtime (apps/web < 20 KB gz)
     *   Seed `globalEn["ui.epitaph_template"] = "{{archetype}} • Day {{phase}}/{{maxPhase}} ({{turn}} turns)"` in Stage 1 (only if Stage 1 did not already author one).
     *   Pass `recipe.groundingNotes` into `buildStage2Prefix` and `computeStage2Hash`.
     *   In Stage 4's repair loop: build `staticProducerBriefs` from `lastStatic.producerConsumerMap` for every consumed item/flag with `0` producers (targeting the earliest consumer chunk, defaulting to the initial chunk), merge them ahead of `lastMc.bridgeBriefs` (deduplicated by `missingItem`/`missingFlag`), and continue repairing until both lists are empty or `maxOuterRounds` / `storyletCeiling` is reached.
+    *   In Stage 5: if `options.translationProvider` is provided, instantiate a dedicated `LlmClient` for Stage 5 (using `options.translationApiKey ?? process.env.ZEROSTORY_TRANSLATION_API_KEY ?? options.apiKey`) and pass `translationProvider.model` into `computeStage5Hash` so only Stage 5 cache keys change when swapping translation models.
     *   In Stage 6 (after static export): call `dumpLocaleTranscripts(finalBundle, lastMc, join(worldDir, "transcripts"))`.
 *   **Rationale:** Connects static missing-producer detection to automated Stage 4 repair, generates localized epitaph templates, and writes per-ending playthrough transcripts automatically on every Forge build.
 
