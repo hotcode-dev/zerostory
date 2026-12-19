@@ -40,6 +40,11 @@ let models = $state<string[]>([]);
 let modelsFetchError = $state("");
 let tokensPerSec = $state<number | null>(null);
 let testSummary = $state("");
+let baseTestError = $state("");
+let trTokensPerSec = $state<number | null>(null);
+let trTestSummary = $state("");
+let trTestError = $state("");
+let trModels = $state<string[]>([]);
 let status = $state("");
 let error = $state("");
 
@@ -267,9 +272,9 @@ async function clearTranslationSessionKey(): Promise<void> {
 }
 
 async function testTranslationConnection(): Promise<void> {
-  error = "";
-  testSummary = "";
-  tokensPerSec = null;
+  trTestError = "";
+  trTestSummary = "";
+  trTokensPerSec = null;
   testingTranslation = true;
   try {
     const res = await studioApi.testProvider({
@@ -280,17 +285,18 @@ async function testTranslationConnection(): Promise<void> {
       useTranslationKey: true,
       ...(trApiKeyInput.trim() ? { apiKey: trApiKeyInput.trim() } : {}),
     });
-    tokensPerSec = res.tokensPerSec;
-    testSummary = `Translation provider connected — ${res.models.length} model(s) discovered.`;
+    trModels = res.models;
+    trTokensPerSec = res.tokensPerSec;
+    trTestSummary = `Connected — ${res.models.length} model(s) discovered.`;
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    trTestError = err instanceof Error ? err.message : String(err);
   } finally {
     testingTranslation = false;
   }
 }
 
 async function testConnection(): Promise<void> {
-  error = "";
+  baseTestError = "";
   testSummary = "";
   tokensPerSec = null;
   testing = true;
@@ -303,7 +309,7 @@ async function testConnection(): Promise<void> {
     tokensPerSec = res.tokensPerSec;
     testSummary = `Connected — ${res.models.length} model(s) discovered.`;
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    baseTestError = err instanceof Error ? err.message : String(err);
   } finally {
     testing = false;
   }
@@ -737,45 +743,113 @@ const keyBadgeLabel = $derived(
         <h2>Connection Diagnostics</h2>
       </div>
       <div class="panel-body diag-body">
-        <div class="metric-tile">
-          <div class="metric-value tabular">
-            {tokensPerSec !== null ? `${tokensPerSec.toFixed(1)} tok/s` : "—"}
+        <div class="diag-section">
+          <div class="diag-section-head">
+            <span class="diag-section-title">Base Model</span>
+            <span class="badge mono">Stages 1–4</span>
           </div>
-          <div class="metric-label">Measured Generation Speed</div>
+          <div class="metric-tile">
+            <div class="metric-value tabular">
+              {tokensPerSec !== null ? `${tokensPerSec.toFixed(1)} tok/s` : "—"}
+            </div>
+            <div class="metric-label">Base Model Speed</div>
+          </div>
+
+          {#if baseTestError}
+            <div class="banner banner-danger" role="alert">{baseTestError}</div>
+          {:else if testSummary}
+            <div class="banner banner-success">{testSummary}</div>
+          {:else}
+            <p class="diag-hint">
+              Run <strong>Test Connection</strong> to verify completion latency and throughput using
+              the current base model values.
+            </p>
+          {/if}
+
+          {#if models.length > 0}
+            <div class="models-block">
+              <div class="field-label">Discovered Models ({models.length})</div>
+              <div class="model-list">
+                {#each models as m}
+                  <button
+                    type="button"
+                    class="model-item mono"
+                    class:selected={model === m}
+                    onclick={() => {
+                      model = m;
+                      useCustomModel = false;
+                    }}
+                  >
+                    <span>{m}</span>
+                    {#if model === m}
+                      <Icon name="check" size={13} />
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </div>
 
-        {#if testSummary}
-          <div class="banner banner-success">{testSummary}</div>
-        {:else}
-          <p class="diag-hint">
-            Run <strong>Test Connection</strong> to verify completion latency and throughput using
-            the current form values before saving.
-          </p>
-        {/if}
+        <hr class="diag-divider" />
 
-        {#if models.length > 0}
-          <div class="models-block">
-            <div class="field-label">Discovered Models ({models.length})</div>
-            <div class="model-list">
-              {#each models as m}
-                <button
-                  type="button"
-                  class="model-item mono"
-                  class:selected={model === m}
-                  onclick={() => {
-                    model = m;
-                    useCustomModel = false;
-                  }}
-                >
-                  <span>{m}</span>
-                  {#if model === m}
-                    <Icon name="check" size={13} />
-                  {/if}
-                </button>
-              {/each}
-            </div>
+        <div class="diag-section">
+          <div class="diag-section-head">
+            <span class="diag-section-title">Translation Model</span>
+            <span class="badge mono" class:badge-success={useTranslationProvider}>
+              {useTranslationProvider ? "Stage 5" : "Disabled"}
+            </span>
           </div>
-        {/if}
+
+          {#if !useTranslationProvider}
+            <p class="diag-hint">
+              Using the Base Model for Stage 5 translations. Enable
+              <strong>Separate Stage 5 Translation Provider</strong> to test a dedicated translation
+              endpoint.
+            </p>
+          {:else}
+            <div class="metric-tile">
+              <div class="metric-value tabular">
+                {trTokensPerSec !== null ? `${trTokensPerSec.toFixed(1)} tok/s` : "—"}
+              </div>
+              <div class="metric-label">Translation Model Speed</div>
+            </div>
+
+            {#if trTestError}
+              <div class="banner banner-danger" role="alert">{trTestError}</div>
+            {:else if trTestSummary}
+              <div class="banner banner-success">{trTestSummary}</div>
+            {:else}
+              <p class="diag-hint">
+                Run <strong>Test Translation Provider</strong> to verify translation endpoint
+                latency and discovered models.
+              </p>
+            {/if}
+
+            {#if trModels.length > 0}
+              <div class="models-block">
+                <div class="field-label">Discovered Translation Models ({trModels.length})</div>
+                <div class="model-list">
+                  {#each trModels as m}
+                    <button
+                      type="button"
+                      class="model-item mono"
+                      class:selected={trModel === m}
+                      onclick={() => {
+                        trModel = m;
+                      }}
+                    >
+                      <span>{m}</span>
+                      {#if trModel === m}
+                        <Icon name="check" size={13} />
+                      {/if}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+          {/if}
+        </div>
       </div>
     </aside>
   </div>
@@ -876,6 +950,31 @@ const keyBadgeLabel = $derived(
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .diag-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .diag-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .diag-section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-primary);
+  }
+
+  .diag-divider {
+    border: none;
+    border-top: 1px solid var(--border-subtle);
+    margin: 4px 0;
   }
 
   .metric-tile {
