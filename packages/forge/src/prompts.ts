@@ -14,7 +14,7 @@ export function buildStage1Messages(recipe: WorldRecipe): ChatMessage[] {
     {
       role: "system",
       content:
-        "You are ZeroStory Forge Stage 1. Design a complete, coherent Quality-Based Narrative (QBN) WorldBible JSON with stats, axes, flags, items, phases, bgTags, endings, archetypes, and a storylet outline. Every ending trigger must use only declared stats, axes, flags, and items, with numeric thresholds inside stat/axis bounds and zero duplicate triggers.",
+        "You are ZeroStory Forge Stage 1. Design a complete, coherent Quality-Based Narrative (QBN) WorldBible JSON with stats, axes, flags, items, phases, bgTags, endings, archetypes, and a storylet outline. Every ending trigger must use only declared stats, axes, flags, and items, with numeric thresholds inside stat/axis bounds and zero duplicate triggers. For multi-phase worlds (maxPhase >= 2), include at least one reflective phase-transition storylet with isBeatCheckpoint: true and repeatable: false per phase boundary that records a milestone (add_milestone).",
     },
     {
       role: "user",
@@ -126,14 +126,33 @@ export function buildStage4BridgeUserMessage(
   brief: BridgeBrief,
   newStoryletId: string,
   defaultBgTag: string,
+  negativeConstraint?: string,
 ): ChatMessage {
+  const lines = [
+    `Create a bridge Storylet with id "${newStoryletId}" in chunk "${brief.chunkId}" (bgTag "${defaultBgTag}") to resolve this harness gap:`,
+    JSON.stringify(brief),
+  ];
+  if (brief.reason === "missing_producer") {
+    if (brief.missingItem) {
+      lines.push(
+        `REQUIRED: Include an action that produces item "${brief.missingItem}" via { "op": "add_item", "item": "${brief.missingItem}" } WITHOUT requiring has_item("${brief.missingItem}") on the storylet or action.`,
+      );
+    } else if (brief.missingFlag) {
+      lines.push(
+        `REQUIRED: Include an action that produces flag "${brief.missingFlag}" via { "op": "set_flag", "flag": "${brief.missingFlag}" } WITHOUT requiring has_flag("${brief.missingFlag}") on the storylet or action.`,
+      );
+    }
+  } else {
+    lines.push("Ensure an unconditional action produces the missing flag or item if specified.");
+  }
+  if (negativeConstraint) {
+    lines.push(
+      `IMPORTANT: Your previous draft failed validation or collided with another premise. Fix this issue: ${negativeConstraint}`,
+    );
+  }
   return {
     role: "user",
-    content: [
-      `Create a bridge Storylet with id "${newStoryletId}" in chunk "${brief.chunkId}" (bgTag "${defaultBgTag}") to resolve this harness gap:`,
-      JSON.stringify(brief),
-      "Ensure an unconditional action produces the missing flag or item if specified.",
-    ].join("\n\n"),
+    content: lines.join("\n\n"),
   };
 }
 

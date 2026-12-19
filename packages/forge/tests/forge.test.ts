@@ -955,4 +955,105 @@ describe("@zerostory/forge", () => {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  test("Stage 4 auto-repairs MISSING_ITEM_PRODUCER and emits playthrough transcripts", async () => {
+    const missingMock = startMockLlmServer({ omitFlareGunInDay1: true });
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zs-missing-prod-"));
+    const worldDir = join(tmpRoot, "world");
+    const cacheDir = join(tmpRoot, "cache");
+    const events: PipelineEvent[] = [];
+
+    try {
+      const result = await runForgePipeline({
+        recipe: makeTestRecipe(),
+        provider: {
+          baseUrl: missingMock.baseUrl,
+          model: "mock-qwen4-35b",
+          structuredOutputMode: "json_schema",
+          timeoutMs: 15_000,
+        },
+        worldDir,
+        cacheRoot: cacheDir,
+        shellDir: DIST_SHELL_DIR,
+        monteCarloRunsPerStrategy: 20,
+        skipPlaywright: true,
+        onEvent: (ev) => events.push(ev),
+      });
+
+      expect(
+        events.some(
+          (e) =>
+            e.type === "bridge_brief" &&
+            e.brief.reason === "missing_producer" &&
+            e.brief.missingItem === "flare_gun",
+        ),
+      ).toBe(true);
+      expect(result.diagnostics.some((d) => d.code === "MISSING_ITEM_PRODUCER")).toBe(false);
+      expect(existsSync(join(worldDir, "transcripts/en"))).toBe(true);
+      expect(existsSync(join(worldDir, "transcripts/th"))).toBe(true);
+    } finally {
+      missingMock.stop();
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("skipTranslation builds English-only first, then Stage 5 translates via separate translationProvider reusing Stages 1-4 cache", async () => {
+    const translationMock = startMockLlmServer();
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zs-split-translate-"));
+    const worldDir = join(tmpRoot, "world");
+    const cacheDir = join(tmpRoot, "cache");
+
+    try {
+      // Step 1: Build English-only with primary provider
+      const resEn = await runForgePipeline({
+        recipe: makeTestRecipe(),
+        provider: {
+          baseUrl: mockServer.baseUrl,
+          model: "mock-qwen4-35b",
+          structuredOutputMode: "json_schema",
+          timeoutMs: 15_000,
+        },
+        skipTranslation: true,
+        worldDir,
+        cacheRoot: cacheDir,
+        shellDir: DIST_SHELL_DIR,
+        monteCarloRunsPerStrategy: 20,
+        skipPlaywright: true,
+      });
+      expect(existsSync(join(resEn.distDir, "locales/en/day-1.json"))).toBe(true);
+      expect(existsSync(join(resEn.distDir, "locales/th/day-1.json"))).toBe(false);
+
+      // Step 2: Run Stage 5 with dedicated translationProvider (e.g., OpenThai 2.0 27B)
+      const primaryBefore = mockServer.requests.length;
+      const translateBefore = translationMock.requests.length;
+      const resBilingual = await runForgePipeline({
+        recipe: makeTestRecipe(),
+        provider: {
+          baseUrl: mockServer.baseUrl,
+          model: "mock-qwen4-35b",
+          structuredOutputMode: "json_schema",
+          timeoutMs: 15_000,
+        },
+        translationProvider: {
+          baseUrl: translationMock.baseUrl,
+          model: "openthaigpt-2.0-27b",
+          structuredOutputMode: "json_object",
+          timeoutMs: 15_000,
+        },
+        worldDir,
+        cacheRoot: cacheDir,
+        shellDir: DIST_SHELL_DIR,
+        monteCarloRunsPerStrategy: 20,
+        skipPlaywright: true,
+      });
+
+      // Zero primary LLM calls (Stages 1-4 served from cache); Stage 5 hit translationMock
+      expect(mockServer.requests.length).toBe(primaryBefore);
+      expect(translationMock.requests.length).toBeGreaterThan(translateBefore);
+      expect(existsSync(join(resBilingual.distDir, "locales/th/day-1.json"))).toBe(true);
+    } finally {
+      translationMock.stop();
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

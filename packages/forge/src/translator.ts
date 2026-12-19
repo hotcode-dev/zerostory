@@ -1,5 +1,5 @@
 import { validateLocalePair } from "@zerostory/harness";
-import type { LocaleChunk } from "@zerostory/schema";
+import type { HarnessDiagnostic, LocaleChunk } from "@zerostory/schema";
 import { z } from "zod";
 import type { LlmClient, LlmMetrics } from "./llm-client.ts";
 import { buildStage5Messages } from "./prompts.ts";
@@ -14,6 +14,7 @@ export interface TranslateChunkOptions {
   maxRetries?: number;
   enableProseTokens?: boolean;
   onMetrics?: (itemId: string, metrics: LlmMetrics) => void;
+  onDiagnostic?: (diagnostic: HarnessDiagnostic) => void;
 }
 
 const TranslationBatchSchema = z.record(z.string(), z.string());
@@ -80,6 +81,19 @@ export async function translateLocaleChunk(options: TranslateChunkOptions): Prom
       }
 
       if (attempt === maxRetries) {
+        const onlyLatinLeaks =
+          qa.diagnostics.length > 0 && qa.diagnostics.every((d) => d.code === "I18N_LATIN_LEAK");
+        if (onlyLatinLeaks) {
+          for (const diag of qa.diagnostics) {
+            options.onDiagnostic?.({
+              ...diag,
+              severity: "warning",
+              message: `${diag.message} (downgraded to warning after ${maxRetries} retries)`,
+            });
+          }
+          pendingBatch = {};
+          break;
+        }
         throw new Error(
           `i18n QA failed for ${chunkId} (${targetLocale}) after ${maxRetries} retries: ${qa.diagnostics.map((d) => d.message).join("; ")}`,
         );

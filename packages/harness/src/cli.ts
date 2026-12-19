@@ -1,11 +1,18 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import type { GlobalChunk, LocaleChunk, StoryletChunk, WorldManifest } from "@zerostory/schema";
+import { dirname, join, resolve } from "node:path";
+import type {
+  GlobalChunk,
+  IdentityPool,
+  LocaleChunk,
+  StoryletChunk,
+  WorldManifest,
+} from "@zerostory/schema";
 import { validateAllLocales } from "./i18n-qa.ts";
 import { runMonteCarlo } from "./monte-carlo.ts";
 import { runPlaywrightSmoke } from "./playwright-smoke.ts";
 import { generateCoverageReportHtml } from "./report-html.ts";
 import { type WorldBundleData, validateWorldStatic } from "./static-validator.ts";
+import { dumpLocaleTranscripts } from "./transcript.ts";
 
 export function loadWorldBundleFromDir(distDir: string): WorldBundleData {
   const manifest = JSON.parse(
@@ -37,13 +44,24 @@ export function loadWorldBundleFromDir(distDir: string): WorldBundleData {
     }
   }
 
-  return { manifest, globalChunk, chunks, locales };
+  let identityPool: IdentityPool | undefined;
+  if (manifest.identityPoolPath) {
+    const identityPath = join(distDir, manifest.identityPoolPath);
+    if (existsSync(identityPath)) {
+      identityPool = JSON.parse(readFileSync(identityPath, "utf8")) as IdentityPool;
+    }
+  }
+
+  return { manifest, globalChunk, chunks, locales, identityPool };
 }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+  let worldDir = "";
   let distDir = "";
   let reportPath = "";
+  let transcriptsDir = "";
+  let enableTranscripts = false;
   let skipPlaywright = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -51,18 +69,26 @@ async function main(): Promise<void> {
     if (arg === "--dist" && args[i + 1]) {
       distDir = resolve(args[++i] as string);
     } else if (arg === "--world" && args[i + 1]) {
-      const worldDir = resolve(args[++i] as string);
+      worldDir = resolve(args[++i] as string);
       if (!distDir) distDir = join(worldDir, "dist");
       if (!reportPath) reportPath = join(worldDir, "report.html");
     } else if (arg === "--report" && args[i + 1]) {
       reportPath = resolve(args[++i] as string);
+    } else if (arg === "--transcripts") {
+      enableTranscripts = true;
+      const next = args[i + 1];
+      if (next && !next.startsWith("--")) {
+        transcriptsDir = resolve(args[++i] as string);
+      }
     } else if (arg === "--skip-playwright") {
       skipPlaywright = true;
     }
   }
 
   if (!distDir) {
-    console.error("Usage: bun run harness --world <worldDir> [--dist <distDir>] [--report <path>]");
+    console.error(
+      "Usage: bun run harness --world <worldDir> [--dist <distDir>] [--report <path>] [--transcripts [dir]] [--skip-playwright]",
+    );
     process.exit(1);
   }
 
@@ -78,6 +104,12 @@ async function main(): Promise<void> {
   if (!skipPlaywright) {
     const smokeRes = await runPlaywrightSmoke({ distDir });
     allDiagnostics.push(...smokeRes.diagnostics);
+  }
+
+  if (enableTranscripts) {
+    const outDir = transcriptsDir || join(worldDir || dirname(distDir), "transcripts");
+    const files = dumpLocaleTranscripts(bundle, mcRes, outDir);
+    console.log(`Wrote ${files.length} playthrough transcript(s) to ${outDir}`);
   }
 
   if (reportPath) {

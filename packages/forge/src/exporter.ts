@@ -207,11 +207,13 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     };
   }
 
+  const exportedLocales =
+    Object.keys(locales).length > 0 ? Object.keys(locales) : [...recipe.locales];
   const manifest: WorldManifest = {
     schemaVersion: SCHEMA_VERSION,
     worldHash,
-    defaultLocale: recipe.locales[0] ?? "en",
-    locales: [...recipe.locales],
+    defaultLocale: exportedLocales[0] ?? "en",
+    locales: exportedLocales,
     chunkStrategy: recipe.chunkStrategy,
     initialChunkId,
     allowFreeText: false,

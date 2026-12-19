@@ -14,8 +14,9 @@ import {
 } from "@zerostory/forge";
 import {
   AvatarStyleIdSchema,
-  type ProviderConfig,
   ProviderConfigSchema,
+  type StudioSettings,
+  StudioSettingsSchema,
   type WorldRecipe,
   WorldRecipeSchema,
 } from "@zerostory/schema";
@@ -53,6 +54,7 @@ export interface StudioContext {
   skipPlaywrightDefault?: boolean;
   monteCarloRunsPerStrategy?: number;
   apiKeyOverride?: string;
+  translationApiKeyOverride?: string;
   activeRun: { slug: string; stage: string; controller: AbortController } | null;
 }
 
@@ -66,6 +68,19 @@ function resolveApiKey(ctx: StudioContext, requestKey?: string): string | undefi
 function getApiKeySource(ctx: StudioContext): "session" | "env" | "none" {
   if (ctx.apiKeyOverride) return "session";
   if (process.env.OPENAI_API_KEY) return "env";
+  return "none";
+}
+
+function resolveTranslationApiKey(ctx: StudioContext, requestKey?: string): string | undefined {
+  const trimmed = requestKey?.trim();
+  if (trimmed) return trimmed;
+  if (ctx.translationApiKeyOverride) return ctx.translationApiKeyOverride;
+  return process.env.ZEROSTORY_TRANSLATION_API_KEY || resolveApiKey(ctx);
+}
+
+function getTranslationApiKeySource(ctx: StudioContext): "session" | "env" | "none" {
+  if (ctx.translationApiKeyOverride) return "session";
+  if (process.env.ZEROSTORY_TRANSLATION_API_KEY) return "env";
   return "none";
 }
 
@@ -115,16 +130,16 @@ function getSettingsPath(rootDir: string): string {
   return join(rootDir, ".zerostory/settings.json");
 }
 
-function readProviderSettings(rootDir: string): ProviderConfig {
+function readProviderSettings(rootDir: string): StudioSettings {
   const path = getSettingsPath(rootDir);
   if (existsSync(path)) {
     try {
-      return ProviderConfigSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+      return StudioSettingsSchema.parse(JSON.parse(readFileSync(path, "utf8")));
     } catch {
       // Fall through to defaults
     }
   }
-  return ProviderConfigSchema.parse({
+  return StudioSettingsSchema.parse({
     baseUrl: process.env.ZEROSTORY_BASE_URL ?? "http://127.0.0.1:8000/v1",
     model: process.env.ZEROSTORY_MODEL ?? "qwen4-35B-A3B",
     structuredOutputMode: "json_schema",
@@ -132,7 +147,7 @@ function readProviderSettings(rootDir: string): ProviderConfig {
   });
 }
 
-function writeProviderSettings(rootDir: string, config: ProviderConfig): void {
+function writeProviderSettings(rootDir: string, config: StudioSettings): void {
   const dir = join(rootDir, ".zerostory");
   mkdirSync(dir, { recursive: true });
   writeFileSync(getSettingsPath(rootDir), JSON.stringify(config, null, 2), "utf8");
@@ -350,12 +365,17 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           config: readProviderSettings(ctx.rootDir),
           hasApiKey: Boolean(resolveApiKey(ctx)),
           apiKeySource: getApiKeySource(ctx),
+          hasTranslationApiKey: Boolean(
+            ctx.translationApiKeyOverride || process.env.ZEROSTORY_TRANSLATION_API_KEY,
+          ),
+          translationApiKeySource: getTranslationApiKeySource(ctx),
         });
       }
       if (req.method === "PUT") {
         const body = (await req.json()) as Record<string, unknown>;
-        const { apiKey, clearApiKey, ...configFields } = body;
-        const parsed = ProviderConfigSchema.safeParse(configFields);
+        const { apiKey, clearApiKey, translationApiKey, clearTranslationApiKey, ...configFields } =
+          body;
+        const parsed = StudioSettingsSchema.safeParse(configFields);
         if (!parsed.success) {
           return Response.json({ error: parsed.error.message }, { status: 400 });
         }
@@ -365,10 +385,19 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         } else if (typeof apiKey === "string" && apiKey.trim().length > 0) {
           ctx.apiKeyOverride = apiKey.trim();
         }
+        if (clearTranslationApiKey === true) {
+          ctx.translationApiKeyOverride = undefined;
+        } else if (typeof translationApiKey === "string" && translationApiKey.trim().length > 0) {
+          ctx.translationApiKeyOverride = translationApiKey.trim();
+        }
         return Response.json({
           config: parsed.data,
           hasApiKey: Boolean(resolveApiKey(ctx)),
           apiKeySource: getApiKeySource(ctx),
+          hasTranslationApiKey: Boolean(
+            ctx.translationApiKeyOverride || process.env.ZEROSTORY_TRANSLATION_API_KEY,
+          ),
+          translationApiKeySource: getTranslationApiKeySource(ctx),
         });
       }
     }
@@ -525,10 +554,11 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           return Response.json({ error: "Recipe not found" }, { status: 404 });
         }
         const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
-        const provider = readProviderSettings(ctx.rootDir);
+        const settings = readProviderSettings(ctx.rootDir);
         const progress = inspectForgeProgress({
           recipe,
-          modelId: provider.model,
+          modelId: settings.model,
+          translationModelId: settings.translationProvider?.model,
           cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
           worldDir,
         });
@@ -553,9 +583,11 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         const body = (await req.json().catch(() => ({}))) as {
           cleanCache?: boolean;
           skipPlaywright?: boolean;
+          skipTranslation?: boolean;
         };
         const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
-        const provider = readProviderSettings(ctx.rootDir);
+        const settings = readProviderSettings(ctx.rootDir);
+        const { translationProvider, ...primaryProvider } = settings;
         const controller = new AbortController();
         let currentStage = "starting";
         ctx.activeRun = { slug, stage: currentStage, controller };
@@ -563,8 +595,11 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
         void runForgePipeline({
           recipe,
-          provider,
+          provider: primaryProvider,
           apiKey: resolveApiKey(ctx),
+          translationProvider,
+          translationApiKey: resolveTranslationApiKey(ctx),
+          skipTranslation: Boolean(body.skipTranslation),
           worldDir,
           cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
           shellDir: ctx.shellDir,

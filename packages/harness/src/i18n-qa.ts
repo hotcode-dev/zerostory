@@ -101,12 +101,36 @@ function getCharBudget(key: string, locale: string): number | null {
   return null;
 }
 
+export const DEFAULT_THAI_LATIN_ALLOWLIST: ReadonlySet<string> = new Set([
+  "SOS",
+  "GPS",
+  "VHF",
+  "LED",
+  "DNA",
+  "USB",
+]);
+
+const LATIN_WORD_REGEX = /\b[A-Za-z]{3,}\b/g;
+
+function findLeakedLatinTokens(text: string, allowlist: ReadonlySet<string>): string[] {
+  const stripped = text.replace(/\{\{[^}]+\}\}/g, " ");
+  const matches = stripped.match(LATIN_WORD_REGEX) ?? [];
+  const leaked = new Set<string>();
+  for (const token of matches) {
+    if (!allowlist.has(token)) {
+      leaked.add(token);
+    }
+  }
+  return [...leaked];
+}
+
 export function validateLocalePair(
   sourceEn: LocaleChunk,
   targetChunk: LocaleChunk,
   targetLocale: string,
   chunkId?: string,
   allowPersonaProseTokens = false,
+  latinAllowlist: ReadonlySet<string> = DEFAULT_THAI_LATIN_ALLOWLIST,
 ): I18nQaResult {
   const diagnostics: HarnessDiagnostic[] = [];
   const failedKeySet = new Set<string>();
@@ -211,6 +235,21 @@ export function validateLocalePair(
           message: `Prose key "${key}" Thai Unicode ratio ${(ratio * 100).toFixed(1)}% is below 50%.`,
         });
       }
+
+      if (key !== "ui.world_title") {
+        const leakedTokens = findLeakedLatinTokens(tgtVal, latinAllowlist);
+        if (leakedTokens.length > 0) {
+          failedKeySet.add(key);
+          diagnostics.push({
+            severity: "error",
+            tier: 2,
+            code: "I18N_LATIN_LEAK",
+            locale: targetLocale,
+            chunkId,
+            message: `Key "${key}" contains leaked Latin word(s) in Thai locale: [${leakedTokens.join(", ")}].`,
+          });
+        }
+      }
     }
   }
 
@@ -225,6 +264,7 @@ export function validateAllLocales(
   locales: Record<string, Record<string, LocaleChunk>>,
   defaultLocale = "en",
   allowPersonaProseTokens = false,
+  latinAllowlist: ReadonlySet<string> = DEFAULT_THAI_LATIN_ALLOWLIST,
 ): I18nQaResult {
   const diagnostics: HarnessDiagnostic[] = [];
   const failedKeys = new Set<string>();
@@ -288,7 +328,14 @@ export function validateAllLocales(
         });
         continue;
       }
-      const res = validateLocalePair(enChunk, tgtChunk, lang, chunkId, allowPersonaProseTokens);
+      const res = validateLocalePair(
+        enChunk,
+        tgtChunk,
+        lang,
+        chunkId,
+        allowPersonaProseTokens,
+        latinAllowlist,
+      );
       diagnostics.push(...res.diagnostics);
       for (const k of res.failedKeys) failedKeys.add(k);
     }

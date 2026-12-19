@@ -5,13 +5,16 @@ import {
   evaluateEnding,
   evaluatePredicate,
   getFallbackEnding,
+  rollPersonaIndices,
   selectNextStorylet,
 } from "@zerostory/engine";
 import type {
   Action,
   BridgeBrief,
+  Ending,
   GameState,
   HarnessDiagnostic,
+  PersonaIndices,
   Predicate,
   ReplayTrace,
   Storylet,
@@ -61,6 +64,7 @@ export interface MonteCarloReport {
   maxEndingShare: number;
   endingCoverage: Record<string, EndingCoverage>;
   storyletVisits: Record<string, number>;
+  chunkVisits: Record<string, number>;
   repetitionRate: number;
   unreachableNonSecretEndings: string[];
   overRepresentedEndings: string[];
@@ -165,6 +169,82 @@ function extractFirstMissingCondition(
   return {};
 }
 
+export interface ReplayedTurn {
+  turn: number;
+  phase: number;
+  tick: number;
+  storylet: Storylet;
+  action: Action;
+  stateBefore: GameState;
+  stateAfter: GameState;
+}
+
+export interface ReplayedTraceResult {
+  initialState: GameState;
+  finalState: GameState;
+  turns: ReplayedTurn[];
+  ending: Ending | null;
+  personaIndices?: PersonaIndices;
+}
+
+export function replayChoiceTrace(
+  bundle: WorldBundleData,
+  trace: ReplayTrace,
+): ReplayedTraceResult {
+  const { manifest, globalChunk, chunks, identityPool } = bundle;
+  const initialState = createInitialState(globalChunk, manifest, trace.seed);
+  const personaIndices = identityPool ? rollPersonaIndices(trace.seed, identityPool) : undefined;
+
+  const storyletById = new Map<string, Storylet>();
+  for (const s of globalChunk.globalStorylets) storyletById.set(s.id, s);
+  for (const ch of Object.values(chunks)) {
+    for (const s of ch.storylets) storyletById.set(s.id, s);
+  }
+
+  let state = initialState;
+  const turns: ReplayedTurn[] = [];
+  let ending = evaluateEnding(state, globalChunk);
+
+  for (const step of trace.choiceTrace) {
+    if (ending) break;
+    const sep = step.indexOf(":");
+    if (sep <= 0) break;
+    const storyletId = step.slice(0, sep);
+    const actionId = step.slice(sep + 1);
+    const storylet = storyletById.get(storyletId);
+    const action = storylet?.actions.find((a) => a.id === actionId);
+    if (!storylet || !action) break;
+
+    const stateBefore = state;
+    const { nextState } = applyEffects(
+      stateBefore,
+      action.effects,
+      action.timeCost,
+      globalChunk,
+      storylet.id,
+    );
+    turns.push({
+      turn: stateBefore.turn,
+      phase: stateBefore.phase,
+      tick: stateBefore.tick,
+      storylet,
+      action,
+      stateBefore,
+      stateAfter: nextState,
+    });
+    state = nextState;
+    ending = evaluateEnding(state, globalChunk);
+  }
+
+  return {
+    initialState,
+    finalState: state,
+    turns,
+    ending,
+    personaIndices,
+  };
+}
+
 export function runMonteCarlo(
   bundle: WorldBundleData,
   options: MonteCarloOptions = {},
@@ -198,6 +278,7 @@ export function runMonteCarlo(
   let totalRuns = 0;
   let winCount = 0;
   let softLockCount = 0;
+  let phase1DeathTerminations = 0;
   let totalTurns = 0;
   let totalSteps = 0;
   let repeatedSteps = 0;
@@ -312,6 +393,8 @@ export function runMonteCarlo(
       } else {
         if (finishedEnding.category === "rescue" || finishedEnding.category === "secret") {
           winCount++;
+        } else if (finishedEnding.category === "death" && state.phase === 1) {
+          phase1DeathTerminations++;
         }
         const cov = endingCoverage[finishedEnding.id];
         if (cov) {
@@ -388,6 +471,38 @@ export function runMonteCarlo(
     });
   }
 
+  // Aggregate per-chunk visits and emit reachability / early-death-spiral warnings
+  const chunkVisits: Record<string, number> = {};
+  for (const chunkId of Object.keys(manifest.chunks)) {
+    chunkVisits[chunkId] = 0;
+  }
+  for (const [chunkId, chunk] of Object.entries(chunks)) {
+    let visits = 0;
+    for (const s of chunk.storylets) {
+      visits += storyletVisits[s.id] ?? 0;
+    }
+    chunkVisits[chunkId] = visits;
+  }
+  for (const [chunkId, visits] of Object.entries(chunkVisits)) {
+    if (visits === 0) {
+      diagnostics.push({
+        severity: "warning",
+        tier: 2,
+        code: "UNREACHABLE_CHUNK",
+        chunkId,
+        message: `Chunk "${chunkId}" received 0 visits across ${totalRuns} Monte Carlo runs.`,
+      });
+    }
+  }
+  if (globalChunk.maxPhase >= 2 && totalRuns > 0 && phase1DeathTerminations / totalRuns > 0.8) {
+    diagnostics.push({
+      severity: "warning",
+      tier: 2,
+      code: "EARLY_DEATH_SPIRAL",
+      message: `${((phase1DeathTerminations / totalRuns) * 100).toFixed(1)}% of Monte Carlo runs died in phase 1 (maxPhase=${globalChunk.maxPhase}).`,
+    });
+  }
+
   return {
     totalRuns,
     runsPerStrategy,
@@ -398,6 +513,7 @@ export function runMonteCarlo(
     maxEndingShare: maxObservedEndingShare,
     endingCoverage,
     storyletVisits,
+    chunkVisits,
     repetitionRate: totalSteps > 0 ? repeatedSteps / totalSteps : 0,
     unreachableNonSecretEndings,
     overRepresentedEndings,

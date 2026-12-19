@@ -17,6 +17,17 @@ let maxCalls = $state<number | undefined>(undefined);
 let hasApiKey = $state(false);
 let apiKeySource = $state<"session" | "env" | "none">("none");
 
+// Optional Stage 5 Translation Provider (e.g., OpenThai 2.0 27B)
+let useTranslationProvider = $state(false);
+let trBaseUrl = $state("http://127.0.0.1:8001/v1");
+let trModel = $state("openthaigpt-2.0-27b");
+let trStructuredOutputMode = $state<"json_schema" | "json_object">("json_object");
+let trTimeoutMs = $state(120000);
+let trApiKeyInput = $state("");
+let hasTranslationApiKey = $state(false);
+let translationApiKeySource = $state<"session" | "env" | "none">("none");
+let testingTranslation = $state(false);
+
 let loading = $state(true);
 let saving = $state(false);
 let testing = $state(false);
@@ -54,6 +65,17 @@ function buildConfigFromForm() {
     timeoutMs: Number(timeoutMs),
     maxCalls: maxCalls ? Number(maxCalls) : undefined,
     ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+    ...(useTranslationProvider
+      ? {
+          translationProvider: {
+            baseUrl: trBaseUrl.trim(),
+            model: trModel.trim(),
+            structuredOutputMode: trStructuredOutputMode,
+            timeoutMs: Number(trTimeoutMs),
+          },
+          ...(trApiKeyInput.trim() ? { translationApiKey: trApiKeyInput.trim() } : {}),
+        }
+      : { translationProvider: undefined }),
   };
 }
 
@@ -141,6 +163,15 @@ onMount(async () => {
     maxCalls = res.config.maxCalls;
     hasApiKey = res.hasApiKey;
     apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
+    hasTranslationApiKey = Boolean(res.hasTranslationApiKey);
+    translationApiKeySource = res.translationApiKeySource ?? "none";
+    if (res.config.translationProvider) {
+      useTranslationProvider = true;
+      trBaseUrl = res.config.translationProvider.baseUrl;
+      trModel = res.config.translationProvider.model;
+      trStructuredOutputMode = res.config.translationProvider.structuredOutputMode;
+      trTimeoutMs = res.config.translationProvider.timeoutMs;
+    }
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   } finally {
@@ -164,10 +195,13 @@ async function save(e: Event): Promise<void> {
     const res = await studioApi.saveSettings(buildConfigFromForm());
     hasApiKey = res.hasApiKey;
     apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
-    if (apiKeyInput.trim()) {
+    hasTranslationApiKey = Boolean(res.hasTranslationApiKey);
+    translationApiKeySource = res.translationApiKeySource ?? "none";
+    if (apiKeyInput.trim() || trApiKeyInput.trim()) {
       apiKeyInput = "";
+      trApiKeyInput = "";
       status =
-        "Settings saved to .zerostory/settings.json. API key stored in server memory for this session only.";
+        "Settings saved to .zerostory/settings.json. API key(s) stored in server memory for this session only.";
     } else {
       status = "Saved to .zerostory/settings.json. API keys are never written to disk.";
     }
@@ -198,6 +232,28 @@ async function clearSessionKey(): Promise<void> {
     error = err instanceof Error ? err.message : String(err);
   } finally {
     saving = false;
+  }
+}
+
+async function testTranslationConnection(): Promise<void> {
+  error = "";
+  testSummary = "";
+  tokensPerSec = null;
+  testingTranslation = true;
+  try {
+    const res = await studioApi.testProvider({
+      baseUrl: trBaseUrl.trim(),
+      model: trModel.trim(),
+      structuredOutputMode: trStructuredOutputMode,
+      timeoutMs: Number(trTimeoutMs),
+      ...(trApiKeyInput.trim() ? { apiKey: trApiKeyInput.trim() } : {}),
+    });
+    tokensPerSec = res.tokensPerSec;
+    testSummary = `Translation provider connected — ${res.models.length} model(s) discovered.`;
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  } finally {
+    testingTranslation = false;
   }
 }
 
@@ -438,6 +494,95 @@ const keyBadgeLabel = $derived(
                 bind:value={extraBodyText}
               ></textarea>
             </div>
+
+            <div class="field">
+              <label class="field-label" for="use-translation-provider">
+                <input
+                  id="use-translation-provider"
+                  type="checkbox"
+                  bind:checked={useTranslationProvider}
+                />
+                Use Separate Stage 5 Translation Provider (e.g., OpenThai 2.0 27B)
+              </label>
+              <span class="field-hint">
+                Stages 1–4 generate English using the primary provider. Enable this to translate
+                finished worlds with a separate OpenAI-compatible model in Stage 5.
+              </span>
+            </div>
+
+            {#if useTranslationProvider}
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="tr-base-url">Translation Base URL</label>
+                  <input
+                    id="tr-base-url"
+                    class="input mono"
+                    type="url"
+                    bind:value={trBaseUrl}
+                    required
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="tr-model">Translation Model ID</label>
+                  <input
+                    id="tr-model"
+                    class="input mono"
+                    type="text"
+                    bind:value={trModel}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div class="field-row">
+                <div class="field">
+                  <label class="field-label" for="tr-mode">Translation Output Mode</label>
+                  <select id="tr-mode" class="select" bind:value={trStructuredOutputMode}>
+                    <option value="json_object">json_object (prompt-inlined schema)</option>
+                    <option value="json_schema">json_schema (strict depth-2)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="tr-timeout">Translation Timeout (ms)</label>
+                  <input
+                    id="tr-timeout"
+                    class="input mono tabular"
+                    type="number"
+                    min="1000"
+                    step="1000"
+                    bind:value={trTimeoutMs}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="tr-api-key">
+                  Translation API Key (optional, session-only — falls back to ZEROSTORY_TRANSLATION_API_KEY)
+                </label>
+                <input
+                  id="tr-api-key"
+                  class="input mono"
+                  type="password"
+                  placeholder={hasTranslationApiKey
+                    ? `Active (${translationApiKeySource})`
+                    : "Leave blank to reuse primary key or local server"}
+                  bind:value={trApiKeyInput}
+                />
+              </div>
+
+              <div class="actions">
+                <button
+                  type="button"
+                  class="btn"
+                  onclick={testTranslationConnection}
+                  disabled={testingTranslation}
+                >
+                  <Icon name="bolt" size={14} />
+                  <span>{testingTranslation ? "Testing..." : "Test Translation Provider"}</span>
+                </button>
+              </div>
+            {/if}
 
             <div class="actions">
               <button type="submit" class="btn btn-primary" disabled={saving}>

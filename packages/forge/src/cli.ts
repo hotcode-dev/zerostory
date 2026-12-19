@@ -1,13 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { type ProviderConfig, ProviderConfigSchema, WorldRecipeSchema } from "@zerostory/schema";
+import {
+  type ProviderConfig,
+  ProviderConfigSchema,
+  type StudioSettings,
+  StudioSettingsSchema,
+  WorldRecipeSchema,
+} from "@zerostory/schema";
 import { runForgePipeline } from "./pipeline.ts";
 
-function loadSavedProviderSettings(cwd: string): Partial<ProviderConfig> {
+function loadSavedProviderSettings(cwd: string): Partial<StudioSettings> {
   const settingsPath = resolve(cwd, ".zerostory/settings.json");
   if (!existsSync(settingsPath)) return {};
   try {
-    return JSON.parse(readFileSync(settingsPath, "utf8")) as Partial<ProviderConfig>;
+    const raw = JSON.parse(readFileSync(settingsPath, "utf8")) as unknown;
+    const parsed = StudioSettingsSchema.partial().safeParse(raw);
+    return parsed.success ? parsed.data : {};
   } catch {
     return {};
   }
@@ -18,8 +26,11 @@ async function main(): Promise<void> {
   let recipePath = "";
   let cleanCache = false;
   let skipPlaywright = false;
+  let skipTranslation = false;
   let cliBaseUrl: string | undefined;
   let cliModel: string | undefined;
+  let cliTranslationBaseUrl: string | undefined;
+  let cliTranslationModel: string | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -29,16 +40,22 @@ async function main(): Promise<void> {
       cleanCache = true;
     } else if (arg === "--skip-playwright") {
       skipPlaywright = true;
+    } else if (arg === "--skip-translation") {
+      skipTranslation = true;
     } else if (arg === "--base-url" && args[i + 1]) {
       cliBaseUrl = args[++i];
     } else if (arg === "--model" && args[i + 1]) {
       cliModel = args[++i];
+    } else if (arg === "--translation-base-url" && args[i + 1]) {
+      cliTranslationBaseUrl = args[++i];
+    } else if (arg === "--translation-model" && args[i + 1]) {
+      cliTranslationModel = args[++i];
     }
   }
 
   if (!recipePath || !existsSync(recipePath)) {
     console.error(
-      "Usage: bun run forge --world <recipe.json> [--clean-cache] [--skip-playwright] [--base-url <url>] [--model <model>]",
+      "Usage: bun run forge --world <recipe.json> [--clean-cache] [--skip-playwright] [--skip-translation] [--base-url <url>] [--model <model>] [--translation-base-url <url>] [--translation-model <model>]",
     );
     process.exit(1);
   }
@@ -57,11 +74,36 @@ async function main(): Promise<void> {
     maxCalls: saved.maxCalls,
   });
 
+  const resolvedTranslationBaseUrl =
+    cliTranslationBaseUrl ??
+    process.env.ZEROSTORY_TRANSLATION_BASE_URL ??
+    saved.translationProvider?.baseUrl;
+  const resolvedTranslationModel =
+    cliTranslationModel ??
+    process.env.ZEROSTORY_TRANSLATION_MODEL ??
+    saved.translationProvider?.model;
+
+  let translationProvider: ProviderConfig | undefined;
+  if (resolvedTranslationBaseUrl || resolvedTranslationModel) {
+    translationProvider = ProviderConfigSchema.parse({
+      baseUrl: resolvedTranslationBaseUrl ?? provider.baseUrl,
+      model: resolvedTranslationModel ?? provider.model,
+      structuredOutputMode:
+        saved.translationProvider?.structuredOutputMode ?? provider.structuredOutputMode,
+      extraBody: saved.translationProvider?.extraBody,
+      timeoutMs: saved.translationProvider?.timeoutMs ?? provider.timeoutMs,
+      maxCalls: saved.translationProvider?.maxCalls,
+    });
+  }
+
   const worldDir = dirname(recipePath);
   const result = await runForgePipeline({
     recipe,
     provider,
     apiKey: process.env.OPENAI_API_KEY,
+    translationProvider,
+    translationApiKey: process.env.ZEROSTORY_TRANSLATION_API_KEY,
+    skipTranslation,
     worldDir,
     cleanCache,
     skipPlaywright,

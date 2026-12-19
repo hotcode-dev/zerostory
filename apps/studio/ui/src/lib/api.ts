@@ -1,4 +1,4 @@
-import type { PipelineEvent, ProviderConfig, WorldRecipe } from "@zerostory/schema";
+import type { PipelineEvent, ProviderConfig, StudioSettings, WorldRecipe } from "@zerostory/schema";
 
 export interface ProjectSummary {
   slug: string;
@@ -52,14 +52,18 @@ export interface ApplyChatResponse {
 }
 
 export interface SettingsResponse {
-  config: ProviderConfig;
+  config: StudioSettings;
   hasApiKey: boolean;
   apiKeySource?: "session" | "env" | "none";
+  hasTranslationApiKey?: boolean;
+  translationApiKeySource?: "session" | "env" | "none";
 }
 
-export type SaveSettingsPayload = ProviderConfig & {
+export type SaveSettingsPayload = StudioSettings & {
   apiKey?: string;
   clearApiKey?: boolean;
+  translationApiKey?: string;
+  clearTranslationApiKey?: boolean;
 };
 
 export type TestProviderPayload = ProviderConfig & {
@@ -112,7 +116,10 @@ export const studioApi = {
       body: JSON.stringify(recipe),
     }),
   getRunStatus: (slug: string) => apiJson<RunStatusResponse>(`/api/projects/${slug}/runs/status`),
-  startRun: (slug: string, options?: { cleanCache?: boolean; skipPlaywright?: boolean }) =>
+  startRun: (
+    slug: string,
+    options?: { cleanCache?: boolean; skipPlaywright?: boolean; skipTranslation?: boolean },
+  ) =>
     apiJson<{ started: boolean; slug: string }>(`/api/projects/${slug}/runs`, {
       method: "POST",
       body: JSON.stringify(options ?? {}),

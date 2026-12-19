@@ -10,11 +10,15 @@ import type {
   WorldManifest,
 } from "@zerostory/schema";
 import {
+  DEFAULT_THAI_LATIN_ALLOWLIST,
   type WorldBundleData,
   checkDuplicateAgainstCorpus,
   computeStrippedThaiRatio,
+  dumpLocaleTranscripts,
   findDuplicates,
   generateCoverageReportHtml,
+  predicateRequiresItem,
+  renderLocaleTranscript,
   runMonteCarlo,
   runPlaywrightSmoke,
   validateAllLocales,
@@ -429,5 +433,246 @@ describe("@zerostory/harness", () => {
     expect(enOnlyRes.diagnostics.some((d) => d.code === "I18N_PERSONA_TOKEN_DISALLOWED_SLOT")).toBe(
       true,
     );
+  });
+
+  test("REMOVE_ITEM_WITHOUT_OWNERSHIP enforces strict boolean necessity (has_item, and, or, not)", () => {
+    expect(predicateRequiresItem({ op: "has_item", item: "flare" }, "flare")).toBe(true);
+    expect(
+      predicateRequiresItem(
+        {
+          op: "and",
+          predicates: [
+            { op: "has_flag", flag: "night" },
+            { op: "has_item", item: "flare" },
+          ],
+        },
+        "flare",
+      ),
+    ).toBe(true);
+    expect(
+      predicateRequiresItem(
+        {
+          op: "or",
+          predicates: [
+            { op: "has_item", item: "flare" },
+            { op: "has_flag", flag: "night" },
+          ],
+        },
+        "flare",
+      ),
+    ).toBe(false);
+    expect(
+      predicateRequiresItem(
+        {
+          op: "or",
+          predicates: [
+            { op: "has_item", item: "flare" },
+            {
+              op: "and",
+              predicates: [
+                { op: "has_item", item: "flare" },
+                { op: "has_flag", flag: "night" },
+              ],
+            },
+          ],
+        },
+        "flare",
+      ),
+    ).toBe(true);
+    expect(
+      predicateRequiresItem({ op: "not", predicate: { op: "has_item", item: "flare" } }, "flare"),
+    ).toBe(false);
+
+    const bible = {
+      stats: ["health"],
+      axes: [],
+      flags: ["night"],
+      items: ["flare"],
+      bgTags: [{ id: "shore", brief: "shore" }],
+    };
+
+    const badStorylet: Storylet = {
+      id: "s_bad_remove",
+      chunkId: "day1",
+      titleKey: "s.t",
+      bodyKey: "s.b",
+      bgTag: "shore",
+      isBeatCheckpoint: false,
+      priority: 0,
+      weight: 10,
+      cooldownTurns: 0,
+      repeatable: true,
+      actions: [
+        {
+          id: "use_flare",
+          labelKey: "s.a1.l",
+          outcomeTextKey: "s.a1.o",
+          timeCost: 1,
+          effects: [{ op: "remove_item", item: "flare" }],
+        },
+      ],
+    };
+    const badDiags = validateStoryletAgainstBible(badStorylet, bible);
+    expect(badDiags.some((d) => d.code === "REMOVE_ITEM_WITHOUT_OWNERSHIP" && d.tier === 1)).toBe(
+      true,
+    );
+
+    const goodStorylet: Storylet = {
+      ...badStorylet,
+      id: "s_good_remove",
+      actions: [
+        {
+          id: "wait",
+          labelKey: "s.a0.l",
+          outcomeTextKey: "s.a0.o",
+          timeCost: 1,
+          effects: [],
+        },
+        {
+          id: "use_flare",
+          labelKey: "s.a1.l",
+          outcomeTextKey: "s.a1.o",
+          timeCost: 1,
+          condition: { op: "has_item", item: "flare" },
+          effects: [{ op: "remove_item", item: "flare" }],
+        },
+      ],
+    };
+    const goodDiags = validateStoryletAgainstBible(goodStorylet, bible);
+    expect(goodDiags.some((d) => d.code === "REMOVE_ITEM_WITHOUT_OWNERSHIP")).toBe(false);
+  });
+
+  test("validateWorldStatic detects CLEAR_FLAG_WITHOUT_PRODUCER, TERMINAL_FLAG_CLEARED, and MISSING_PHASE_BEAT_CHECKPOINT", () => {
+    const bundle = loadMiniIslandBundle();
+    const allChunkStorylets = Object.values(bundle.chunks).flatMap((c) => c.storylets);
+    const targetStorylet = allChunkStorylets[0] as Storylet;
+    // Clear an unproduced flag -> CLEAR_FLAG_WITHOUT_PRODUCER (and NOT TERMINAL_FLAG_CLEARED)
+    targetStorylet.actions[0]?.effects.push({ op: "clear_flag", flag: "ghost_flag" });
+
+    // Clear a non-repeatable ending-required flag ("flare_fired" in mini-island)
+    const endingFlag = "flare_fired";
+    for (const s of allChunkStorylets) {
+      if (
+        s.actions.some((a) => a.effects.some((e) => e.op === "set_flag" && e.flag === endingFlag))
+      ) {
+        s.repeatable = false;
+      }
+    }
+    targetStorylet.actions[0]?.effects.push({ op: "clear_flag", flag: endingFlag });
+
+    // Remove all beat checkpoints across all chunks in a multi-phase world
+    bundle.globalChunk.maxPhase = 3;
+    for (const s of [...bundle.globalChunk.globalStorylets, ...allChunkStorylets]) {
+      s.isBeatCheckpoint = false;
+    }
+
+    const res = validateWorldStatic(bundle);
+    const codes = res.diagnostics.map((d) => d.code);
+    expect(codes).toContain("CLEAR_FLAG_WITHOUT_PRODUCER");
+    expect(codes).toContain("TERMINAL_FLAG_CLEARED");
+    expect(
+      res.diagnostics.filter(
+        (d) => d.code === "TERMINAL_FLAG_CLEARED" && d.message.includes("ghost_flag"),
+      ),
+    ).toEqual([]);
+    expect(codes).toContain("MISSING_PHASE_BEAT_CHECKPOINT");
+  });
+
+  test("runMonteCarlo aggregates chunkVisits and flags UNREACHABLE_CHUNK and EARLY_DEATH_SPIRAL", () => {
+    const bundle = loadMiniIslandBundle();
+    // Add an unreachable second chunk requiring a flag that is never set
+    bundle.globalChunk.maxPhase = 2;
+    bundle.manifest.chunks.chunk2_unreachable = {
+      chunkId: "chunk2_unreachable",
+      loadTrigger: { op: "has_flag", flag: "never_set_flag" },
+      prefetchNext: [],
+    };
+    bundle.chunks.chunk2_unreachable = {
+      chunkId: "chunk2_unreachable",
+      storylets: [],
+    };
+    // Make every action drain health to 0 immediately so phase 1 deaths > 80%
+    const chunk1 = bundle.chunks["chunk-1"] as StoryletChunk;
+    for (const s of chunk1.storylets) {
+      for (const a of s.actions) {
+        a.effects = [{ op: "stat_delta", stat: "health", delta: -100 }];
+      }
+    }
+
+    const mc = runMonteCarlo(bundle, { runsPerStrategy: 10 });
+    expect(mc.chunkVisits.chunk2_unreachable).toBe(0);
+    expect(
+      mc.diagnostics.some(
+        (d) =>
+          d.code === "UNREACHABLE_CHUNK" &&
+          d.severity === "warning" &&
+          d.chunkId === "chunk2_unreachable",
+      ),
+    ).toBe(true);
+    expect(
+      mc.diagnostics.some((d) => d.code === "EARLY_DEATH_SPIRAL" && d.severity === "warning"),
+    ).toBe(true);
+  });
+
+  test("I18N_LATIN_LEAK blocks mixed English leaks in Thai while allowing acronyms and ui.world_title", () => {
+    expect(DEFAULT_THAI_LATIN_ALLOWLIST.has("SOS")).toBe(true);
+    expect(DEFAULT_THAI_LATIN_ALLOWLIST.has("FM")).toBe(false);
+
+    const res = validateLocalePair(
+      {
+        "ui.world_title": "Lighthouse ZeroStory",
+        "s1.body": "Send an SOS signal at the harbor.",
+        "s2.body": "Smuggler's exit near the cliff.",
+      },
+      {
+        "ui.world_title": "ประภาคาร ZeroStory",
+        "s1.body": "ส่งสัญญาณ SOS ที่ท่าเรือและเปิด GPS เพื่อขอความช่วยเหลือ",
+        "s2.body": "ทางออกของนัก smuggling ใกล้หน้าผาในคืนที่พายุโหมกระหน่ำ",
+      },
+      "th",
+      "day1",
+    );
+
+    expect(res.passed).toBe(false);
+    expect(res.failedKeys).toEqual(["s2.body"]);
+    expect(
+      res.diagnostics.some((d) => d.code === "I18N_LATIN_LEAK" && d.message.includes("smuggling")),
+    ).toBe(true);
+  });
+
+  test("renderLocaleTranscript and dumpLocaleTranscripts emit Markdown per reached ending and soft-lock", () => {
+    const bundle = loadMiniIslandBundle();
+    const mc = runMonteCarlo(bundle, { runsPerStrategy: 10 });
+    const firstReached = Object.values(mc.endingCoverage).find((c) => c.sampleTrace);
+    const sampleTrace = firstReached?.sampleTrace;
+    expect(sampleTrace).toBeDefined();
+    if (!sampleTrace) throw new Error("Expected sampleTrace");
+
+    const mdEn = renderLocaleTranscript(bundle, sampleTrace, "en");
+    expect(mdEn).toContain("- **Locale:** `en`");
+    expect(mdEn).toContain("## Turn 1");
+    expect(mdEn).toContain("## Ending:");
+
+    const mdTh = renderLocaleTranscript(bundle, sampleTrace, "th");
+    expect(mdTh).toContain("- **Locale:** `th`");
+
+    // Inject a synthetic soft-lock diagnostic to verify softlock.md emission
+    mc.diagnostics.push({
+      severity: "error",
+      tier: 3,
+      code: "MONTE_CARLO_SOFT_LOCK",
+      message: "Synthetic soft lock",
+      replayTrace: sampleTrace,
+    });
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerostory-transcripts-"));
+    try {
+      const written = dumpLocaleTranscripts(bundle, mc, tmpDir);
+      expect(written.length).toBeGreaterThanOrEqual(2);
+      expect(written.some((p) => p.endsWith("/en/softlock.md"))).toBe(true);
+      expect(written.some((p) => p.endsWith("/th/softlock.md"))).toBe(true);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

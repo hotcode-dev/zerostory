@@ -44,7 +44,11 @@ function translateMockToThai(batch: Record<string, string>): Record<string, stri
   return out;
 }
 
-export function startMockLlmServer(): MockLlmServerHandle {
+export interface MockLlmServerOptions {
+  omitFlareGunInDay1?: boolean;
+}
+
+export function startMockLlmServer(options?: MockLlmServerOptions): MockLlmServerHandle {
   const requests: RecordedLlmRequest[] = [];
   let storyletCounter = 0;
 
@@ -127,7 +131,15 @@ export function startMockLlmServer(): MockLlmServerHandle {
                   id: "end_rescue",
                   priority: 1,
                   category: "rescue",
-                  trigger: { op: "has_flag", flag: "signal_lit" },
+                  trigger: options?.omitFlareGunInDay1
+                    ? {
+                        op: "and",
+                        predicates: [
+                          { op: "has_flag", flag: "signal_lit" },
+                          { op: "has_item", item: "flare_gun" },
+                        ],
+                      }
+                    : { op: "has_flag", flag: "signal_lit" },
                   titleKey: "end.rescue.title",
                   epilogueKey: "end.rescue.epilogue",
                   bgTag: "beach_day",
@@ -176,7 +188,28 @@ export function startMockLlmServer(): MockLlmServerHandle {
           const chunkId = chunkMatch?.[1] ?? "day-1";
           const bgTag = bgMatch?.[1] ?? "beach_day";
           const isDay2 = chunkId === "day-2";
-          const premise = PREMISES[(storyletCounter - 1) % PREMISES.length] ?? `Scene ${id}`;
+          const isMissingProducerBridge = usr.includes('"reason":"missing_producer"');
+          const missingItemMatch = usr.match(/"missingItem"\s*:\s*"([^"]+)"/);
+          const missingFlagMatch = usr.match(/"missingFlag"\s*:\s*"([^"]+)"/);
+          const premise = isMissingProducerBridge
+            ? `Unique recovery bridge ${storyletCounter} for ${missingItemMatch?.[1] ?? missingFlagMatch?.[1] ?? id} near the salt marsh jetty.`
+            : (PREMISES[(storyletCounter - 1) % PREMISES.length] ?? `Scene ${id}`);
+
+          const action1Effects: Array<Record<string, unknown>> = isMissingProducerBridge
+            ? [
+                ...(missingItemMatch?.[1] ? [{ op: "add_item", item: missingItemMatch[1] }] : []),
+                ...(missingFlagMatch?.[1] ? [{ op: "set_flag", flag: missingFlagMatch[1] }] : []),
+                { op: "stat_delta", stat: "hydration", delta: -5 },
+              ]
+            : isDay2
+              ? [
+                  { op: "set_flag", flag: "signal_lit" },
+                  { op: "stat_delta", stat: "health", delta: -5 },
+                ]
+              : [
+                  ...(options?.omitFlareGunInDay1 ? [] : [{ op: "add_item", item: "flare_gun" }]),
+                  { op: "stat_delta", stat: "hydration", delta: -10 },
+                ];
 
           content = JSON.stringify({
             storylet: {
@@ -185,7 +218,10 @@ export function startMockLlmServer(): MockLlmServerHandle {
               titleKey: `${id}.title`,
               bodyKey: `${id}.body`,
               bgTag,
-              condition: isDay2 ? { op: "cmp_phase", cmp: "gte", value: 2 } : undefined,
+              condition:
+                isDay2 && !isMissingProducerBridge
+                  ? { op: "cmp_phase", cmp: "gte", value: 2 }
+                  : undefined,
               isBeatCheckpoint: id === "s1" || id === "s6",
               priority: id === "s1" || id === "s6" ? 1 : 10,
               weight: 10,
@@ -197,15 +233,7 @@ export function startMockLlmServer(): MockLlmServerHandle {
                   labelKey: `${id}.a1.label`,
                   outcomeTextKey: `${id}.a1.outcome`,
                   timeCost: 6,
-                  effects: isDay2
-                    ? [
-                        { op: "set_flag", flag: "signal_lit" },
-                        { op: "stat_delta", stat: "health", delta: -5 },
-                      ]
-                    : [
-                        { op: "add_item", item: "flare_gun" },
-                        { op: "stat_delta", stat: "hydration", delta: -10 },
-                      ],
+                  effects: action1Effects,
                 },
                 {
                   id: `${id}_a2`,

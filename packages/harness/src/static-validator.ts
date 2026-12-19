@@ -179,6 +179,27 @@ export function validateEndingBounds(
   return diagnostics;
 }
 
+export function predicateRequiresItem(predicate: Predicate | undefined, item: string): boolean {
+  if (!predicate) return false;
+  switch (predicate.op) {
+    case "has_item":
+      return predicate.item === item;
+    case "and":
+      return predicate.predicates.some((p) => predicateRequiresItem(p, item));
+    case "or":
+      return (
+        predicate.predicates.length > 0 &&
+        predicate.predicates.every((p) => predicateRequiresItem(p, item))
+      );
+    case "not":
+    case "cmp":
+    case "has_flag":
+    case "cmp_phase":
+    case "tick_between":
+      return false;
+  }
+}
+
 export function validateStoryletAgainstBible(
   storylet: Storylet,
   bible: Pick<WorldBible, "stats" | "axes" | "flags" | "items" | "bgTags">,
@@ -314,6 +335,21 @@ export function validateStoryletAgainstBible(
           storyletId: storylet.id,
           chunkId: storylet.chunkId,
           message: `Action "${action.id}" references unknown item "${item}".`,
+        });
+      }
+    }
+    for (const item of eRefs.removeItems) {
+      if (
+        !predicateRequiresItem(storylet.condition, item) &&
+        !predicateRequiresItem(action.condition, item)
+      ) {
+        diagnostics.push({
+          severity: "error",
+          tier: 1,
+          code: "REMOVE_ITEM_WITHOUT_OWNERSHIP",
+          storyletId: storylet.id,
+          chunkId: storylet.chunkId,
+          message: `Action "${action.id}" removes item "${item}" without a guaranteed has_item("${item}") prerequisite.`,
         });
       }
     }
@@ -688,6 +724,57 @@ export function validateWorldStatic(
         message: `Item "${item}" is consumed by [${entry.consumers.join(", ")}] but never produced.`,
       });
     }
+  }
+
+  // 4b. Flag lifecycle guards (clear_flag without producer / clearing terminal ending flag)
+  const storyletById = new Map<string, Storylet>(allStorylets.map((s) => [s.id, s]));
+  const nonSecretEndingFlags = new Set<string>();
+  for (const ending of bundle.globalChunk.endings) {
+    if (ending.secret) continue;
+    for (const flag of collectPredicateRefs(ending.trigger).flags) {
+      nonSecretEndingFlags.add(flag);
+    }
+  }
+
+  for (const storylet of allStorylets) {
+    for (const action of storylet.actions) {
+      const eRefs = collectEffectRefs(action.effects);
+      for (const flag of eRefs.clearFlags) {
+        const producers = producerConsumerMap.flags[flag]?.producers ?? [];
+        if (producers.length === 0) {
+          diagnostics.push({
+            severity: "error",
+            tier: 1,
+            code: "CLEAR_FLAG_WITHOUT_PRODUCER",
+            storyletId: storylet.id,
+            chunkId: storylet.chunkId,
+            message: `Action "${action.id}" clears flag "${flag}" which has 0 producers.`,
+          });
+        } else if (
+          nonSecretEndingFlags.has(flag) &&
+          producers.every((pid) => storyletById.get(pid)?.repeatable === false)
+        ) {
+          diagnostics.push({
+            severity: "warning",
+            tier: 1,
+            code: "TERMINAL_FLAG_CLEARED",
+            storyletId: storylet.id,
+            chunkId: storylet.chunkId,
+            message: `Action "${action.id}" clears non-repeatable ending-required flag "${flag}".`,
+          });
+        }
+      }
+    }
+  }
+
+  // 4c. Reflective phase-transition beat checkpoint warning
+  if (bundle.globalChunk.maxPhase >= 2 && !allStorylets.some((s) => s.isBeatCheckpoint === true)) {
+    diagnostics.push({
+      severity: "warning",
+      tier: 2,
+      code: "MISSING_PHASE_BEAT_CHECKPOINT",
+      message: `Multi-phase world (maxPhase=${bundle.globalChunk.maxPhase}) has no storylet with isBeatCheckpoint=true.`,
+    });
   }
 
   // 5. Check static reachability for secret endings

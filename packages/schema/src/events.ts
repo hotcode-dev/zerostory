@@ -24,7 +24,7 @@ export const BridgeBriefSchema = z.object({
   targetEndingId: z.string().min(1).optional(),
   missingFlag: z.string().min(1).optional(),
   missingItem: z.string().min(1).optional(),
-  reason: z.enum(["unreachable_ending", "thin_chunk"]),
+  reason: z.enum(["unreachable_ending", "thin_chunk", "missing_producer"]),
 });
 export type BridgeBrief = z.infer<typeof BridgeBriefSchema>;
 
@@ -94,3 +94,8 @@ export const ProviderConfigSchema = z.object({
   maxCalls: z.number().int().positive().optional(),
 });
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
+export const StudioSettingsSchema = ProviderConfigSchema.extend({
+  translationProvider: ProviderConfigSchema.optional(),
+});
+export type StudioSettings = z.infer<typeof StudioSettingsSchema>;
