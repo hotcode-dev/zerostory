@@ -1,6 +1,6 @@
 <script lang="ts">
 import { page } from "$app/state";
-import { connectRunEvents, studioApi } from "$lib/api";
+import { type RunStatusResponse, connectRunEvents, studioApi } from "$lib/api";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
@@ -18,7 +18,10 @@ interface StageRecord {
 const slug = $derived(page.params.slug ?? "");
 let connected = $state(false);
 let starting = $state(false);
+let stopping = $state(false);
 let activeStage = $state("idle");
+let stoppedStage = $state("");
+let runStatus = $state<RunStatusResponse | null>(null);
 let lastTokPerSec = $state(0);
 let innerPassed = $state(0);
 let innerFailed = $state(0);
@@ -34,13 +37,40 @@ let error = $state("");
 
 let disconnect: (() => void) | null = null;
 
-const isRunning = $derived(activeStage !== "idle" && activeStage !== "complete");
+const isRunning = $derived(
+  activeStage !== "idle" && activeStage !== "complete" && activeStage !== "stopped",
+);
+const canContinue = $derived(Boolean(runStatus?.progress.hasCheckpoint) && !cleanCache);
+
+async function refreshRunStatus(currentSlug = slug): Promise<void> {
+  if (!currentSlug) return;
+  try {
+    const status = await studioApi.getRunStatus(currentSlug);
+    runStatus = status;
+    if (status.active && !isRunning) {
+      activeStage = status.activeStage ?? "starting";
+    }
+  } catch {
+    // Ignore transient status fetch errors
+  }
+}
+
+$effect(() => {
+  const currentSlug = slug;
+  if (!currentSlug) return;
+  void refreshRunStatus(currentSlug);
+});
 
 const filteredEvents = $derived(
   events.filter((ev) => {
     if (filter === "all") return true;
     if (filter === "stages")
-      return ev.type === "stage_start" || ev.type === "stage_done" || ev.type === "complete";
+      return (
+        ev.type === "stage_start" ||
+        ev.type === "stage_done" ||
+        ev.type === "stopped" ||
+        ev.type === "complete"
+      );
     if (filter === "inner_gate") return ev.type === "inner_gate";
     if (filter === "monte_carlo") return ev.type === "monte_carlo" || ev.type === "bridge_brief";
     if (filter === "diagnostics") return ev.type === "diagnostic";
@@ -111,6 +141,12 @@ function summarizeEvent(ev: PipelineEvent): { tag: string; tone: string; summary
         tone: ev.diagnostic.severity === "error" ? "danger" : "warning",
         summary: `${ev.diagnostic.code}: ${ev.diagnostic.message}`,
       };
+    case "stopped":
+      return {
+        tag: "STOPPED",
+        tone: "warning",
+        summary: `Paused at ${ev.stage} — checkpoint progress saved`,
+      };
     case "complete":
       return {
         tag: "COMPLETE",
@@ -138,8 +174,16 @@ onMount(() => {
         lastWinRate = ev.winRate;
         lastMaxShare = ev.maxEndingShare;
         unreachableCount = ev.unreachableEndings.length;
+      } else if (ev.type === "stopped") {
+        activeStage = "stopped";
+        stoppedStage = ev.stage;
+        stopping = false;
+        void refreshRunStatus();
       } else if (ev.type === "complete") {
         activeStage = "complete";
+        stoppedStage = "";
+        stopping = false;
+        void refreshRunStatus();
         void workspace.refreshProjects();
       }
     },
@@ -155,6 +199,7 @@ onDestroy(() => {
 
 async function startRun(): Promise<void> {
   error = "";
+  stoppedStage = "";
   events = [];
   stages = [];
   innerPassed = 0;
@@ -174,12 +219,16 @@ async function startRun(): Promise<void> {
   }
 }
 
-async function cancelRun(): Promise<void> {
+async function stopRun(): Promise<void> {
+  stopping = true;
   try {
-    await studioApi.cancelRun(slug);
-    activeStage = "idle";
+    await studioApi.stopRun(slug);
+    activeStage = "stopped";
+    void refreshRunStatus();
   } catch {
     // Ignore if no active run
+  } finally {
+    stopping = false;
   }
 }
 </script>
@@ -196,14 +245,25 @@ async function cancelRun(): Promise<void> {
       <span>Clean cache</span>
     </label>
 
-    <button type="button" class="btn btn-primary" onclick={startRun} disabled={starting}>
+    <button type="button" class="btn btn-primary" onclick={startRun} disabled={starting || isRunning}>
       <Icon name="play" size={14} />
-      <span>{starting ? "Starting..." : "Start Forge + Harness"}</span>
+      <span>
+        {starting
+          ? "Starting..."
+          : canContinue
+            ? "Continue Forge"
+            : "Start Forge + Harness"}
+      </span>
     </button>
 
-    <button type="button" class="btn btn-danger" onclick={cancelRun} disabled={!isRunning}>
-      <Icon name="stop" size={14} />
-      <span>Cancel</span>
+    <button
+      type="button"
+      class="btn btn-danger"
+      onclick={stopRun}
+      disabled={!isRunning || stopping}
+    >
+      <Icon name="pause" size={14} />
+      <span>{stopping ? "Stopping..." : "Stop & Save"}</span>
     </button>
   {/snippet}
 </WorldMeridian>
@@ -211,6 +271,37 @@ async function cancelRun(): Promise<void> {
 <div class="page">
   {#if error}
     <div class="banner banner-danger" role="alert">{error}</div>
+  {/if}
+
+  {#if activeStage === "stopped"}
+    <div class="banner banner-warning" role="status">
+      <span>
+        Forge stopped{stoppedStage ? ` during ${stoppedStage}` : ""}. Completed stages and items are
+        saved in the checkpoint cache — click <strong>Continue Forge</strong> to resume later.
+      </span>
+    </div>
+  {/if}
+
+  {#if runStatus?.progress.hasCheckpoint && !isRunning}
+    <section class="panel checkpoint-card" aria-label="Saved checkpoint progress">
+      <div class="checkpoint-row">
+        <div class="checkpoint-info">
+          <span class="badge badge-success">Checkpoint Saved</span>
+          <span class="checkpoint-stats mono tabular">
+            Stage 1 ✓ · Storylets {runStatus.progress.stage2Done}/{runStatus.progress.stage2Total} ·
+            SVGs {runStatus.progress.stage3Done}/{runStatus.progress.stage3Total}
+            {#if runStatus.progress.stage5Total > 0}
+              · Locales {runStatus.progress.stage5Done}/{runStatus.progress.stage5Total}
+            {/if}
+          </span>
+        </div>
+        <span class="checkpoint-next">
+          {cleanCache
+            ? "Clean cache enabled (will start from scratch)"
+            : `Next: ${runStatus.progress.nextStage}`}
+        </span>
+      </div>
+    </section>
   {/if}
 
   {#if activeStage === "complete"}
@@ -386,6 +477,36 @@ async function cancelRun(): Promise<void> {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+  }
+
+  .checkpoint-card {
+    padding: 12px 16px;
+  }
+
+  .checkpoint-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .checkpoint-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .checkpoint-stats {
+    font-size: 12.5px;
+    color: var(--ink-primary);
+  }
+
+  .checkpoint-next {
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-weight: 600;
   }
 
   .kpi-strip {

@@ -1,3 +1,4 @@
+export * from "./chat-assistant.ts";
 export * from "./checkpoint-store.ts";
 export * from "./exporter.ts";
 export * from "./llm-client.ts";

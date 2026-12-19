@@ -1,7 +1,17 @@
 import { timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, normalize, resolve } from "node:path";
-import { LlmClient, runForgePipeline } from "@zerostory/forge";
+import {
+  type BuiltWorldSummary,
+  ForgeAbortedError,
+  LlmClient,
+  StudioChatApplySchema,
+  type StudioChatMessage,
+  StudioChatRequestSchema,
+  inspectForgeProgress,
+  runForgePipeline,
+  runStudioChatTurn,
+} from "@zerostory/forge";
 import {
   type ProviderConfig,
   ProviderConfigSchema,
@@ -12,6 +22,7 @@ import { zipSync } from "fflate";
 import type { RunEventHub } from "./ws.ts";
 
 const SLUG_REGEX = /^[a-z0-9-]+$/;
+const SAFE_SEGMENT_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const SESSION_COOKIE_NAME = "zerostory_session";
 
 const MIME_TYPES: Record<string, string> = {
@@ -39,7 +50,7 @@ export interface StudioContext {
   skipPlaywrightDefault?: boolean;
   monteCarloRunsPerStrategy?: number;
   apiKeyOverride?: string;
-  activeRun: { slug: string; controller: AbortController } | null;
+  activeRun: { slug: string; stage: string; controller: AbortController } | null;
 }
 
 function resolveApiKey(ctx: StudioContext, requestKey?: string): string | undefined {
@@ -202,6 +213,78 @@ function defaultRecipeForSlug(slug: string, title?: string): WorldRecipe {
     enExemplars: ["Salt crusts your lips as the surf pounds the shore."],
     thExemplars: ["คราบเกลือเกาะริมฝีปากขณะที่คลื่นซัดเข้าฝั่งไม่หยุด"],
   });
+}
+
+function summarizeBuiltWorld(
+  worldDir: string,
+  latestUserPrompt: string,
+): BuiltWorldSummary | undefined {
+  const distDir = join(worldDir, "dist");
+  const manifestPath = join(distDir, "manifest.json");
+  if (!existsSync(manifestPath)) return undefined;
+
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      locales?: string[];
+      chunks?: Record<string, unknown>;
+    };
+    const locales = Array.isArray(manifest.locales) ? manifest.locales : [];
+    const chunks = manifest.chunks ? Object.keys(manifest.chunks) : [];
+
+    let endings: string[] = [];
+    const globalPath = join(distDir, "chunks/global.json");
+    if (existsSync(globalPath)) {
+      const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as {
+        endings?: Array<{ id?: string }>;
+      };
+      endings = (globalChunk.endings ?? [])
+        .map((e) => e.id)
+        .filter((id): id is string => typeof id === "string");
+    }
+
+    const keywords = latestUserPrompt
+      .toLowerCase()
+      .split(/[^a-z0-9_.\u0E00-\u0E7F-]+/)
+      .filter((w) => w.length >= 3);
+
+    const matched: BuiltWorldSummary["sampleStrings"] = [];
+    const fallback: BuiltWorldSummary["sampleStrings"] = [];
+
+    for (const locale of locales) {
+      if (!SAFE_SEGMENT_REGEX.test(locale)) continue;
+      const locDir = join(distDir, "locales", locale);
+      if (!existsSync(locDir)) continue;
+      for (const file of readdirSync(locDir)) {
+        if (!file.endsWith(".json")) continue;
+        const chunkId = file.slice(0, -5);
+        if (!SAFE_SEGMENT_REGEX.test(chunkId)) continue;
+        const entries = JSON.parse(readFileSync(join(locDir, file), "utf8")) as Record<
+          string,
+          string
+        >;
+        for (const [key, value] of Object.entries(entries)) {
+          if (typeof value !== "string") continue;
+          const haystack = `${key} ${value}`.toLowerCase();
+          if (keywords.length > 0 && keywords.some((kw) => haystack.includes(kw))) {
+            if (matched.length < 30) {
+              matched.push({ locale, chunkId, key, value });
+            }
+          } else if (fallback.length < 15) {
+            fallback.push({ locale, chunkId, key, value });
+          }
+        }
+      }
+    }
+
+    return {
+      locales,
+      chunks,
+      endings,
+      sampleStrings: [...matched, ...fallback].slice(0, 35),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export async function handleStudioRequest(req: Request, ctx: StudioContext): Promise<Response> {
@@ -412,6 +495,25 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         }
       }
 
+      if (subPath === "runs/status" && req.method === "GET") {
+        if (!existsSync(recipePath)) {
+          return Response.json({ error: "Recipe not found" }, { status: 404 });
+        }
+        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
+        const provider = readProviderSettings(ctx.rootDir);
+        const progress = inspectForgeProgress({
+          recipe,
+          modelId: provider.model,
+          cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
+        });
+        const active = ctx.activeRun?.slug === slug;
+        return Response.json({
+          active,
+          activeStage: active ? (ctx.activeRun?.stage ?? "starting") : null,
+          progress,
+        });
+      }
+
       if (subPath === "runs" && req.method === "POST") {
         if (!existsSync(recipePath)) {
           return Response.json({ error: "Recipe not found" }, { status: 404 });
@@ -429,7 +531,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
         const provider = readProviderSettings(ctx.rootDir);
         const controller = new AbortController();
-        ctx.activeRun = { slug, controller };
+        let currentStage = "starting";
+        ctx.activeRun = { slug, stage: currentStage, controller };
         ctx.hub.clearHistory();
 
         void runForgePipeline({
@@ -443,9 +546,25 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           skipPlaywright: body.skipPlaywright ?? ctx.skipPlaywrightDefault ?? false,
           monteCarloRunsPerStrategy: ctx.monteCarloRunsPerStrategy ?? 200,
           signal: controller.signal,
-          onEvent: (ev) => ctx.hub.broadcast(ev),
+          onEvent: (ev) => {
+            if (ev.type === "stage_start") {
+              currentStage = ev.stage;
+              if (ctx.activeRun?.controller === controller) {
+                ctx.activeRun.stage = ev.stage;
+              }
+            }
+            ctx.hub.broadcast(ev);
+          },
         })
           .catch((err) => {
+            if (err instanceof ForgeAbortedError || controller.signal.aborted) {
+              ctx.hub.broadcast({
+                type: "stopped",
+                stage: err instanceof ForgeAbortedError ? err.stage : currentStage,
+                timestamp: Date.now(),
+              });
+              return;
+            }
             ctx.hub.broadcast({
               type: "diagnostic",
               diagnostic: {
@@ -467,11 +586,113 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
       if (subPath === "runs/active" && req.method === "DELETE") {
         if (!ctx.activeRun || ctx.activeRun.slug !== slug) {
-          return Response.json({ cancelled: false }, { status: 404 });
+          return Response.json({ stopped: false, cancelled: false }, { status: 404 });
         }
         ctx.activeRun.controller.abort();
         ctx.activeRun = null;
-        return Response.json({ cancelled: true });
+        return Response.json({ stopped: true, cancelled: true });
+      }
+
+      if (subPath === "chat" && req.method === "POST") {
+        if (!existsSync(recipePath)) {
+          return Response.json({ error: "Recipe not found" }, { status: 404 });
+        }
+        const rawBody = await req.json().catch(() => null);
+        const parsedReq = StudioChatRequestSchema.safeParse(rawBody);
+        if (!parsedReq.success) {
+          return Response.json({ error: parsedReq.error.message }, { status: 400 });
+        }
+
+        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
+        const provider = readProviderSettings(ctx.rootDir);
+        const progress = inspectForgeProgress({
+          recipe,
+          modelId: provider.model,
+          cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
+        });
+        const checkpointSummary = progress.hasCheckpoint
+          ? `Stage 1 done, ${progress.stage2Done}/${progress.stage2Total} storylets, ${progress.stage3Done}/${progress.stage3Total} SVGs, ${progress.stage5Done}/${progress.stage5Total} translations (next: ${progress.nextStage})`
+          : "No checkpoints yet";
+        const latestUser =
+          [...parsedReq.data.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+
+        try {
+          const llm = new LlmClient({
+            config: provider,
+            apiKey: resolveApiKey(ctx),
+          });
+          const result = await runStudioChatTurn({
+            llm,
+            context: {
+              recipe,
+              diagnostics: ctx.hub.getRecentDiagnostics(),
+              checkpointSummary,
+              builtWorldSummary: summarizeBuiltWorld(worldDir, latestUser),
+            },
+            messages: parsedReq.data.messages as StudioChatMessage[],
+          });
+          return Response.json(result);
+        } catch (err) {
+          return Response.json(
+            { error: err instanceof Error ? err.message : String(err) },
+            { status: 502 },
+          );
+        }
+      }
+
+      if (subPath === "chat/apply" && req.method === "POST") {
+        if (!existsSync(recipePath)) {
+          return Response.json({ error: "Recipe not found" }, { status: 404 });
+        }
+        const rawBody = await req.json().catch(() => null);
+        const parsedApply = StudioChatApplySchema.safeParse(rawBody);
+        if (!parsedApply.success) {
+          return Response.json({ error: parsedApply.error.message }, { status: 400 });
+        }
+
+        let recipeUpdated = false;
+        if (parsedApply.data.recipe) {
+          if (parsedApply.data.recipe.slug !== slug) {
+            return Response.json({ error: "Recipe slug must match URL slug" }, { status: 400 });
+          }
+          mkdirSync(worldDir, { recursive: true });
+          writeFileSync(recipePath, JSON.stringify(parsedApply.data.recipe, null, 2), "utf8");
+          recipeUpdated = true;
+        }
+
+        let localeEditsApplied = 0;
+        if (parsedApply.data.localeEdits && parsedApply.data.localeEdits.length > 0) {
+          const grouped = new Map<string, Array<{ key: string; value: string }>>();
+          for (const edit of parsedApply.data.localeEdits) {
+            if (!SAFE_SEGMENT_REGEX.test(edit.locale) || !SAFE_SEGMENT_REGEX.test(edit.chunkId)) {
+              return Response.json(
+                { error: `Invalid locale or chunkId: ${edit.locale}/${edit.chunkId}` },
+                { status: 400 },
+              );
+            }
+            const locPath = join(worldDir, "dist", "locales", edit.locale, `${edit.chunkId}.json`);
+            if (!existsSync(locPath)) {
+              return Response.json(
+                { error: `Locale file not found: ${edit.locale}/${edit.chunkId}.json` },
+                { status: 404 },
+              );
+            }
+            const list = grouped.get(locPath) ?? [];
+            list.push({ key: edit.key, value: edit.value });
+            grouped.set(locPath, list);
+          }
+
+          for (const [locPath, edits] of grouped.entries()) {
+            const current = JSON.parse(readFileSync(locPath, "utf8")) as Record<string, string>;
+            for (const edit of edits) {
+              current[edit.key] = edit.value;
+              localeEditsApplied++;
+            }
+            writeFileSync(locPath, JSON.stringify(current, null, 2), "utf8");
+          }
+        }
+
+        return Response.json({ applied: true, recipeUpdated, localeEditsApplied });
       }
 
       if (subPath === "report" && req.method === "GET") {

@@ -73,6 +73,11 @@ export const PipelineEventSchema = z.discriminatedUnion("type", [
     diagnostic: HarnessDiagnosticSchema,
   }),
   z.object({
+    type: z.literal("stopped"),
+    stage: z.string().min(1),
+    timestamp: z.number().finite(),
+  }),
+  z.object({
     type: z.literal("complete"),
     distDir: z.string().min(1),
     reportPath: z.string().min(1),

@@ -1,4 +1,16 @@
-import { type ProjectSummary, studioApi } from "$lib/api";
+import { type LocaleStringEdit, type ProjectSummary, studioApi } from "$lib/api";
+import type { WorldRecipe } from "@zerostory/schema";
+
+export interface ChatThreadItem {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  changeSummary?: string;
+  proposedRecipe?: WorldRecipe;
+  recipeDiff?: string[];
+  localeEdits?: LocaleStringEdit[];
+  applied?: boolean;
+}
 
 class WorkspaceStore {
   projects = $state<ProjectSummary[]>([]);
@@ -9,6 +21,26 @@ class WorkspaceStore {
   providerBaseUrl = $state("");
   hasApiKey = $state(false);
   loadedSettings = $state(false);
+
+  recipeVersion = $state(0);
+  chatOpen = $state(false);
+  chatBySlug = $state<Record<string, ChatThreadItem[]>>({});
+
+  bumpRecipeVersion(): void {
+    this.recipeVersion++;
+  }
+
+  getChatThread(slug: string): ChatThreadItem[] {
+    return this.chatBySlug[slug] ?? [];
+  }
+
+  setChatThread(slug: string, items: ChatThreadItem[]): void {
+    this.chatBySlug = { ...this.chatBySlug, [slug]: items };
+  }
+
+  clearChatThread(slug: string): void {
+    this.chatBySlug = { ...this.chatBySlug, [slug]: [] };
+  }
 
   async refreshProjects(): Promise<void> {
     this.loadingProjects = true;

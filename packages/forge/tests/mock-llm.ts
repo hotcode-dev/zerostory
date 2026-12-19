@@ -69,7 +69,39 @@ export function startMockLlmServer(): MockLlmServerHandle {
 
         let content = "OK";
 
-        if (sys.includes("Stage 1")) {
+        if (sys.includes("ZeroStory Studio Fix & Edit Assistant")) {
+          const recipeMatch = sys.match(/Current WorldRecipe[^\n]*:\n(\{[\s\S]*?\n\})(?:\n\n|$)/);
+          const currentRecipe = recipeMatch?.[1]
+            ? (JSON.parse(recipeMatch[1]) as Record<string, unknown>)
+            : null;
+          if (usr.toLowerCase().includes("rename") || usr.toLowerCase().includes("locale")) {
+            content = JSON.stringify({
+              reply: "Updated the global world title string in English.",
+              changeSummary: "Edit English world title string",
+              localeEdits: [
+                {
+                  locale: "en",
+                  chunkId: "global",
+                  key: "ui.world_title",
+                  value: "Stormbound Island Edited",
+                },
+              ],
+            });
+          } else if (usr.toLowerCase().includes("title") && currentRecipe) {
+            content = JSON.stringify({
+              reply: "Updated the world title to Stormbound Island.",
+              changeSummary: "Update world title",
+              updatedRecipe: {
+                ...currentRecipe,
+                title: "Stormbound Island",
+              },
+            });
+          } else {
+            content = JSON.stringify({
+              reply: "Your world recipe looks balanced and ready to forge.",
+            });
+          }
+        } else if (sys.includes("Stage 1")) {
           const outline = Array.from({ length: 10 }, (_, idx) => ({
             id: `s${idx + 1}`,
             chunkId: idx < 5 ? "day-1" : "day-2",

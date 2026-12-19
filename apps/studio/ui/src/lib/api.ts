@@ -7,6 +7,50 @@ export interface ProjectSummary {
   hasReport: boolean;
 }
 
+export interface ForgeCheckpointProgress {
+  hasCheckpoint: boolean;
+  stage1Done: boolean;
+  stage2Done: number;
+  stage2Total: number;
+  stage3Done: number;
+  stage3Total: number;
+  stage5Done: number;
+  stage5Total: number;
+  nextStage: "stage1" | "stage2" | "stage3" | "stage4" | "stage5" | "stage6";
+}
+
+export interface RunStatusResponse {
+  active: boolean;
+  activeStage: string | null;
+  progress: ForgeCheckpointProgress;
+}
+
+export interface ChatMessageInput {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface LocaleStringEdit {
+  locale: string;
+  chunkId: string;
+  key: string;
+  value: string;
+}
+
+export interface ChatTurnResponse {
+  reply: string;
+  changeSummary?: string;
+  proposedRecipe?: WorldRecipe;
+  recipeDiff?: string[];
+  localeEdits?: LocaleStringEdit[];
+}
+
+export interface ApplyChatResponse {
+  applied: boolean;
+  recipeUpdated: boolean;
+  localeEditsApplied: number;
+}
+
 export interface SettingsResponse {
   config: ProviderConfig;
   hasApiKey: boolean;
@@ -67,14 +111,32 @@ export const studioApi = {
       method: "PUT",
       body: JSON.stringify(recipe),
     }),
+  getRunStatus: (slug: string) => apiJson<RunStatusResponse>(`/api/projects/${slug}/runs/status`),
   startRun: (slug: string, options?: { cleanCache?: boolean; skipPlaywright?: boolean }) =>
     apiJson<{ started: boolean; slug: string }>(`/api/projects/${slug}/runs`, {
       method: "POST",
       body: JSON.stringify(options ?? {}),
     }),
-  cancelRun: (slug: string) =>
-    apiJson<{ cancelled: boolean }>(`/api/projects/${slug}/runs/active`, {
+  stopRun: (slug: string) =>
+    apiJson<{ stopped: boolean; cancelled: boolean }>(`/api/projects/${slug}/runs/active`, {
       method: "DELETE",
+    }),
+  cancelRun: (slug: string) =>
+    apiJson<{ stopped: boolean; cancelled: boolean }>(`/api/projects/${slug}/runs/active`, {
+      method: "DELETE",
+    }),
+  sendChat: (slug: string, messages: ChatMessageInput[]) =>
+    apiJson<ChatTurnResponse>(`/api/projects/${slug}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messages }),
+    }),
+  applyChatEdits: (
+    slug: string,
+    payload: { recipe?: WorldRecipe; localeEdits?: LocaleStringEdit[] },
+  ) =>
+    apiJson<ApplyChatResponse>(`/api/projects/${slug}/chat/apply`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 };
 

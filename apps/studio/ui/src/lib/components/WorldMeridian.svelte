@@ -1,5 +1,6 @@
 <script lang="ts">
 import Icon, { type IconName } from "$lib/components/Icon.svelte";
+import WorldChatDrawer from "$lib/components/WorldChatDrawer.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import type { Snippet } from "svelte";
 
@@ -67,11 +68,19 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
       {/if}
     </div>
 
-    {#if actions}
-      <div class="meridian-actions">
+    <div class="meridian-actions">
+      {#if actions}
         {@render actions()}
-      </div>
-    {/if}
+      {/if}
+      <button
+        type="button"
+        class="btn"
+        onclick={() => (workspace.chatOpen = !workspace.chatOpen)}
+      >
+        <Icon name="message" size={14} />
+        <span>Ask to Fix / Edit</span>
+      </button>
+    </div>
   </div>
 
   <nav class="stage-track" aria-label="World workflow stages">
@@ -89,6 +98,8 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
     {/each}
   </nav>
 </header>
+
+<WorldChatDrawer {slug} />
 
 <style>
   .meridian {

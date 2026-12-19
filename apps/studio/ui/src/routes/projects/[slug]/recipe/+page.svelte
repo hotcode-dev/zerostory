@@ -29,6 +29,7 @@ const totalTicks = $derived(recipe ? recipe.maxPhase * recipe.ticksPerPhase : 0)
 
 $effect(() => {
   const currentSlug = slug;
+  void workspace.recipeVersion;
   if (!currentSlug) return;
   let cancelled = false;
   loading = true;

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { PipelineEvent, WorldRecipe } from "@zerostory/schema";
 import {
   CheckpointStore,
+  ForgeAbortedError,
   LlmClient,
   PROMPT_VERSION,
   computeStage1Hash,
@@ -12,6 +13,7 @@ import {
   computeStage3Hash,
   computeStage5Hash,
   exportStaticWorld,
+  inspectForgeProgress,
   runForgePipeline,
   sanitizeSvg,
   translateLocaleChunk,
@@ -280,6 +282,91 @@ describe("@zerostory/forge", () => {
       });
       expect(mockServer.requests.length).toBe(beforeCachedRun);
       expect(events.some((e) => e.type === "complete")).toBe(true);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("stops cleanly mid-stage2 and resumes from checkpoint cache without redoing completed storylets", async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-forge-resume-"));
+    const worldDir = join(tmpRoot, "world");
+    const cacheDir = join(tmpRoot, "cache");
+    const recipe = makeTestRecipe();
+
+    try {
+      const controller = new AbortController();
+      let passedCount = 0;
+
+      let caught: unknown = null;
+      try {
+        await runForgePipeline({
+          recipe,
+          provider: {
+            baseUrl: mockServer.baseUrl,
+            model: "mock-qwen4-35b",
+            structuredOutputMode: "json_schema",
+            timeoutMs: 15_000,
+          },
+          worldDir,
+          cacheRoot: cacheDir,
+          shellDir: DIST_SHELL_DIR,
+          monteCarloRunsPerStrategy: 20,
+          skipPlaywright: true,
+          signal: controller.signal,
+          onEvent: (ev) => {
+            if (ev.type === "inner_gate" && ev.passed) {
+              passedCount++;
+              if (passedCount === 3) {
+                controller.abort();
+              }
+            }
+          },
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(ForgeAbortedError);
+      expect((caught as ForgeAbortedError).stage).toBe("stage2");
+
+      const midProgress = inspectForgeProgress({
+        recipe,
+        modelId: "mock-qwen4-35b",
+        cacheRoot: cacheDir,
+      });
+      expect(midProgress.hasCheckpoint).toBe(true);
+      expect(midProgress.stage1Done).toBe(true);
+      expect(midProgress.stage2Done).toBe(3);
+      expect(midProgress.stage2Total).toBe(10);
+      expect(midProgress.nextStage).toBe("stage2");
+
+      // Resume without cleanCache -> skips Stage 1 and first 3 Stage 2 storylets
+      const reqsBeforeResume = mockServer.requests.length;
+      const result = await runForgePipeline({
+        recipe,
+        provider: {
+          baseUrl: mockServer.baseUrl,
+          model: "mock-qwen4-35b",
+          structuredOutputMode: "json_schema",
+          timeoutMs: 15_000,
+        },
+        worldDir,
+        cacheRoot: cacheDir,
+        shellDir: DIST_SHELL_DIR,
+        monteCarloRunsPerStrategy: 20,
+        skipPlaywright: true,
+      });
+
+      const resumeReqs = mockServer.requests.slice(reqsBeforeResume);
+      const stage1Calls = resumeReqs.filter((r) =>
+        ((r.body.messages as Array<{ content: string }>)?.[0]?.content ?? "").includes("Stage 1"),
+      );
+      const stage2Calls = resumeReqs.filter((r) =>
+        ((r.body.messages as Array<{ content: string }>)?.[0]?.content ?? "").includes("Stage 2"),
+      );
+      expect(stage1Calls.length).toBe(0);
+      expect(stage2Calls.length).toBe(7);
+      expect(existsSync(join(result.distDir, "manifest.json"))).toBe(true);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

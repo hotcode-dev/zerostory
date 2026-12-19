@@ -112,6 +112,122 @@ const Stage2OutputSchema = z.object({
   enStrings: z.record(z.string(), z.string()),
 });
 
+export class ForgeAbortedError extends Error {
+  readonly stage: string;
+
+  constructor(stage: string) {
+    super(`Forge run stopped at ${stage}`);
+    this.name = "ForgeAbortedError";
+    this.stage = stage;
+  }
+}
+
+function assertNotAborted(signal: AbortSignal | undefined, stage: string): void {
+  if (signal?.aborted) {
+    throw new ForgeAbortedError(stage);
+  }
+}
+
+export interface ForgeCheckpointProgress {
+  hasCheckpoint: boolean;
+  stage1Done: boolean;
+  stage2Done: number;
+  stage2Total: number;
+  stage3Done: number;
+  stage3Total: number;
+  stage5Done: number;
+  stage5Total: number;
+  nextStage: "stage1" | "stage2" | "stage3" | "stage4" | "stage5" | "stage6";
+}
+
+export function inspectForgeProgress(options: {
+  recipe: WorldRecipe;
+  modelId: string;
+  cacheRoot?: string;
+}): ForgeCheckpointProgress {
+  const { recipe, modelId } = options;
+  const cache = new CheckpointStore(recipe.slug, options.cacheRoot ?? ".zerostory-cache");
+
+  const stage1Hash = computeStage1Hash(recipe, PROMPT_VERSION, modelId);
+  const stage1Data = cache.read<{ bible: WorldBible; globalEn: LocaleChunk }>("stage1", stage1Hash);
+  if (!stage1Data) {
+    return {
+      hasCheckpoint: false,
+      stage1Done: false,
+      stage2Done: 0,
+      stage2Total: recipe.targetStorylets,
+      stage3Done: 0,
+      stage3Total: 0,
+      stage5Done: 0,
+      stage5Total: 0,
+      nextStage: "stage1",
+    };
+  }
+
+  const { bible, globalEn } = stage1Data;
+  const enByChunk: Record<string, LocaleChunk> = { global: { ...globalEn } };
+  let stage2Done = 0;
+  for (const item of bible.outline) {
+    const hash = computeStage2Hash(bible, item, recipe.enExemplars, PROMPT_VERSION, modelId);
+    const cached = cache.read<{ storylet: Storylet; enStrings: LocaleChunk }>("stage2", hash);
+    if (cached) {
+      stage2Done++;
+      enByChunk[cached.storylet.chunkId] = {
+        ...(enByChunk[cached.storylet.chunkId] ?? {}),
+        ...cached.enStrings,
+      };
+    }
+  }
+
+  let stage3Done = 0;
+  for (const bgBrief of bible.bgTags) {
+    const svgHash = computeStage3Hash(bgBrief, recipe.svgPalette, PROMPT_VERSION, modelId);
+    const cachedSvg = cache.read<{ svg: string }>("stage3", svgHash);
+    if (cachedSvg?.svg) {
+      stage3Done++;
+    }
+  }
+
+  const nonEnLocales = recipe.locales.filter((lang) => lang !== "en");
+  const chunkEntries = Object.entries(enByChunk);
+  const stage5Total = nonEnLocales.length * chunkEntries.length;
+  let stage5Done = 0;
+  if (stage2Done === bible.outline.length && nonEnLocales.length > 0) {
+    for (const lang of nonEnLocales) {
+      const exemplars = lang === "th" ? recipe.thExemplars : recipe.enExemplars;
+      for (const [, enChunk] of chunkEntries) {
+        const trHash = computeStage5Hash(enChunk, exemplars, PROMPT_VERSION, modelId);
+        if (cache.read<LocaleChunk>("stage5", trHash)) {
+          stage5Done++;
+        }
+      }
+    }
+  }
+
+  let nextStage: ForgeCheckpointProgress["nextStage"] = "stage6";
+  if (stage2Done < bible.outline.length) {
+    nextStage = "stage2";
+  } else if (stage3Done < bible.bgTags.length) {
+    nextStage = "stage3";
+  } else if (stage5Done < stage5Total) {
+    nextStage = "stage5";
+  } else {
+    nextStage = "stage4";
+  }
+
+  return {
+    hasCheckpoint: true,
+    stage1Done: true,
+    stage2Done,
+    stage2Total: bible.outline.length,
+    stage3Done,
+    stage3Total: bible.bgTags.length,
+    stage5Done,
+    stage5Total,
+    nextStage,
+  };
+}
+
 export interface ForgePipelineOptions {
   recipe: WorldRecipe;
   provider: ProviderConfig;
@@ -161,6 +277,7 @@ export async function runForgePipeline(
   // ---------------------------------------------------------------------------
   // Stage 1: World Bible + Storylet Outline
   // ---------------------------------------------------------------------------
+  assertNotAborted(options.signal, "stage1");
   const s1Start = Date.now();
   emit({ type: "stage_start", stage: "stage1", timestamp: s1Start });
 
@@ -170,6 +287,7 @@ export async function runForgePipeline(
   if (!stage1Data) {
     let lastError = "";
     for (let attempt = 1; attempt <= 3; attempt++) {
+      assertNotAborted(options.signal, "stage1");
       const msgs = buildStage1Messages(recipe);
       if (lastError) {
         msgs.push({
@@ -183,6 +301,7 @@ export async function runForgePipeline(
       try {
         res = await llm.completeStructured("stage1_world_bible", Stage1OutputSchema, msgs);
       } catch (err) {
+        assertNotAborted(options.signal, "stage1");
         lastError = err instanceof Error ? err.message : String(err);
         if (attempt === 3) {
           throw new Error(`Stage 1 failed after 3 attempts: ${lastError}`);
@@ -243,6 +362,7 @@ export async function runForgePipeline(
   // ---------------------------------------------------------------------------
   // Stage 2: Sequential 1-Worker Storylet Expansion + Inner Loop
   // ---------------------------------------------------------------------------
+  assertNotAborted(options.signal, "stage2");
   const s2Start = Date.now();
   emit({ type: "stage_start", stage: "stage2", timestamp: s2Start });
 
@@ -256,7 +376,9 @@ export async function runForgePipeline(
     chunkId: string,
     cacheHash: string,
     buildUserMsg: (negativeConstraint?: string) => ReturnType<typeof buildStage2UserMessage>,
+    stageName = "stage2",
   ): Promise<void> => {
+    assertNotAborted(options.signal, stageName);
     const cached = cache.read<{ storylet: Storylet; enStrings: LocaleChunk }>("stage2", cacheHash);
     if (cached) {
       storylets.push(cached.storylet);
@@ -274,6 +396,7 @@ export async function runForgePipeline(
 
     let negativeConstraint: string | undefined;
     for (let attempt = 1; attempt <= 3; attempt++) {
+      assertNotAborted(options.signal, stageName);
       try {
         const res = await llm.completeStructured("stage2_storylet", Stage2OutputSchema, [
           prefixMsg,
@@ -338,6 +461,7 @@ export async function runForgePipeline(
         emit({ type: "inner_gate", itemId, attempt, passed: true });
         return;
       } catch (err) {
+        assertNotAborted(options.signal, stageName);
         negativeConstraint = err instanceof Error ? err.message : String(err);
         emit({
           type: "inner_gate",
@@ -368,11 +492,13 @@ export async function runForgePipeline(
   // ---------------------------------------------------------------------------
   // Stage 3: SVG Asset Palette + fast-xml-parser Sanitizer
   // ---------------------------------------------------------------------------
+  assertNotAborted(options.signal, "stage3");
   const s3Start = Date.now();
   emit({ type: "stage_start", stage: "stage3", timestamp: s3Start });
 
   const svgs: Record<string, string> = {};
   for (const bgBrief of bible.bgTags) {
+    assertNotAborted(options.signal, "stage3");
     const svgHash = computeStage3Hash(bgBrief, recipe.svgPalette, PROMPT_VERSION, provider.model);
     const cachedSvg = cache.read<{ svg: string }>("stage3", svgHash);
     if (cachedSvg?.svg) {
@@ -382,6 +508,7 @@ export async function runForgePipeline(
 
     let reason = "";
     for (let attempt = 1; attempt <= 3; attempt++) {
+      assertNotAborted(options.signal, "stage3");
       const msgs = buildStage3Messages(bgBrief, recipe.svgPalette);
       if (reason) {
         msgs.push({
@@ -389,7 +516,13 @@ export async function runForgePipeline(
           content: `Your previous SVG was rejected: ${reason}. Output valid 1080x1920 SVG primitives only.`,
         });
       }
-      const res = await llm.completeText(msgs);
+      let res: Awaited<ReturnType<typeof llm.completeText>>;
+      try {
+        res = await llm.completeText(msgs);
+      } catch (err) {
+        assertNotAborted(options.signal, "stage3");
+        throw err;
+      }
       emit({
         type: "llm_metrics",
         stage: "stage3",
@@ -422,6 +555,7 @@ export async function runForgePipeline(
   // ---------------------------------------------------------------------------
   // Stage 4: Outer Harness Loop (Static Reachability + Monte Carlo + Bridges)
   // ---------------------------------------------------------------------------
+  assertNotAborted(options.signal, "stage4");
   const s4Start = Date.now();
   emit({ type: "stage_start", stage: "stage4", timestamp: s4Start });
 
@@ -507,6 +641,7 @@ export async function runForgePipeline(
   let bridgeCounter = 0;
 
   for (let round = 1; round <= maxOuterRounds; round++) {
+    assertNotAborted(options.signal, "stage4");
     const bundle = buildInMemoryBundle();
     lastStatic = validateWorldStatic(bundle, { minStoryletsPerChunk });
     lastMc = runMonteCarlo(bundle, {
@@ -552,8 +687,12 @@ export async function runForgePipeline(
         PROMPT_VERSION,
         provider.model,
       );
-      await expandOneStorylet(newId, brief.chunkId, hash, () =>
-        buildStage4BridgeUserMessage(brief, newId, defaultBgTag),
+      await expandOneStorylet(
+        newId,
+        brief.chunkId,
+        hash,
+        () => buildStage4BridgeUserMessage(brief, newId, defaultBgTag),
+        "stage4",
       );
     }
   }
@@ -568,6 +707,7 @@ export async function runForgePipeline(
   // ---------------------------------------------------------------------------
   // Stage 5: Automated EN -> Target Locales Translation + i18n QA Gate
   // ---------------------------------------------------------------------------
+  assertNotAborted(options.signal, "stage5");
   const s5Start = Date.now();
   emit({ type: "stage_start", stage: "stage5", timestamp: s5Start });
 
@@ -581,6 +721,7 @@ export async function runForgePipeline(
     const exemplars = lang === "th" ? recipe.thExemplars : recipe.enExemplars;
 
     for (const [chunkId, enChunk] of Object.entries(enByChunk)) {
+      assertNotAborted(options.signal, "stage5");
       const trHash = computeStage5Hash(enChunk, exemplars, PROMPT_VERSION, provider.model);
       const cached = cache.read<LocaleChunk>("stage5", trHash);
       if (cached) {
@@ -588,23 +729,29 @@ export async function runForgePipeline(
         continue;
       }
 
-      const translated = await translateLocaleChunk({
-        llm,
-        sourceEn: enChunk,
-        targetLocale: lang,
-        exemplars,
-        chunkId,
-        onMetrics: (itemId, metrics) => {
-          emit({
-            type: "llm_metrics",
-            stage: "stage5",
-            itemId,
-            tokensPerSec: metrics.tokensPerSec,
-            promptTokens: metrics.promptTokens,
-            completionTokens: metrics.completionTokens,
-          });
-        },
-      });
+      let translated: LocaleChunk;
+      try {
+        translated = await translateLocaleChunk({
+          llm,
+          sourceEn: enChunk,
+          targetLocale: lang,
+          exemplars,
+          chunkId,
+          onMetrics: (itemId, metrics) => {
+            emit({
+              type: "llm_metrics",
+              stage: "stage5",
+              itemId,
+              tokensPerSec: metrics.tokensPerSec,
+              promptTokens: metrics.promptTokens,
+              completionTokens: metrics.completionTokens,
+            });
+          },
+        });
+      } catch (err) {
+        assertNotAborted(options.signal, "stage5");
+        throw err;
+      }
       cache.write("stage5", trHash, translated);
       locales[lang][chunkId] = translated;
     }
@@ -620,6 +767,7 @@ export async function runForgePipeline(
   // ---------------------------------------------------------------------------
   // Stage 6: Static Export + Playwright Smoke + HTML Coverage Report
   // ---------------------------------------------------------------------------
+  assertNotAborted(options.signal, "stage6");
   const s6Start = Date.now();
   emit({ type: "stage_start", stage: "stage6", timestamp: s6Start });
 

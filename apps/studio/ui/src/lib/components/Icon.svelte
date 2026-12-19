@@ -19,7 +19,10 @@ export type IconName =
   | "close"
   | "external"
   | "chevron-right"
-  | "bolt";
+  | "bolt"
+  | "message"
+  | "send"
+  | "pause";
 
 const {
   name,
@@ -110,6 +113,14 @@ const {
     <polyline points="9 18 15 12 9 6" />
   {:else if name === "bolt"}
     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+  {:else if name === "message"}
+    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+  {:else if name === "send"}
+    <line x1="22" y1="2" x2="11" y2="13" />
+    <polygon points="22 2 15 22 11 13 2 9 22 2" />
+  {:else if name === "pause"}
+    <rect x="6" y="4" width="4" height="16" rx="1" />
+    <rect x="14" y="4" width="4" height="16" rx="1" />
   {/if}
 </svg>
 

@@ -233,5 +233,89 @@ describe("@zerostory/studio server", () => {
     expect(entries["index.html"]).toBeDefined();
     expect(entries["app.js"]).toBeDefined();
     expect(entries["chunks/global.json"]).toBeDefined();
+
+    // 6. Verify run status endpoint reports saved checkpoints
+    const statusRes = await fetch(`${studio.url}/api/projects/studio-island/runs/status`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(statusRes.status).toBe(200);
+    const statusData = (await statusRes.json()) as {
+      active: boolean;
+      progress: {
+        hasCheckpoint: boolean;
+        stage1Done: boolean;
+        stage2Done: number;
+        stage2Total: number;
+      };
+    };
+    expect(statusData.active).toBe(false);
+    expect(statusData.progress.hasCheckpoint).toBe(true);
+    expect(statusData.progress.stage1Done).toBe(true);
+    expect(statusData.progress.stage2Done).toBe(statusData.progress.stage2Total);
+
+    // 7. Verify chat fix/edit proposals & apply (recipe + built locale string)
+    const chatRecipeRes = await fetch(`${studio.url}/api/projects/studio-island/chat`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Change the title to Stormbound Island" }],
+      }),
+    });
+    expect(chatRecipeRes.status).toBe(200);
+    const chatRecipeData = (await chatRecipeRes.json()) as {
+      reply: string;
+      proposedRecipe?: { slug: string; title: string };
+      recipeDiff?: string[];
+    };
+    expect(chatRecipeData.proposedRecipe?.title).toBe("Stormbound Island");
+    expect(chatRecipeData.recipeDiff?.length).toBeGreaterThan(0);
+
+    const applyRecipeRes = await fetch(`${studio.url}/api/projects/studio-island/chat/apply`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ recipe: chatRecipeData.proposedRecipe }),
+    });
+    expect(applyRecipeRes.status).toBe(200);
+    const applyRecipeData = (await applyRecipeRes.json()) as {
+      applied: boolean;
+      recipeUpdated: boolean;
+    };
+    expect(applyRecipeData.applied).toBe(true);
+    expect(applyRecipeData.recipeUpdated).toBe(true);
+
+    const updatedRecipeRes = await fetch(`${studio.url}/api/projects/studio-island/recipe`, {
+      headers: { Cookie: cookieHeader },
+    });
+    const updatedRecipe = (await updatedRecipeRes.json()) as { title: string };
+    expect(updatedRecipe.title).toBe("Stormbound Island");
+
+    const chatLocaleRes = await fetch(`${studio.url}/api/projects/studio-island/chat`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Rename the locale string for world title" }],
+      }),
+    });
+    expect(chatLocaleRes.status).toBe(200);
+    const chatLocaleData = (await chatLocaleRes.json()) as {
+      localeEdits?: Array<{ locale: string; chunkId: string; key: string; value: string }>;
+    };
+    expect(chatLocaleData.localeEdits?.length).toBe(1);
+
+    const applyLocaleRes = await fetch(`${studio.url}/api/projects/studio-island/chat/apply`, {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ localeEdits: chatLocaleData.localeEdits }),
+    });
+    expect(applyLocaleRes.status).toBe(200);
+    const applyLocaleData = (await applyLocaleRes.json()) as { localeEditsApplied: number };
+    expect(applyLocaleData.localeEditsApplied).toBe(1);
+
+    const editedLocaleText = await Bun.file(
+      join(tmpRoot, "worlds/studio-island/dist/locales/en/global.json"),
+    ).json();
+    expect((editedLocaleText as Record<string, string>)["ui.world_title"]).toBe(
+      "Stormbound Island Edited",
+    );
   }, 30_000);
 });

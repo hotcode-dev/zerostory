@@ -1,4 +1,4 @@
-import type { PipelineEvent } from "@zerostory/schema";
+import type { HarnessDiagnostic, PipelineEvent } from "@zerostory/schema";
 import type { ServerWebSocket } from "bun";
 
 export interface WsClientData {
@@ -22,6 +22,16 @@ export class RunEventHub {
 
   clearHistory(): void {
     this.history.length = 0;
+  }
+
+  getRecentDiagnostics(): HarnessDiagnostic[] {
+    const out: HarnessDiagnostic[] = [];
+    for (const ev of this.history) {
+      if (ev.type === "diagnostic") {
+        out.push(ev.diagnostic);
+      }
+    }
+    return out;
   }
 
   broadcast(event: PipelineEvent): void {
