@@ -1,6 +1,19 @@
-import { type HarnessDiagnostic, type WorldRecipe, WorldRecipeSchema } from "@zerostory/schema";
+import {
+  AvatarAgeStageRuleSchema,
+  AvatarMoodSchema,
+  AvatarStyleIdSchema,
+  Depth1PredicateSchema,
+  type HarnessDiagnostic,
+  type WorldRecipe,
+  WorldRecipeSchema,
+} from "@zerostory/schema";
 import { z } from "zod";
-import type { ChatMessage, LlmClient, LlmMetrics } from "./llm-client.ts";
+import {
+  type ChatMessage,
+  type LlmClient,
+  type LlmMetrics,
+  LlmStructuredParseError,
+} from "./llm-client.ts";
 
 export const StudioChatMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
@@ -25,10 +38,41 @@ export const StudioChatApplySchema = z.object({
   localeEdits: z.array(LocaleStringEditSchema).optional(),
 });
 
+// Non-recursive avatar schema (Depth1PredicateSchema instead of z.lazy PredicateSchema)
+// so z.toJSONSchema produces zero recursive $ref entries for strict json_schema providers.
+const ChatAvatarMoodRuleSchema = z.object({
+  mood: AvatarMoodSchema,
+  priority: z.number().int(),
+  condition: Depth1PredicateSchema,
+});
+
+const ChatAvatarRuleFields = {
+  moodRules: z.array(ChatAvatarMoodRuleSchema).default([]),
+  ageStages: z.array(AvatarAgeStageRuleSchema).optional(),
+  defaultMood: AvatarMoodSchema.default("neutral"),
+};
+
+const ChatAvatarConfigSchema = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("vector"),
+    styleId: AvatarStyleIdSchema,
+    ...ChatAvatarRuleFields,
+  }),
+  z.object({
+    mode: z.literal("pack"),
+    packPath: z.string().min(1),
+    ...ChatAvatarRuleFields,
+  }),
+]);
+
+const ChatWorldRecipeSchema = WorldRecipeSchema.extend({
+  avatar: ChatAvatarConfigSchema.optional(),
+});
+
 const StudioChatResponseSchema = z.object({
   reply: z.string().min(1),
   changeSummary: z.string().optional(),
-  updatedRecipe: WorldRecipeSchema.optional(),
+  updatedRecipe: ChatWorldRecipeSchema.optional(),
   localeEdits: z.array(LocaleStringEditSchema).optional(),
 });
 
@@ -132,7 +176,30 @@ export function describeRecipeDiff(before: WorldRecipe, after: WorldRecipe): str
         ? `vector:${after.avatar.styleId}`
         : `pack:${after.avatar.packPath}`
       : "disabled";
-    changes.push(`Avatar: ${beforeLabel} -> ${afterLabel}`);
+    if (beforeLabel !== afterLabel) {
+      changes.push(`Avatar: ${beforeLabel} -> ${afterLabel}`);
+    }
+    if (before.avatar && after.avatar) {
+      if (before.avatar.defaultMood !== after.avatar.defaultMood) {
+        changes.push(
+          `Avatar default mood: ${before.avatar.defaultMood} -> ${after.avatar.defaultMood}`,
+        );
+      }
+      if (JSON.stringify(before.avatar.moodRules) !== JSON.stringify(after.avatar.moodRules)) {
+        const moods = after.avatar.moodRules.map((r) => r.mood).join(", ");
+        changes.push(
+          `Avatar mood rules: ${before.avatar.moodRules.length} -> ${after.avatar.moodRules.length}${moods ? ` (${moods})` : ""}`,
+        );
+      }
+      if (
+        JSON.stringify(before.avatar.ageStages ?? []) !==
+        JSON.stringify(after.avatar.ageStages ?? [])
+      ) {
+        changes.push(
+          `Avatar age stages: ${before.avatar.ageStages?.length ?? 0} -> ${after.avatar.ageStages?.length ?? 0}`,
+        );
+      }
+    }
   }
   if (JSON.stringify(before.identity ?? null) !== JSON.stringify(after.identity ?? null)) {
     const beforeLabel = before.identity
@@ -152,9 +219,10 @@ function buildStudioChatSystemPrompt(context: StudioChatContext): string {
     "You help the author inspect, fix, and edit their interactive narrative world.",
     "",
     "Capabilities:",
-    "1. Recipe edits: If the user asks to change theme, title, pacing, difficulty, winRateBand, maxEndingShare, stats, axes, svgPalette, sceneArt.packPath, avatar (mode, styleId, packPath, moodRules, ageStages, defaultMood), identity (weighting, countries, enableProseTokens), locales, or EN/TH exemplars — or fix Forge/Harness balance issues upstream — include the complete valid WorldRecipe in `updatedRecipe` (MUST keep `slug` unchanged) and a brief `changeSummary`.",
-    "2. Built locale text edits: If a built world exists and the user asks to fix/edit specific storylet text, titles, action labels, or translations, include targeted entries in `localeEdits` with exact `locale`, `chunkId`, `key`, and new `value`.",
-    "3. Q&A / advice: If the user is only asking a question or wants suggestions without applying changes yet, omit `updatedRecipe` and `localeEdits` and answer concisely in `reply`.",
+    "1. Recipe edits: Whenever the user asks to change, add, or remove ANY recipe setting — theme, title, pacing, difficulty, winRateBand, maxEndingShare, stats, axes, svgPalette, sceneArt.packPath, avatar (mode, styleId, packPath, moodRules, ageStages, defaultMood), identity (weighting, countries, enableProseTokens), locales, or EN/TH exemplars — or fix Forge/Harness balance issues upstream — you MUST include the complete valid WorldRecipe in `updatedRecipe` (MUST keep `slug` unchanged and preserve all unedited fields) and a brief `changeSummary`. Never just describe recipe edits in `reply` without including `updatedRecipe`.",
+    '2. Avatar moodRules schema: Each item in `avatar.moodRules` has `{ mood, priority, condition }` where `mood` is one of `"neutral" | "happy" | "stressed" | "distressed" | "triumphant" | "dead"`, `priority` is an integer (higher wins), and `condition` is a predicate such as `{ "op": "cmp", "target": "stat", "id": "<statId>", "cmp": "lt" | "lte" | "eq" | "gte" | "gt", "value": <number> }` (or `target: "axis"` for axes, or `op: "and" | "or"` with `predicates: [...]`). Only reference stat/axis IDs declared in the recipe.',
+    "3. Built locale text edits: If a built world exists and the user asks to fix/edit specific storylet text, titles, action labels, or translations, include targeted entries in `localeEdits` with exact `locale`, `chunkId`, `key`, and new `value`.",
+    "4. Q&A / advice: If the user is only asking a question or wants suggestions without applying changes yet, omit `updatedRecipe` and `localeEdits` and answer concisely in `reply`.",
     "",
     `Current WorldRecipe (slug locked to "${context.recipe.slug}"):`,
     JSON.stringify(context.recipe, null, 2),
@@ -246,6 +314,187 @@ export function extractStructuredChatWip(raw: string): {
   };
 }
 
+const CMP_ALIASES: Record<string, "lt" | "lte" | "eq" | "gte" | "gt"> = {
+  "<": "lt",
+  lt: "lt",
+  "<=": "lte",
+  lte: "lte",
+  "=": "eq",
+  "==": "eq",
+  "===": "eq",
+  eq: "eq",
+  ">=": "gte",
+  gte: "gte",
+  ">": "gt",
+  gt: "gt",
+};
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function normalizePredicate(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+
+  if (raw.op === "and" || raw.op === "or") {
+    return {
+      ...raw,
+      predicates: Array.isArray(raw.predicates) ? raw.predicates.map(normalizePredicate) : [],
+    };
+  }
+  if (raw.op === "not") {
+    return {
+      ...raw,
+      predicate: normalizePredicate(raw.predicate),
+    };
+  }
+  if (raw.op === "cmp") {
+    const cmpKey =
+      typeof raw.cmp === "string" ? CMP_ALIASES[raw.cmp.trim().toLowerCase()] : undefined;
+    const value = typeof raw.value === "string" ? Number(raw.value) : raw.value;
+    return {
+      ...raw,
+      ...(cmpKey ? { cmp: cmpKey } : {}),
+      value,
+    };
+  }
+  if (raw.op === "cmp_phase") {
+    const cmpKey =
+      typeof raw.cmp === "string" ? CMP_ALIASES[raw.cmp.trim().toLowerCase()] : undefined;
+    const value = typeof raw.value === "string" ? Number(raw.value) : raw.value;
+    return {
+      ...raw,
+      ...(cmpKey ? { cmp: cmpKey } : {}),
+      value,
+    };
+  }
+
+  // Shorthand recovery: { stat: "hp", cmp: "<=", value: 25 } or { stat: "hp", op: "<=", value: 25 }
+  const statId = typeof raw.stat === "string" ? raw.stat : undefined;
+  const axisId = typeof raw.axis === "string" ? raw.axis : undefined;
+  if (statId || axisId) {
+    const rawCmp =
+      typeof raw.cmp === "string"
+        ? raw.cmp
+        : typeof raw.op === "string"
+          ? raw.op
+          : typeof raw.operator === "string"
+            ? raw.operator
+            : undefined;
+    const cmpKey = rawCmp ? CMP_ALIASES[rawCmp.trim().toLowerCase()] : undefined;
+    const value = typeof raw.value === "string" ? Number(raw.value) : raw.value;
+    if (cmpKey && typeof value === "number" && Number.isFinite(value)) {
+      return {
+        op: "cmp",
+        target: statId ? "stat" : "axis",
+        id: statId ?? axisId,
+        cmp: cmpKey,
+        value,
+      };
+    }
+  }
+
+  return raw;
+}
+
+export function normalizeProposedRecipe(
+  current: WorldRecipe,
+  candidate: Record<string, unknown>,
+): WorldRecipe {
+  const merged: Record<string, unknown> = {
+    ...current,
+    ...candidate,
+    slug: current.slug,
+  };
+
+  if (isRecord(candidate.avatar)) {
+    const mergedAvatar: Record<string, unknown> = {
+      ...(current.avatar ?? {}),
+      ...candidate.avatar,
+    };
+    if (Array.isArray(mergedAvatar.moodRules)) {
+      mergedAvatar.moodRules = mergedAvatar.moodRules.map((rule) => {
+        if (!isRecord(rule)) return rule;
+        const priority =
+          typeof rule.priority === "string" ? Number.parseInt(rule.priority, 10) : rule.priority;
+        return {
+          ...rule,
+          priority:
+            typeof priority === "number" && Number.isFinite(priority) ? Math.round(priority) : 50,
+          condition: normalizePredicate(rule.condition),
+        };
+      });
+    }
+    merged.avatar = mergedAvatar;
+  }
+
+  return WorldRecipeSchema.parse(merged);
+}
+
+function tryRescueStructuredChatResponse(
+  raw: string,
+  context: StudioChatContext,
+  metrics: LlmMetrics,
+): StudioChatTurnResult | null {
+  const trimmed = raw.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const jsonText =
+    fenceMatch?.[1]?.trim() ??
+    (() => {
+      const first = trimmed.indexOf("{");
+      const last = trimmed.lastIndexOf("}");
+      return first !== -1 && last > first ? trimmed.slice(first, last + 1) : trimmed;
+    })();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || typeof parsed.reply !== "string" || !parsed.reply.trim()) {
+    return null;
+  }
+
+  let proposedRecipe: WorldRecipe | undefined;
+  let recipeDiff: string[] | undefined;
+  const rawRecipe = isRecord(parsed.updatedRecipe)
+    ? parsed.updatedRecipe
+    : isRecord(parsed.recipe)
+      ? parsed.recipe
+      : null;
+
+  if (rawRecipe) {
+    try {
+      const normalized = normalizeProposedRecipe(context.recipe, rawRecipe);
+      const diff = describeRecipeDiff(context.recipe, normalized);
+      if (diff.length > 0) {
+        proposedRecipe = normalized;
+        recipeDiff = diff;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  let localeEdits: LocaleStringEdit[] | undefined;
+  if (Array.isArray(parsed.localeEdits) && parsed.localeEdits.length > 0) {
+    const parsedEdits = z.array(LocaleStringEditSchema).safeParse(parsed.localeEdits);
+    if (parsedEdits.success && parsedEdits.data.length > 0) {
+      localeEdits = parsedEdits.data;
+    }
+  }
+
+  return {
+    reply: parsed.reply,
+    changeSummary: typeof parsed.changeSummary === "string" ? parsed.changeSummary : undefined,
+    proposedRecipe,
+    recipeDiff,
+    localeEdits,
+    metrics,
+  };
+}
+
 export async function runStudioChatTurn(options: {
   llm: LlmClient;
   context: StudioChatContext;
@@ -306,10 +555,10 @@ export async function runStudioChatTurn(options: {
     let recipeDiff: string[] | undefined;
 
     if (res.data.updatedRecipe) {
-      const normalized = WorldRecipeSchema.parse({
-        ...res.data.updatedRecipe,
-        slug: context.recipe.slug,
-      });
+      const normalized = normalizeProposedRecipe(
+        context.recipe,
+        res.data.updatedRecipe as unknown as Record<string, unknown>,
+      );
       const diff = describeRecipeDiff(context.recipe, normalized);
       if (diff.length > 0) {
         proposedRecipe = normalized;
@@ -337,6 +586,12 @@ export async function runStudioChatTurn(options: {
         err.message.toLowerCase().includes("aborted"))
     ) {
       throw err;
+    }
+    if (err instanceof LlmStructuredParseError) {
+      const rescued = tryRescueStructuredChatResponse(err.raw, context, err.metrics);
+      if (rescued) {
+        return rescued;
+      }
     }
     onProgress?.({
       phase: "fallback",

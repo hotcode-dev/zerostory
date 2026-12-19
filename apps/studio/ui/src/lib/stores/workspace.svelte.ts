@@ -13,6 +13,50 @@ export interface ChatThreadItem {
   metrics?: ChatMetrics;
 }
 
+const CHAT_STORAGE_KEY = "zerostory.studio.chatBySlug.v1";
+const MAX_STORED_MESSAGES_PER_SLUG = 50;
+
+function loadStoredChats(): Record<string, ChatThreadItem[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const result: Record<string, ChatThreadItem[]> = {};
+    for (const [slug, items] of Object.entries(parsed)) {
+      if (Array.isArray(items)) {
+        result[slug] = items.filter(
+          (m): m is ChatThreadItem =>
+            typeof m === "object" &&
+            m !== null &&
+            typeof (m as ChatThreadItem).id === "string" &&
+            ((m as ChatThreadItem).role === "user" || (m as ChatThreadItem).role === "assistant") &&
+            typeof (m as ChatThreadItem).content === "string",
+        );
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredChats(chats: Record<string, ChatThreadItem[]>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const trimmed: Record<string, ChatThreadItem[]> = {};
+    for (const [slug, items] of Object.entries(chats)) {
+      if (items.length > 0) {
+        trimmed[slug] = items.slice(-MAX_STORED_MESSAGES_PER_SLUG);
+      }
+    }
+    window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota or security errors
+  }
+}
+
 class WorkspaceStore {
   projects = $state<ProjectSummary[]>([]);
   loadingProjects = $state(true);
@@ -25,7 +69,7 @@ class WorkspaceStore {
 
   recipeVersion = $state(0);
   chatOpen = $state(false);
-  chatBySlug = $state<Record<string, ChatThreadItem[]>>({});
+  chatBySlug = $state<Record<string, ChatThreadItem[]>>(loadStoredChats());
 
   bumpRecipeVersion(): void {
     this.recipeVersion++;
@@ -36,11 +80,15 @@ class WorkspaceStore {
   }
 
   setChatThread(slug: string, items: ChatThreadItem[]): void {
-    this.chatBySlug = { ...this.chatBySlug, [slug]: items };
+    const next = { ...this.chatBySlug, [slug]: items };
+    this.chatBySlug = next;
+    saveStoredChats(next);
   }
 
   clearChatThread(slug: string): void {
-    this.chatBySlug = { ...this.chatBySlug, [slug]: [] };
+    const next = { ...this.chatBySlug, [slug]: [] };
+    this.chatBySlug = next;
+    saveStoredChats(next);
   }
 
   async refreshProjects(): Promise<void> {
