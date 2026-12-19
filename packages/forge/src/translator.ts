@@ -1,7 +1,7 @@
 import { validateLocalePair } from "@zerostory/harness";
 import type { HarnessDiagnostic, LocaleChunk } from "@zerostory/schema";
 import { z } from "zod";
-import type { LlmClient, LlmMetrics } from "./llm-client.ts";
+import type { ChatMessage, LlmClient, LlmMetrics } from "./llm-client.ts";
 import { buildStage5Messages } from "./prompts.ts";
 
 export interface TranslateChunkOptions {
@@ -13,7 +13,11 @@ export interface TranslateChunkOptions {
   batchSize?: number;
   maxRetries?: number;
   enableProseTokens?: boolean;
-  onMetrics?: (itemId: string, metrics: LlmMetrics) => void;
+  onMetrics?: (
+    itemId: string,
+    metrics: LlmMetrics,
+    trace?: { prompt: ChatMessage[]; response: string },
+  ) => void;
   onDiagnostic?: (diagnostic: HarnessDiagnostic) => void;
 }
 
@@ -51,7 +55,10 @@ export async function translateLocaleChunk(options: TranslateChunkOptions): Prom
         TranslationBatchSchema,
         messages,
       );
-      options.onMetrics?.(`${chunkId}:${targetLocale}:batch-${i}`, res.metrics);
+      options.onMetrics?.(`${chunkId}:${targetLocale}:batch-${i}`, res.metrics, {
+        prompt: res.prompt,
+        response: res.raw,
+      });
 
       for (const key of Object.keys(pendingBatch)) {
         const val = res.data[key];

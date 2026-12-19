@@ -21,6 +21,7 @@ export interface LlmTextResponse {
 export interface LlmStructuredResponse<T> {
   data: T;
   raw: string;
+  prompt: ChatMessage[];
   metrics: LlmMetrics;
 }
 
@@ -241,6 +242,6 @@ export class LlmClient {
     const jsonText = extractJsonText(res.content);
     const parsedJson: unknown = JSON.parse(jsonText);
     const data = schema.parse(parsedJson);
-    return { data, raw: res.content, metrics: res.metrics };
+    return { data, raw: res.content, prompt: finalMessages, metrics: res.metrics };
   }
 }

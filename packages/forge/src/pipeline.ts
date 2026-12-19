@@ -394,6 +394,8 @@ export async function runForgePipeline(
         tokensPerSec: res.metrics.tokensPerSec,
         promptTokens: res.metrics.promptTokens,
         completionTokens: res.metrics.completionTokens,
+        prompt: res.prompt,
+        response: res.raw,
       });
 
       const endings: Ending[] = res.data.bible.endings;
@@ -543,11 +545,13 @@ export async function runForgePipeline(
         ]);
         emit({
           type: "llm_metrics",
-          stage: "stage2",
+          stage: stageName,
           itemId,
           tokensPerSec: res.metrics.tokensPerSec,
           promptTokens: res.metrics.promptTokens,
           completionTokens: res.metrics.completionTokens,
+          prompt: res.prompt,
+          response: res.raw,
         });
 
         const candidate = res.data.storylet;
@@ -694,6 +698,8 @@ export async function runForgePipeline(
             tokensPerSec: res.metrics.tokensPerSec,
             promptTokens: res.metrics.promptTokens,
             completionTokens: res.metrics.completionTokens,
+            prompt: res.prompt,
+            response: res.raw,
           });
           resolvedSpec = res.data;
           cache.write("stage3", specHash, { spec: resolvedSpec });
@@ -1026,7 +1032,7 @@ export async function runForgePipeline(
             chunkId,
             enableProseTokens: proseTokensEnabled,
             onDiagnostic: (diag) => stage5Diagnostics.push(diag),
-            onMetrics: (itemId, metrics) => {
+            onMetrics: (itemId, metrics, trace) => {
               emit({
                 type: "llm_metrics",
                 stage: "stage5",
@@ -1034,6 +1040,8 @@ export async function runForgePipeline(
                 tokensPerSec: metrics.tokensPerSec,
                 promptTokens: metrics.promptTokens,
                 completionTokens: metrics.completionTokens,
+                prompt: trace?.prompt,
+                response: trace?.response,
               });
             },
           });

@@ -28,6 +28,12 @@ export const BridgeBriefSchema = z.object({
 });
 export type BridgeBrief = z.infer<typeof BridgeBriefSchema>;
 
+export const LlmTraceMessageSchema = z.object({
+  role: z.enum(["system", "user", "assistant"]),
+  content: z.string(),
+});
+export type LlmTraceMessage = z.infer<typeof LlmTraceMessageSchema>;
+
 export const PipelineEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("stage_start"),
@@ -47,6 +53,8 @@ export const PipelineEventSchema = z.discriminatedUnion("type", [
     tokensPerSec: z.number().finite().min(0),
     promptTokens: z.number().int().min(0),
     completionTokens: z.number().int().min(0),
+    prompt: z.array(LlmTraceMessageSchema).optional(),
+    response: z.string().optional(),
   }),
   z.object({
     type: z.literal("inner_gate"),
