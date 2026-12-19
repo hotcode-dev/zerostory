@@ -2,6 +2,7 @@ export * from "./asset-pack.ts";
 export * from "./avatar-pack.ts";
 export * from "./chat-assistant.ts";
 export * from "./checkpoint-store.ts";
+export * from "./env-store.ts";
 export * from "./exporter.ts";
 export * from "./identity-compiler.ts";
 export * from "./llm-client.ts";

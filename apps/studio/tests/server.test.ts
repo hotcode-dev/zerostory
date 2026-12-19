@@ -74,7 +74,7 @@ describe("@zerostory/studio server", () => {
   });
 
   test("supports settings CRUD, provider test, project/recipe CRUD, live WS run, report, preview, and zip export", async () => {
-    // 1. Update provider settings to point at mockLlm (with session API key never written to disk)
+    // 1. Update provider settings to point at mockLlm (API keys persisted in .zerostory/.env, never settings.json)
     const putSettings = await fetch(`${studio.url}/api/settings`, {
       method: "PUT",
       headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
@@ -83,19 +83,57 @@ describe("@zerostory/studio server", () => {
         model: "mock-qwen4-35b",
         structuredOutputMode: "json_schema",
         timeoutMs: 15_000,
-        apiKey: "sk-session-only-secret",
+        apiKey: "sk-persisted-primary-secret",
+        translationApiKey: "sk-persisted-translation-secret",
       }),
     });
     expect(putSettings.status).toBe(200);
     const savedSettings = (await putSettings.json()) as {
       hasApiKey: boolean;
       apiKeySource: string;
+      hasTranslationApiKey: boolean;
+      translationApiKeySource: string;
     };
     expect(savedSettings.hasApiKey).toBe(true);
-    expect(savedSettings.apiKeySource).toBe("session");
+    expect(savedSettings.apiKeySource).toBe("saved");
+    expect(savedSettings.hasTranslationApiKey).toBe(true);
+    expect(savedSettings.translationApiKeySource).toBe("saved");
 
     const diskSettings = await Bun.file(join(tmpRoot, ".zerostory/settings.json")).text();
-    expect(diskSettings).not.toContain("sk-session-only-secret");
+    expect(diskSettings).not.toContain("sk-persisted-primary-secret");
+    expect(diskSettings).not.toContain("sk-persisted-translation-secret");
+
+    const diskEnv = await Bun.file(join(tmpRoot, ".zerostory/.env")).text();
+    expect(diskEnv).toContain("OPENAI_API_KEY=sk-persisted-primary-secret");
+    expect(diskEnv).toContain("ZEROSTORY_TRANSLATION_API_KEY=sk-persisted-translation-secret");
+
+    // Clearing translation key removes only ZEROSTORY_TRANSLATION_API_KEY while keeping OPENAI_API_KEY
+    const clearTrRes = await fetch(`${studio.url}/api/settings`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: mockLlm.baseUrl,
+        model: "mock-qwen4-35b",
+        structuredOutputMode: "json_schema",
+        timeoutMs: 15_000,
+        clearTranslationApiKey: true,
+      }),
+    });
+    expect(clearTrRes.status).toBe(200);
+    const afterClear = (await clearTrRes.json()) as {
+      hasApiKey: boolean;
+      apiKeySource: string;
+      hasTranslationApiKey: boolean;
+      translationApiKeySource: string;
+    };
+    expect(afterClear.hasApiKey).toBe(true);
+    expect(afterClear.apiKeySource).toBe("saved");
+    expect(afterClear.hasTranslationApiKey).toBe(false);
+    expect(afterClear.translationApiKeySource).toBe("none");
+
+    const diskEnvAfterClear = await Bun.file(join(tmpRoot, ".zerostory/.env")).text();
+    expect(diskEnvAfterClear).toContain("OPENAI_API_KEY=sk-persisted-primary-secret");
+    expect(diskEnvAfterClear).not.toContain("sk-persisted-translation-secret");
 
     const modelsRes = await fetch(`${studio.url}/api/provider/models`, {
       method: "POST",

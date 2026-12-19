@@ -11,8 +11,10 @@ import {
   StudioChatRequestSchema,
   inspectForgeProgress,
   logStudioChatSession,
+  readZerostoryEnv,
   runForgePipeline,
   runStudioChatTurn,
+  updateZerostoryEnv,
 } from "@zerostory/forge";
 import {
   AvatarStyleIdSchema,
@@ -56,20 +58,19 @@ export interface StudioContext {
   hub: RunEventHub;
   skipPlaywrightDefault?: boolean;
   monteCarloRunsPerStrategy?: number;
-  apiKeyOverride?: string;
-  translationApiKeyOverride?: string;
   activeRun: { slug: string; stage: string; controller: AbortController } | null;
 }
 
 function resolveApiKey(ctx: StudioContext, requestKey?: string): string | undefined {
   const trimmed = requestKey?.trim();
   if (trimmed) return trimmed;
-  if (ctx.apiKeyOverride) return ctx.apiKeyOverride;
+  const saved = readZerostoryEnv(ctx.rootDir).OPENAI_API_KEY?.trim();
+  if (saved) return saved;
   return process.env.OPENAI_API_KEY || undefined;
 }
 
-function getApiKeySource(ctx: StudioContext): "session" | "env" | "none" {
-  if (ctx.apiKeyOverride) return "session";
+function getApiKeySource(ctx: StudioContext): "saved" | "env" | "none" {
+  if (readZerostoryEnv(ctx.rootDir).OPENAI_API_KEY?.trim()) return "saved";
   if (process.env.OPENAI_API_KEY) return "env";
   return "none";
 }
@@ -77,12 +78,13 @@ function getApiKeySource(ctx: StudioContext): "session" | "env" | "none" {
 function resolveTranslationApiKey(ctx: StudioContext, requestKey?: string): string | undefined {
   const trimmed = requestKey?.trim();
   if (trimmed) return trimmed;
-  if (ctx.translationApiKeyOverride) return ctx.translationApiKeyOverride;
+  const saved = readZerostoryEnv(ctx.rootDir).ZEROSTORY_TRANSLATION_API_KEY?.trim();
+  if (saved) return saved;
   return process.env.ZEROSTORY_TRANSLATION_API_KEY || resolveApiKey(ctx);
 }
 
-function getTranslationApiKeySource(ctx: StudioContext): "session" | "env" | "none" {
-  if (ctx.translationApiKeyOverride) return "session";
+function getTranslationApiKeySource(ctx: StudioContext): "saved" | "env" | "none" {
+  if (readZerostoryEnv(ctx.rootDir).ZEROSTORY_TRANSLATION_API_KEY?.trim()) return "saved";
   if (process.env.ZEROSTORY_TRANSLATION_API_KEY) return "env";
   return "none";
 }
@@ -409,14 +411,14 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
     // Settings
     if (url.pathname === "/api/settings") {
       if (req.method === "GET") {
+        const apiKeySource = getApiKeySource(ctx);
+        const translationApiKeySource = getTranslationApiKeySource(ctx);
         return Response.json({
           config: readProviderSettings(ctx.rootDir),
-          hasApiKey: Boolean(resolveApiKey(ctx)),
-          apiKeySource: getApiKeySource(ctx),
-          hasTranslationApiKey: Boolean(
-            ctx.translationApiKeyOverride || process.env.ZEROSTORY_TRANSLATION_API_KEY,
-          ),
-          translationApiKeySource: getTranslationApiKeySource(ctx),
+          hasApiKey: apiKeySource !== "none",
+          apiKeySource,
+          hasTranslationApiKey: translationApiKeySource !== "none",
+          translationApiKeySource,
         });
       }
       if (req.method === "PUT") {
@@ -428,24 +430,28 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           return Response.json({ error: parsed.error.message }, { status: 400 });
         }
         writeProviderSettings(ctx.rootDir, parsed.data);
+
+        const envUpdates: Record<string, string | null | undefined> = {};
         if (clearApiKey === true) {
-          ctx.apiKeyOverride = undefined;
+          envUpdates.OPENAI_API_KEY = null;
         } else if (typeof apiKey === "string" && apiKey.trim().length > 0) {
-          ctx.apiKeyOverride = apiKey.trim();
+          envUpdates.OPENAI_API_KEY = apiKey.trim();
         }
         if (clearTranslationApiKey === true) {
-          ctx.translationApiKeyOverride = undefined;
+          envUpdates.ZEROSTORY_TRANSLATION_API_KEY = null;
         } else if (typeof translationApiKey === "string" && translationApiKey.trim().length > 0) {
-          ctx.translationApiKeyOverride = translationApiKey.trim();
+          envUpdates.ZEROSTORY_TRANSLATION_API_KEY = translationApiKey.trim();
         }
+        updateZerostoryEnv(ctx.rootDir, envUpdates);
+
+        const apiKeySource = getApiKeySource(ctx);
+        const translationApiKeySource = getTranslationApiKeySource(ctx);
         return Response.json({
           config: parsed.data,
-          hasApiKey: Boolean(resolveApiKey(ctx)),
-          apiKeySource: getApiKeySource(ctx),
-          hasTranslationApiKey: Boolean(
-            ctx.translationApiKeyOverride || process.env.ZEROSTORY_TRANSLATION_API_KEY,
-          ),
-          translationApiKeySource: getTranslationApiKeySource(ctx),
+          hasApiKey: apiKeySource !== "none",
+          apiKeySource,
+          hasTranslationApiKey: translationApiKeySource !== "none",
+          translationApiKeySource,
         });
       }
     }

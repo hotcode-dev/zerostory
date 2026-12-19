@@ -16,7 +16,7 @@ let extraBodyText = $state("");
 let timeoutMs = $state(120000);
 let maxCalls = $state<number | undefined>(undefined);
 let hasApiKey = $state(false);
-let apiKeySource = $state<"session" | "env" | "none">("none");
+let apiKeySource = $state<"saved" | "env" | "none">("none");
 
 // Optional Stage 5 Translation Provider (e.g., OpenThai 2.0 27B)
 let useTranslationProvider = $state(false);
@@ -28,7 +28,7 @@ let trApiKeyInput = $state("");
 let showTrApiKey = $state(false);
 let editingTrApiKey = $state(false);
 let hasTranslationApiKey = $state(false);
-let translationApiKeySource = $state<"session" | "env" | "none">("none");
+let translationApiKeySource = $state<"saved" | "env" | "none">("none");
 let testingTranslation = $state(false);
 
 let loading = $state(true);
@@ -213,9 +213,9 @@ async function save(e: Event): Promise<void> {
       showApiKey = false;
       showTrApiKey = false;
       status =
-        "Settings saved to .zerostory/settings.json. API key(s) stored in server memory for this session only.";
+        "Settings saved to .zerostory/settings.json and API key(s) saved to .zerostory/.env.";
     } else {
-      status = "Saved to .zerostory/settings.json. API keys are never written to disk.";
+      status = "Settings saved to .zerostory/settings.json.";
     }
     await workspace.refreshSettings();
   } catch (err) {
@@ -239,7 +239,7 @@ async function clearSessionKey(): Promise<void> {
     editingApiKey = false;
     hasApiKey = res.hasApiKey;
     apiKeySource = res.apiKeySource ?? (res.hasApiKey ? "env" : "none");
-    status = "Cleared in-memory session API key.";
+    status = "Cleared saved API key from .zerostory/.env.";
     await workspace.refreshSettings();
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
@@ -262,7 +262,7 @@ async function clearTranslationSessionKey(): Promise<void> {
     editingTrApiKey = false;
     hasTranslationApiKey = Boolean(res.hasTranslationApiKey);
     translationApiKeySource = res.translationApiKeySource ?? "none";
-    status = "Cleared in-memory session translation API key.";
+    status = "Cleared saved translation API key from .zerostory/.env.";
     await workspace.refreshSettings();
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
@@ -316,8 +316,8 @@ async function testConnection(): Promise<void> {
 }
 
 const keyBadgeLabel = $derived(
-  apiKeySource === "session"
-    ? "API Key: Active (session)"
+  apiKeySource === "saved"
+    ? "API Key: Saved (.zerostory/.env)"
     : apiKeySource === "env"
       ? "API Key: OPENAI_API_KEY env"
       : "API Key: Not set (optional for local)",
@@ -378,14 +378,14 @@ const keyBadgeLabel = $derived(
               <div class="label-row">
                 <label class="field-label" for="provider-key">API Key (optional)</label>
                 <div class="tr-key-meta">
-                  {#if apiKeySource === "session"}
-                    <span class="badge badge-success">Session key saved</span>
+                  {#if apiKeySource === "saved"}
+                    <span class="badge badge-success">Saved in .zerostory/.env</span>
                   {:else if apiKeySource === "env"}
                     <span class="badge badge-success">Env key active</span>
                   {/if}
                 </div>
               </div>
-              {#if apiKeySource === "session" && !editingApiKey}
+              {#if apiKeySource === "saved" && !editingApiKey}
                 <div class="key-input-row">
                   <input
                     id="provider-key"
@@ -393,7 +393,7 @@ const keyBadgeLabel = $derived(
                     type="password"
                     value="••••••••••••••••••••"
                     readonly
-                    aria-label="Saved session API key"
+                    aria-label="Saved API key"
                   />
                   <button
                     type="button"
@@ -448,7 +448,8 @@ const keyBadgeLabel = $derived(
                 </div>
               {/if}
               <span class="field-hint">
-                Stored in Studio server memory for this session only — never written to
+                Saved persistently as <code class="mono">OPENAI_API_KEY</code> in
+                <code class="mono">.zerostory/.env</code> (gitignored) — never written to
                 <code class="mono">.zerostory/settings.json</code>.
               </span>
             </div>
@@ -636,14 +637,14 @@ const keyBadgeLabel = $derived(
                     Translation API Key (optional)
                   </label>
                   <div class="tr-key-meta">
-                    {#if translationApiKeySource === "session"}
-                      <span class="badge badge-success">Session key saved</span>
+                    {#if translationApiKeySource === "saved"}
+                      <span class="badge badge-success">Saved in .zerostory/.env</span>
                     {:else if translationApiKeySource === "env"}
                       <span class="badge badge-success">Env key active</span>
                     {/if}
                   </div>
                 </div>
-                {#if translationApiKeySource === "session" && !editingTrApiKey}
+                {#if translationApiKeySource === "saved" && !editingTrApiKey}
                   <div class="key-input-row">
                     <input
                       id="tr-api-key"
@@ -651,7 +652,7 @@ const keyBadgeLabel = $derived(
                       type="password"
                       value="••••••••••••••••••••"
                       readonly
-                      aria-label="Saved session translation API key"
+                      aria-label="Saved translation API key"
                     />
                     <button
                       type="button"
@@ -704,9 +705,9 @@ const keyBadgeLabel = $derived(
                   </div>
                 {/if}
                 <span class="field-hint">
-                  Stored in Studio server memory for this session only (falls back to
-                  <code class="mono">ZEROSTORY_TRANSLATION_API_KEY</code> or the primary key) —
-                  never written to <code class="mono">.zerostory/settings.json</code>.
+                  Saved persistently as <code class="mono">ZEROSTORY_TRANSLATION_API_KEY</code> in
+                  <code class="mono">.zerostory/.env</code> (falls back to process env or the
+                  primary key) — never written to <code class="mono">.zerostory/settings.json</code>.
                 </span>
               </div>
 

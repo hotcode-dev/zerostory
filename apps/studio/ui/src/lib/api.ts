@@ -54,9 +54,9 @@ export interface ApplyChatResponse {
 export interface SettingsResponse {
   config: StudioSettings;
   hasApiKey: boolean;
-  apiKeySource?: "session" | "env" | "none";
+  apiKeySource?: "saved" | "env" | "none";
   hasTranslationApiKey?: boolean;
-  translationApiKeySource?: "session" | "env" | "none";
+  translationApiKeySource?: "saved" | "env" | "none";
 }
 
 export type SaveSettingsPayload = StudioSettings & {

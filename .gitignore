@@ -6,6 +6,7 @@ dist-avatars/
 apps/studio/ui/build/
 .zerostory-cache/
 .zerostory/settings.json
+.zerostory/.env
 .zerostory/logs/
 .env
 playwright-report/

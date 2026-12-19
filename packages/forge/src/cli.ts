@@ -7,6 +7,7 @@ import {
   StudioSettingsSchema,
   WorldRecipeSchema,
 } from "@zerostory/schema";
+import { readZerostoryEnv } from "./env-store.ts";
 import { runForgePipeline } from "./pipeline.ts";
 
 function loadSavedProviderSettings(cwd: string): Partial<StudioSettings> {
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
 
   const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
   const saved = loadSavedProviderSettings(process.cwd());
+  const savedEnv = readZerostoryEnv(process.cwd());
 
   // Precedence: CLI flags > env vars > .zerostory/settings.json > defaults
   const provider = ProviderConfigSchema.parse({
@@ -100,9 +102,12 @@ async function main(): Promise<void> {
   const result = await runForgePipeline({
     recipe,
     provider,
-    apiKey: process.env.OPENAI_API_KEY,
+    apiKey: process.env.OPENAI_API_KEY || savedEnv.OPENAI_API_KEY || undefined,
     translationProvider,
-    translationApiKey: process.env.ZEROSTORY_TRANSLATION_API_KEY,
+    translationApiKey:
+      process.env.ZEROSTORY_TRANSLATION_API_KEY ||
+      savedEnv.ZEROSTORY_TRANSLATION_API_KEY ||
+      undefined,
     skipTranslation,
     worldDir,
     logsRoot: resolve(process.cwd(), ".zerostory/logs"),
