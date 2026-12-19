@@ -31,6 +31,7 @@ import {
   type WorldRecipe,
 } from "@zerostory/schema";
 import { z } from "zod";
+import { loadLocalAvatarPack } from "./avatar-pack.ts";
 import {
   CheckpointStore,
   computeStage1Hash,
@@ -285,6 +286,7 @@ export interface ForgePipelineOptions {
   worldDir: string;
   cacheRoot?: string;
   shellDir?: string;
+  avatarsDir?: string;
   cleanCache?: boolean;
   skipPlaywright?: boolean;
   monteCarloRunsPerStrategy?: number;
@@ -711,6 +713,15 @@ export async function runForgePipeline(
         archetypes: bible.archetypes,
         globalStorylets: [],
         palette: [...recipe.svgPalette],
+        ...(recipe.avatar
+          ? {
+              avatar: {
+                moodRules: recipe.avatar.moodRules,
+                ...(recipe.avatar.ageStages ? { ageStages: recipe.avatar.ageStages } : {}),
+                defaultMood: recipe.avatar.defaultMood,
+              },
+            }
+          : {}),
       },
       chunks,
       locales: { en: enByChunk },
@@ -860,6 +871,11 @@ export async function runForgePipeline(
   const s6Start = Date.now();
   emit({ type: "stage_start", stage: "stage6", timestamp: s6Start });
 
+  const avatarPack =
+    recipe.avatar?.mode === "pack"
+      ? loadLocalAvatarPack(recipe.avatar.packPath, options.worldDir)
+      : undefined;
+
   const exported = exportStaticWorld({
     recipe,
     bible,
@@ -868,6 +884,8 @@ export async function runForgePipeline(
     scenes,
     distDir,
     shellDir: options.shellDir,
+    avatarsDir: options.avatarsDir,
+    avatarPack,
   });
 
   const allDiagnostics: HarnessDiagnostic[] = [...lastStatic.diagnostics, ...lastMc.diagnostics];

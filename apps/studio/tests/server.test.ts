@@ -342,5 +342,54 @@ describe("@zerostory/studio server", () => {
     );
     expect(webpPreviewRes.status).toBe(200);
     expect(webpPreviewRes.headers.get("content-type")).toBe("image/webp");
+
+    // 9. Verify recipe.avatar persistence (vector and pack modes)
+    const vectorAvatarRes = await fetch(`${studio.url}/api/projects/studio-island/recipe`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...recipePayload,
+        avatar: {
+          mode: "vector",
+          styleId: "open-peeps",
+          defaultMood: "neutral",
+          moodRules: [
+            {
+              mood: "distressed",
+              priority: 10,
+              condition: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: 25 },
+            },
+          ],
+          ageStages: [{ stage: "elder", minPhase: 2 }],
+        },
+      }),
+    });
+    expect(vectorAvatarRes.status).toBe(200);
+    const savedVectorAvatar = (await vectorAvatarRes.json()) as {
+      avatar?: { mode: string; styleId?: string; moodRules: unknown[] };
+    };
+    expect(savedVectorAvatar.avatar?.mode).toBe("vector");
+    expect(savedVectorAvatar.avatar?.styleId).toBe("open-peeps");
+    expect(savedVectorAvatar.avatar?.moodRules.length).toBe(1);
+
+    const packAvatarRes = await fetch(`${studio.url}/api/projects/studio-island/recipe`, {
+      method: "PUT",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...recipePayload,
+        avatar: {
+          mode: "pack",
+          packPath: "packs/hero",
+          defaultMood: "neutral",
+          moodRules: [],
+        },
+      }),
+    });
+    expect(packAvatarRes.status).toBe(200);
+    const savedPackAvatar = (await packAvatarRes.json()) as {
+      avatar?: { mode: string; packPath?: string };
+    };
+    expect(savedPackAvatar.avatar?.mode).toBe("pack");
+    expect(savedPackAvatar.avatar?.packPath).toBe("packs/hero");
   }, 30_000);
 });

@@ -2,9 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { AvatarAgeStage, AvatarMood } from "@zerostory/schema";
 import { type Browser, chromium } from "playwright";
+import { renderAvatarSvg as renderNotionistsSvg } from "../src/avatars/notionists.ts";
+import { renderAvatarSvg as renderOpenPeepsSvg } from "../src/avatars/open-peeps.ts";
+import { normalizeAvatarSvg } from "../src/avatars/types.ts";
 import {
   normalizeCardSurface,
+  resolveAvatarPackEntryPath,
   selectReadableTextColor,
   truncateMilestonesToHeight,
 } from "../src/card-renderer.ts";
@@ -231,5 +236,59 @@ describe("apps/web Playwright 9:16 smoke test (mini-island)", () => {
     const truncated = truncateMilestonesToHeight(thaiLines, 38, 960, 1040);
     expect(truncated.length).toBe(3);
     expect(truncated[2]?.endsWith("…")).toBe(true);
+  });
+
+  test("CC0 vector avatar adapters emit valid 256x256 SVGs across all 6 moods x 4 age stages and reject unsafe markup", () => {
+    const moods: AvatarMood[] = [
+      "neutral",
+      "happy",
+      "stressed",
+      "distressed",
+      "triumphant",
+      "dead",
+    ];
+    const ages: AvatarAgeStage[] = ["child", "young", "adult", "elder"];
+
+    for (const renderFn of [renderOpenPeepsSvg, renderNotionistsSvg]) {
+      for (const ageStage of ages) {
+        for (const mood of moods) {
+          const svg = renderFn({ seed: 42, mood, ageStage });
+          expect(svg).toContain('width="256"');
+          expect(svg).toContain('height="256"');
+          expect(svg).toContain("viewBox=");
+          expect(svg).not.toMatch(/<foreignObject/i);
+          expect(svg.replace(/xmlns(?::\w+)?="[^"]*"/g, "")).not.toMatch(/https?:\/\//i);
+        }
+      }
+      // Determinism for same state
+      expect(renderFn({ seed: 101, mood: "happy", ageStage: "adult" })).toBe(
+        renderFn({ seed: 101, mood: "happy", ageStage: "adult" }),
+      );
+    }
+
+    expect(() => normalizeAvatarSvg("<svg><foreignObject>bad</foreignObject></svg>")).toThrow();
+    expect(() =>
+      normalizeAvatarSvg('<svg><image href="https://evil.example/x.png"/></svg>'),
+    ).toThrow();
+
+    // Local avatar pack fallback key resolution
+    const entries = {
+      default: { path: "assets/avatars/default.webp" },
+      distressed: { path: "assets/avatars/distressed.webp" },
+      elder_happy: { path: "assets/avatars/elder_happy.webp" },
+      elder: { path: "assets/avatars/elder.webp" },
+    };
+    expect(resolveAvatarPackEntryPath(entries, "elder", "happy")).toBe(
+      "assets/avatars/elder_happy.webp",
+    );
+    expect(resolveAvatarPackEntryPath(entries, "elder", "distressed")).toBe(
+      "assets/avatars/distressed.webp",
+    );
+    expect(resolveAvatarPackEntryPath(entries, "elder", "neutral")).toBe(
+      "assets/avatars/elder.webp",
+    );
+    expect(resolveAvatarPackEntryPath(entries, "adult", "neutral")).toBe(
+      "assets/avatars/default.webp",
+    );
   });
 });

@@ -8,6 +8,7 @@ export interface StartStudioOptions {
   rootDir?: string;
   uiBuildDir?: string;
   shellDir?: string;
+  avatarsDir?: string;
   launchSecret?: string;
   skipPlaywrightDefault?: boolean;
   monteCarloRunsPerStrategy?: number;
@@ -26,6 +27,7 @@ export function startStudioServer(options: StartStudioOptions = {}): StudioServe
   const rootDir = resolve(options.rootDir ?? process.cwd());
   const uiBuildDir = resolve(options.uiBuildDir ?? joinUiBuildDir());
   const shellDir = resolve(options.shellDir ?? resolve(rootDir, "apps/web/dist-shell"));
+  const avatarsDir = resolve(options.avatarsDir ?? resolve(rootDir, "apps/web/dist-avatars"));
   const launchSecret = options.launchSecret ?? randomBytes(24).toString("hex");
   const hub = new RunEventHub();
 
@@ -33,6 +35,7 @@ export function startStudioServer(options: StartStudioOptions = {}): StudioServe
     rootDir,
     uiBuildDir,
     shellDir,
+    avatarsDir,
     launchSecret,
     hub,
     skipPlaywrightDefault: options.skipPlaywrightDefault,

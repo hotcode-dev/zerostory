@@ -129,6 +129,25 @@ export async function runPlaywrightSmoke(
             });
           }
 
+          if (manifest.avatarAsset) {
+            const avatarImg = page.locator(".avatar-badge img");
+            try {
+              await avatarImg.waitFor({ state: "visible", timeout: 5_000 });
+            } catch {
+              // Handled by bounding box check below
+            }
+            const avatarBox = await avatarImg.boundingBox();
+            if (!avatarBox || avatarBox.width <= 0 || avatarBox.height <= 0) {
+              diagnostics.push({
+                severity: "error",
+                tier: 3,
+                code: "SMOKE_AVATAR_ZERO_BOX",
+                locale,
+                message: `Avatar badge image has zero bounding box at ${vp.width}x${vp.height} (${locale}).`,
+              });
+            }
+          }
+
           const overflow = await page.evaluate(() => {
             const docOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
             const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".action-btn"));

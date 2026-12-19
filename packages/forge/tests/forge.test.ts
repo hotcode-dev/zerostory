@@ -22,6 +22,7 @@ import {
   computeStage5Hash,
   exportStaticWorld,
   inspectForgeProgress,
+  loadLocalAvatarPack,
   loadLocalScenePack,
   renderProceduralVectorScene,
   runForgePipeline,
@@ -505,6 +506,283 @@ describe("@zerostory/forge", () => {
         "escapes pack root",
       );
       expect(() => loadLocalScenePack("../outside", worldDir)).toThrow("path traversal");
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("loadLocalAvatarPack validates square webp packs and rejects traversal, symlink escape, and non-square dimensions", () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-avatar-pack-"));
+    const worldDir = join(tmpRoot, "world");
+    const packDir = join(worldDir, "hero-pack");
+    const outsideWebp = join(tmpRoot, "outside.webp");
+    const webpBuf = Buffer.concat([
+      Buffer.from("RIFF"),
+      Buffer.alloc(4),
+      Buffer.from("WEBP"),
+      Buffer.alloc(16),
+    ]);
+    mkdirSync(packDir, { recursive: true });
+    writeFileSync(outsideWebp, webpBuf);
+    writeFileSync(join(packDir, "default.webp"), webpBuf);
+    writeFileSync(join(packDir, "happy.webp"), webpBuf);
+
+    try {
+      writeFileSync(
+        join(packDir, "pack.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: "hero-pixel",
+          kind: "avatar",
+          format: "webp",
+          width: 128,
+          height: 128,
+          pixelated: true,
+          license: "CC0-1.0",
+          entries: {
+            default: { path: "default.webp" },
+            happy: { path: "happy.webp" },
+          },
+        }),
+      );
+
+      const loaded = loadLocalAvatarPack("hero-pack", worldDir);
+      expect(loaded.assetManifest.mode).toBe("pack");
+      expect(loaded.assetManifest.pixelated).toBe(true);
+      expect(loaded.assetManifest.entries.default?.path).toBe("assets/avatars/default.webp");
+      expect(loaded.files.size).toBe(2);
+
+      // Non-square dimensions rejected
+      writeFileSync(
+        join(packDir, "pack.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: "non-square",
+          kind: "avatar",
+          format: "webp",
+          width: 256,
+          height: 128,
+          license: "CC0-1.0",
+          entries: { default: { path: "default.webp" } },
+        }),
+      );
+      expect(() => loadLocalAvatarPack("hero-pack", worldDir)).toThrow("1:1 square");
+
+      // Symlink escape rejected
+      symlinkSync(outsideWebp, join(packDir, "escape.webp"));
+      writeFileSync(
+        join(packDir, "pack.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          id: "symlink-avatar",
+          kind: "avatar",
+          format: "webp",
+          width: 128,
+          height: 128,
+          license: "CC0-1.0",
+          entries: { default: { path: "escape.webp" } },
+        }),
+      );
+      expect(() => loadLocalAvatarPack("hero-pack", worldDir)).toThrow("escapes pack root");
+      expect(() => loadLocalAvatarPack("../outside", worldDir)).toThrow("path traversal");
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("computeStage1Hash ignores recipe.avatar and exportStaticWorld selectively copies vector or pack avatars", () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-avatar-export-"));
+    const shellDir = join(tmpRoot, "dist-shell");
+    const avatarsDir = join(tmpRoot, "dist-avatars");
+    const worldDir = join(tmpRoot, "world");
+    const packDir = join(worldDir, "hero-pack");
+    mkdirSync(shellDir, { recursive: true });
+    mkdirSync(avatarsDir, { recursive: true });
+    mkdirSync(packDir, { recursive: true });
+
+    writeFileSync(join(shellDir, "app.js"), "console.log('shell');");
+    writeFileSync(join(shellDir, "index.html"), "<html><title>__OG_TITLE__</title></html>");
+    writeFileSync(
+      join(avatarsDir, "open-peeps.js"),
+      "export function renderAvatarSvg(){return '<svg/>';}",
+    );
+    writeFileSync(
+      join(avatarsDir, "notionists.js"),
+      "export function renderAvatarSvg(){return '<svg/>';}",
+    );
+
+    const webpBuf = Buffer.concat([
+      Buffer.from("RIFF"),
+      Buffer.alloc(4),
+      Buffer.from("WEBP"),
+      Buffer.alloc(16),
+    ]);
+    writeFileSync(join(packDir, "default.webp"), webpBuf);
+    writeFileSync(
+      join(packDir, "pack.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: "hero-pixel",
+        kind: "avatar",
+        format: "webp",
+        width: 128,
+        height: 128,
+        pixelated: true,
+        license: "CC0-1.0",
+        entries: { default: { path: "default.webp" } },
+      }),
+    );
+
+    const baseRecipe: WorldRecipe = {
+      slug: "avatar-test",
+      title: "Avatar Test",
+      themePrompt: "Test world",
+      locales: ["en"],
+      chunkStrategy: "by_day",
+      ticksPerPhase: 4,
+      maxPhase: 2,
+      targetStorylets: 4,
+      targetEndings: 2,
+      stats: [{ id: "health", labelEn: "Health", initial: 100, min: 0, max: 100 }],
+      axes: [],
+      svgPalette: ["#0B132B", "#5BC0BE", "#F4A261"],
+      enExemplars: ["Example."],
+      thExemplars: [],
+      winRateBand: { min: 0.35, max: 0.6 },
+      maxEndingShare: 0.5,
+    };
+
+    const vectorRecipe: WorldRecipe = {
+      ...baseRecipe,
+      avatar: { mode: "vector", styleId: "open-peeps", moodRules: [], defaultMood: "neutral" },
+    };
+    const packRecipe: WorldRecipe = {
+      ...baseRecipe,
+      avatar: { mode: "pack", packPath: "hero-pack", moodRules: [], defaultMood: "neutral" },
+    };
+
+    try {
+      // Stage 1 hash stability
+      const hBase = computeStage1Hash(baseRecipe, PROMPT_VERSION, "mock-model");
+      const hVec = computeStage1Hash(vectorRecipe, PROMPT_VERSION, "mock-model");
+      const hPack = computeStage1Hash(packRecipe, PROMPT_VERSION, "mock-model");
+      expect(hBase).toBe(hVec);
+      expect(hBase).toBe(hPack);
+
+      const bible = {
+        stats: ["health"],
+        axes: [],
+        flags: [],
+        items: [],
+        phases: [1, 2],
+        bgTags: [{ id: "scene_1", brief: "coast" }],
+        endings: [
+          {
+            id: "end_death",
+            priority: 1,
+            category: "death" as const,
+            trigger: {
+              op: "cmp" as const,
+              target: "stat" as const,
+              id: "health",
+              cmp: "lte" as const,
+              value: 0,
+            },
+            titleKey: "end.title",
+            epilogueKey: "end.epilogue",
+            bgTag: "scene_1",
+          },
+        ],
+        archetypes: [],
+        outline: [],
+      };
+      const storylets = [
+        {
+          id: "s1",
+          chunkId: "day-1",
+          titleKey: "s1.title",
+          bodyKey: "s1.body",
+          bgTag: "scene_1",
+          isBeatCheckpoint: false,
+          priority: 1,
+          weight: 1,
+          cooldownTurns: 0,
+          repeatable: true,
+          actions: [
+            {
+              id: "a1",
+              labelKey: "s1.a1",
+              outcomeTextKey: "s1.o1",
+              timeCost: 1,
+              effects: [],
+            },
+          ],
+        },
+      ];
+      const scenes = {
+        scene_1: {
+          buffer: "<svg/>",
+          format: "svg" as const,
+          width: 1280,
+          height: 640,
+        },
+      };
+      const locales = { en: { global: { "ui.world_title": "Avatar Test" }, "day-1": {} } };
+
+      // 1. Disabled -> zero avatar assets
+      const resDisabled = exportStaticWorld({
+        recipe: baseRecipe,
+        bible,
+        storylets,
+        locales,
+        scenes,
+        distDir: join(tmpRoot, "dist-disabled"),
+        shellDir,
+        avatarsDir,
+      });
+      expect(resDisabled.manifest.avatarAsset).toBeUndefined();
+      expect(resDisabled.globalChunk.avatar).toBeUndefined();
+      expect(existsSync(join(resDisabled.distDir, "assets/avatar-pack.js"))).toBe(false);
+      expect(existsSync(join(resDisabled.distDir, "assets/avatars"))).toBe(false);
+
+      // 2. Vector -> only avatar-pack.js copied, worldHash changes
+      const resVector = exportStaticWorld({
+        recipe: vectorRecipe,
+        bible,
+        storylets,
+        locales,
+        scenes,
+        distDir: join(tmpRoot, "dist-vector"),
+        shellDir,
+        avatarsDir,
+      });
+      expect(resVector.manifest.avatarAsset).toEqual({
+        mode: "vector",
+        scriptPath: "./assets/avatar-pack.js",
+        styleId: "open-peeps",
+      });
+      expect(resVector.globalChunk.avatar).toEqual({ moodRules: [], defaultMood: "neutral" });
+      expect(existsSync(join(resVector.distDir, "assets/avatar-pack.js"))).toBe(true);
+      expect(existsSync(join(resVector.distDir, "assets/avatars"))).toBe(false);
+      expect(resVector.worldHash).not.toBe(resDisabled.worldHash);
+
+      // 3. Pack -> only assets/avatars/* copied, no avatar-pack.js
+      const avatarPack = loadLocalAvatarPack("hero-pack", worldDir);
+      const resPack = exportStaticWorld({
+        recipe: packRecipe,
+        bible,
+        storylets,
+        locales,
+        scenes,
+        distDir: join(tmpRoot, "dist-pack"),
+        shellDir,
+        avatarsDir,
+        avatarPack,
+      });
+      expect(resPack.manifest.avatarAsset?.mode).toBe("pack");
+      expect(existsSync(join(resPack.distDir, "assets/avatar-pack.js"))).toBe(false);
+      expect(existsSync(join(resPack.distDir, "assets/avatars/default.webp"))).toBe(true);
+      expect(resPack.worldHash).not.toBe(resVector.worldHash);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

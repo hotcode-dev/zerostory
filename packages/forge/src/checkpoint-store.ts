@@ -24,6 +24,7 @@ export function computeStage1Hash(
     svgPalette: _svgPalette,
     thExemplars: _thExemplars,
     sceneArt: _sceneArt,
+    avatar: _avatar,
     ...structuralRecipe
   } = recipe;
   return sha256({ structuralRecipe, promptVersion, modelId });

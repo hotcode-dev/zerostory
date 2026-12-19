@@ -1,35 +1,9 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { extname, isAbsolute, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { extname } from "node:path";
 import { type AssetPackManifest, AssetPackManifestSchema } from "@zerostory/schema";
+import { assertWebpMagicAndSize, confinePackEntry, confinePackRoot } from "../asset-pack.ts";
 import { sanitizeSvg } from "../svg-sanitizer.ts";
 import type { CompiledSceneAsset } from "./types.ts";
-
-const MAX_WEBP_BYTES = 512 * 1024;
-
-function assertRelativeNoTraversal(relPath: string, label: string): void {
-  if (!relPath || isAbsolute(relPath)) {
-    throw new Error(`Invalid ${label}: must be a relative path (${relPath})`);
-  }
-  const segments = relPath.split(/[\\/]+/);
-  if (segments.some((seg) => seg === "..")) {
-    throw new Error(`Invalid ${label}: path traversal ("..") is not allowed (${relPath})`);
-  }
-}
-
-function assertWebpMagicAndSize(buf: Buffer, entryPath: string): void {
-  if (buf.byteLength > MAX_WEBP_BYTES) {
-    throw new Error(
-      `WebP scene asset "${entryPath}" exceeds ${MAX_WEBP_BYTES} byte limit (${buf.byteLength} bytes)`,
-    );
-  }
-  if (
-    buf.byteLength < 12 ||
-    buf.subarray(0, 4).toString("ascii") !== "RIFF" ||
-    buf.subarray(8, 12).toString("ascii") !== "WEBP"
-  ) {
-    throw new Error(`Invalid WebP binary header for scene asset "${entryPath}"`);
-  }
-}
 
 export interface LoadedLocalScenePack {
   manifest: AssetPackManifest;
@@ -37,27 +11,11 @@ export interface LoadedLocalScenePack {
 }
 
 export function loadLocalScenePack(packPath: string, worldDir: string): LoadedLocalScenePack {
-  assertRelativeNoTraversal(packPath, "sceneArt.packPath");
-
-  const realWorldDir = realpathSync(resolve(worldDir));
-  const candidatePackRoot = resolve(realWorldDir, packPath);
-  if (!existsSync(candidatePackRoot)) {
-    throw new Error(`Scene pack directory does not exist: ${candidatePackRoot}`);
-  }
-
-  const realPackRoot = realpathSync(candidatePackRoot);
-  if (realPackRoot !== realWorldDir && !realPackRoot.startsWith(realWorldDir + sep)) {
-    throw new Error(`Scene pack path escapes worldDir: ${packPath}`);
-  }
-
-  const manifestFile = resolve(realPackRoot, "pack.json");
-  if (!existsSync(manifestFile)) {
-    throw new Error(`Missing pack.json in scene pack: ${realPackRoot}`);
-  }
-  const realManifestFile = realpathSync(manifestFile);
-  if (!realManifestFile.startsWith(realPackRoot + sep)) {
-    throw new Error(`pack.json symlink escapes pack root: ${realPackRoot}`);
-  }
+  const { realPackRoot, realManifestFile } = confinePackRoot(
+    packPath,
+    worldDir,
+    "sceneArt.packPath",
+  );
 
   const rawManifest = JSON.parse(readFileSync(realManifestFile, "utf8")) as unknown;
   const parsed = AssetPackManifestSchema.safeParse(rawManifest);
@@ -80,17 +38,7 @@ export function loadLocalScenePack(packPath: string, worldDir: string): LoadedLo
       );
     }
 
-    assertRelativeNoTraversal(entry.path, `pack entry "${bgTag}"`);
-    const candidateTarget = resolve(realPackRoot, entry.path);
-    if (!existsSync(candidateTarget)) {
-      throw new Error(`Scene pack entry file not found for "${bgTag}": ${entry.path}`);
-    }
-
-    const realTarget = realpathSync(candidateTarget);
-    if (!realTarget.startsWith(realPackRoot + sep)) {
-      throw new Error(`Scene pack entry "${bgTag}" escapes pack root: ${entry.path}`);
-    }
-
+    const realTarget = confinePackEntry(entry.path, realPackRoot, bgTag);
     const ext = extname(realTarget).toLowerCase();
     if (manifest.format === "svg") {
       if (ext !== ".svg") {
@@ -117,7 +65,7 @@ export function loadLocalScenePack(packPath: string, worldDir: string): LoadedLo
       throw new Error(`Expected .webp file for "${bgTag}", got ${entry.path}`);
     }
     const buf = readFileSync(realTarget);
-    assertWebpMagicAndSize(buf, entry.path);
+    assertWebpMagicAndSize(buf, entry.path, "scene asset");
     return {
       buffer: buf,
       format: "webp",

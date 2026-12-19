@@ -1,3 +1,4 @@
+export * from "./avatar.ts";
 export * from "./events.ts";
 export * from "./predicate.ts";
 export * from "./router.ts";

@@ -6,7 +6,15 @@ import {
   type SessionView,
   getSaveKey,
 } from "@zerostory/engine";
-import { normalizeCardSurface, renderResultCardPng, shareResultCard } from "./card-renderer.ts";
+import type { AvatarAssetManifest, AvatarResolvedState } from "@zerostory/schema";
+import type { AvatarPackModule } from "./avatars/types.ts";
+import {
+  type AvatarCardSource,
+  normalizeCardSurface,
+  renderResultCardPng,
+  resolveAvatarPackEntryPath,
+  shareResultCard,
+} from "./card-renderer.ts";
 
 class SafeStorage {
   private readonly memory = new Map<string, string>();
@@ -101,6 +109,89 @@ async function boot(): Promise<void> {
   let renderedCardFile: File | null = null;
   let renderedCardUrl: string | null = null;
   let renderedCardEndingId: string | null = null;
+  let avatarAsset: AvatarAssetManifest | undefined;
+  let avatarWorldHash = "";
+  let avatarModulePromise: Promise<AvatarPackModule | null> | null = null;
+  let avatarModule: AvatarPackModule | null = null;
+  let avatarLoadFailed = false;
+  let lastAvatarKey: string | null = null;
+  let lastAvatarSvg: string | null = null;
+  let lastAvatarDataUri: string | null = null;
+
+  function ensureVectorAvatarModule(): Promise<AvatarPackModule | null> {
+    if (avatarModule) {
+      return Promise.resolve(avatarModule);
+    }
+    if (avatarLoadFailed || avatarAsset?.mode !== "vector") {
+      return Promise.resolve(null);
+    }
+    if (!avatarModulePromise) {
+      const runtimeUrl = new URL(
+        `${avatarAsset.scriptPath}?v=${encodeURIComponent(avatarWorldHash)}`,
+        window.location.href,
+      ).href;
+      avatarModulePromise = (import(/* @vite-ignore */ runtimeUrl) as Promise<AvatarPackModule>)
+        .then((mod) => {
+          avatarModule = mod;
+          render(session.getView());
+          return mod;
+        })
+        .catch((err) => {
+          avatarLoadFailed = true;
+          console.error("[zerostory]", {
+            assetKind: "avatar-chunk",
+            scriptPath: avatarAsset?.mode === "vector" ? avatarAsset.scriptPath : undefined,
+            err,
+          });
+          render(session.getView());
+          return null;
+        });
+    }
+    return avatarModulePromise;
+  }
+
+  function getCachedVectorAvatar(
+    state: AvatarResolvedState,
+  ): { svg: string; dataUri: string } | null {
+    if (!avatarModule) return null;
+    const key = `${state.seed}:${state.ageStage}:${state.mood}`;
+    if (lastAvatarKey === key && lastAvatarSvg && lastAvatarDataUri) {
+      return { svg: lastAvatarSvg, dataUri: lastAvatarDataUri };
+    }
+    try {
+      const svg = avatarModule.renderAvatarSvg(state);
+      const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      lastAvatarKey = key;
+      lastAvatarSvg = svg;
+      lastAvatarDataUri = dataUri;
+      return { svg, dataUri };
+    } catch (err) {
+      avatarLoadFailed = true;
+      console.error("[zerostory]", { assetKind: "avatar-render", state, err });
+      return null;
+    }
+  }
+
+  async function resolveCardAvatarSource(
+    state: AvatarResolvedState | undefined,
+  ): Promise<AvatarCardSource | undefined> {
+    if (!state || !avatarAsset || avatarLoadFailed) {
+      return undefined;
+    }
+    if (avatarAsset.mode === "vector") {
+      const mod = await ensureVectorAvatarModule();
+      if (!mod) return undefined;
+      const rendered = getCachedVectorAvatar(state);
+      return rendered ? { kind: "svg", svg: rendered.svg } : undefined;
+    }
+    const relPath = resolveAvatarPackEntryPath(avatarAsset.entries, state.ageStage, state.mood);
+    if (!relPath) return undefined;
+    return {
+      kind: "image",
+      url: `./${relPath}?v=${encodeURIComponent(avatarWorldHash)}`,
+      pixelated: avatarAsset.pixelated,
+    };
+  }
 
   function clearCardCache(): void {
     renderedCardFile = null;
@@ -124,7 +215,8 @@ async function boot(): Promise<void> {
     }
 
     try {
-      const file = await renderResultCardPng(payload);
+      const avatarSource = await resolveCardAvatarSource(payload.avatarState);
+      const file = await renderResultCardPng(payload, avatarSource);
       clearCardCache();
       renderedCardFile = file;
       renderedCardEndingId = `${payload.endingId}:${payload.locale}`;
@@ -167,6 +259,42 @@ async function boot(): Promise<void> {
       img.src = bgUrl;
       img.alt = "";
       sceneStage.appendChild(img);
+    }
+
+    if (avatarAsset && view.avatarState && !avatarLoadFailed) {
+      const badge = createEl("div", "avatar-badge");
+      if (avatarAsset.mode === "vector") {
+        void ensureVectorAvatarModule();
+        const rendered = getCachedVectorAvatar(view.avatarState);
+        if (rendered) {
+          const avatarImg = createEl("img", "avatar-img");
+          avatarImg.src = rendered.dataUri;
+          avatarImg.alt = "";
+          badge.appendChild(avatarImg);
+        }
+      } else {
+        const relPath = resolveAvatarPackEntryPath(
+          avatarAsset.entries,
+          view.avatarState.ageStage,
+          view.avatarState.mood,
+        );
+        if (relPath) {
+          const avatarImg = createEl(
+            "img",
+            avatarAsset.pixelated ? "avatar-img pixelated" : "avatar-img",
+          );
+          avatarImg.src = `./${relPath}?v=${encodeURIComponent(avatarWorldHash)}`;
+          avatarImg.alt = "";
+          avatarImg.addEventListener("error", () => {
+            avatarLoadFailed = true;
+            badge.hidden = true;
+          });
+          badge.appendChild(avatarImg);
+        } else {
+          badge.hidden = true;
+        }
+      }
+      sceneStage.appendChild(badge);
     }
     fragment.appendChild(sceneStage);
 
@@ -390,6 +518,9 @@ async function boot(): Promise<void> {
   try {
     // Load manifest first via init; restore save if present
     const initialView = await session.init();
+    const manifest = loader.getManifest();
+    avatarAsset = manifest.avatarAsset;
+    avatarWorldHash = manifest.worldHash;
     const saveKey = getSaveKey(initialView.state.worldHash);
     const savedRaw = storage.getItem(saveKey);
     if (savedRaw) {

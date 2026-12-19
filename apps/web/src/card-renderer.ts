@@ -1,4 +1,23 @@
 import type { ResultCardPayload } from "@zerostory/engine";
+import type { AvatarAgeStage, AvatarMood } from "@zerostory/schema";
+
+export type AvatarCardSource =
+  | { kind: "svg"; svg: string }
+  | { kind: "image"; url: string; pixelated: boolean };
+
+export function resolveAvatarPackEntryPath(
+  entries: Record<string, { path: string }>,
+  ageStage: AvatarAgeStage,
+  mood: AvatarMood,
+): string | null {
+  return (
+    entries[`${ageStage}_${mood}`]?.path ??
+    entries[mood]?.path ??
+    entries[ageStage]?.path ??
+    entries.default?.path ??
+    null
+  );
+}
 
 const CARD_WIDTH = 1080;
 const CARD_HEIGHT = 1350;
@@ -212,7 +231,63 @@ async function drawSceneBand(
   }
 }
 
-export async function renderResultCardPng(payload: ResultCardPayload): Promise<File> {
+async function drawAvatarSlot(
+  ctx: CanvasRenderingContext2D,
+  source: AvatarCardSource,
+  borderColor: string,
+  surfaceColor: string,
+): Promise<void> {
+  const blob =
+    source.kind === "svg"
+      ? new Blob([source.svg], { type: "image/svg+xml;charset=utf-8" })
+      : await fetch(source.url).then((res) => {
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} loading avatar asset ${source.url}`);
+          }
+          return res.blob();
+        });
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = objectUrl;
+    await img.decode();
+
+    const x = 848;
+    const y = 456;
+    const size = 168;
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    const r = size / 2;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.fillStyle = surfaceColor;
+    ctx.fill();
+    ctx.clip();
+
+    ctx.imageSmoothingEnabled = source.kind === "image" ? !source.pixelated : true;
+    ctx.drawImage(img, x, y, size, size);
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = borderColor;
+    ctx.stroke();
+    ctx.restore();
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function renderResultCardPng(
+  payload: ResultCardPayload,
+  avatarSource?: AvatarCardSource,
+): Promise<File> {
   const canvas = document.createElement("canvas");
   canvas.width = CARD_WIDTH;
   canvas.height = CARD_HEIGHT;
@@ -249,6 +324,20 @@ export async function renderResultCardPng(payload: ResultCardPayload): Promise<F
   // 3px accent divider separating scene and typography bands
   ctx.fillStyle = accentColor;
   ctx.fillRect(0, SCENE_BAND_HEIGHT, CARD_WIDTH, DIVIDER_HEIGHT);
+
+  // Separate drawImage() pass for Milestone 2 avatar in reserved horizon slot (non-fatal fallback)
+  if (avatarSource) {
+    try {
+      await drawAvatarSlot(ctx, avatarSource, accentColor, surfaceColor);
+    } catch (err) {
+      console.error("[zerostory]", {
+        assetKind: "card-avatar",
+        endingId: payload.endingId,
+        locale: payload.locale,
+        err,
+      });
+    }
+  }
 
   const padX = 72;
   const contentWidth = CARD_WIDTH - padX * 2;

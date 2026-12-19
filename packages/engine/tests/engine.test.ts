@@ -10,12 +10,14 @@ import {
   SeededRNG,
   applyEffects,
   createInitialState,
+  deriveAvatarSeed,
   deserializeState,
   evaluateArchetype,
   evaluateEnding,
   evaluatePredicate,
   getSaveKey,
   interpolateText,
+  resolveAvatarState,
   selectNextStorylet,
   selectTopMilestones,
   serializeState,
@@ -553,5 +555,90 @@ describe("@zerostory/engine", () => {
     expect(card?.palette).toEqual(["#0B132B", "#5BC0BE", "#F4A261"]);
     expect(card?.milestonesHeading).toBe("เหตุการณ์สำคัญ");
     expect(card?.phaseLabel).toContain("วันที่");
+    expect(v1.avatarState).toBeUndefined();
+    expect(card?.avatarState).toBeUndefined();
+  });
+
+  test("deriveAvatarSeed and resolveAvatarState are deterministic, honor priority & tie-breaking, ending overrides, and lowest-minPhase fallback", () => {
+    const manifest = JSON.parse(
+      readFileSync(join(FIXTURE_DIR, "manifest.json"), "utf8"),
+    ) as WorldManifest;
+    const globalChunk = JSON.parse(
+      readFileSync(join(FIXTURE_DIR, "chunks/global.json"), "utf8"),
+    ) as GlobalChunk;
+    const state = createInitialState(globalChunk, manifest, 42);
+    const rngBefore = state.rngState;
+
+    const s1 = deriveAvatarSeed(42);
+    const s2 = deriveAvatarSeed(42);
+    expect(s1).toBe(s2);
+    expect(s1).toBeGreaterThanOrEqual(0);
+    expect(state.rngState).toBe(rngBefore);
+
+    const config = {
+      defaultMood: "neutral" as const,
+      moodRules: [
+        {
+          mood: "stressed" as const,
+          priority: 10,
+          condition: {
+            op: "cmp" as const,
+            target: "stat" as const,
+            id: "health",
+            cmp: "lte" as const,
+            value: 80,
+          },
+        },
+        {
+          mood: "distressed" as const,
+          priority: 10,
+          condition: {
+            op: "cmp" as const,
+            target: "stat" as const,
+            id: "health",
+            cmp: "lte" as const,
+            value: 80,
+          },
+        },
+        {
+          mood: "happy" as const,
+          priority: 20,
+          condition: {
+            op: "cmp" as const,
+            target: "stat" as const,
+            id: "health",
+            cmp: "gte" as const,
+            value: 90,
+          },
+        },
+      ],
+      ageStages: [
+        { stage: "young" as const, minPhase: 2 },
+        { stage: "elder" as const, minPhase: 5 },
+      ],
+    };
+
+    // High priority wins (health=95 >= 90 -> happy); phase=1 < lowest minPhase (2) -> lowest stage ("young"), not "adult"
+    const res1 = resolveAvatarState({ ...state, stats: { ...state.stats, health: 95 } }, config);
+    expect(res1).toEqual({ seed: s1, mood: "happy", ageStage: "young" });
+
+    // Equal priority preserves declaration order ("stressed" before "distressed")
+    const res2 = resolveAvatarState(
+      { ...state, phase: 5, stats: { ...state.stats, health: 70 } },
+      config,
+    );
+    expect(res2).toEqual({ seed: s1, mood: "stressed", ageStage: "elder" });
+
+    // Ending overrides
+    expect(resolveAvatarState(state, config, "death").mood).toBe("dead");
+    expect(resolveAvatarState(state, config, "rescue").mood).toBe("triumphant");
+    expect(resolveAvatarState(state, config, "secret").mood).toBe("triumphant");
+
+    // Omitting ageStages defaults to "adult"
+    const resNoAge = resolveAvatarState(
+      { ...state, stats: { ...state.stats, health: 85 } },
+      { defaultMood: "neutral", moodRules: config.moodRules },
+    );
+    expect(resNoAge).toEqual({ seed: s1, mood: "neutral", ageStage: "adult" });
   });
 });

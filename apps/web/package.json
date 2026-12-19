@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@dicebear/core": "^9.2.2",
+    "@dicebear/notionists": "^9.2.2",
+    "@dicebear/open-peeps": "^9.2.2",
     "@zerostory/engine": "workspace:*",
     "@zerostory/schema": "workspace:*"
   },

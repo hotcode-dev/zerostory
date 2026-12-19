@@ -46,6 +46,7 @@ export interface StudioContext {
   rootDir: string;
   uiBuildDir: string;
   shellDir: string;
+  avatarsDir: string;
   launchSecret: string;
   hub: RunEventHub;
   skipPlaywrightDefault?: boolean;
@@ -544,6 +545,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           worldDir,
           cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
           shellDir: ctx.shellDir,
+          avatarsDir: ctx.avatarsDir,
           cleanCache: Boolean(body.cleanCache),
           skipPlaywright: body.skipPlaywright ?? ctx.skipPlaywrightDefault ?? false,
           monteCarloRunsPerStrategy: ctx.monteCarloRunsPerStrategy ?? 200,

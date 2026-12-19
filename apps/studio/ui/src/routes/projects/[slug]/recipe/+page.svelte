@@ -5,6 +5,9 @@ import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import {
+  type AvatarAgeStage,
+  type AvatarMood,
+  type AvatarStyleId,
   type ChunkStrategy,
   type RecipeStat,
   type WorldRecipe,
@@ -13,6 +16,17 @@ import {
 
 const slug = $derived(page.params.slug ?? "");
 const CHUNK_STRATEGIES: ChunkStrategy[] = ["by_day", "by_chapter", "by_region", "by_phase"];
+const AVATAR_STYLES: AvatarStyleId[] = ["open-peeps", "notionists"];
+const AVATAR_MOODS: AvatarMood[] = [
+  "neutral",
+  "happy",
+  "stressed",
+  "distressed",
+  "triumphant",
+  "dead",
+];
+const AVATAR_AGE_STAGES: AvatarAgeStage[] = ["child", "young", "adult", "elder"];
+const CMP_OPS = ["lte", "lt", "gte", "gt", "eq"] as const;
 
 let mode = $state<"form" | "json">("form");
 let loading = $state(true);
@@ -165,6 +179,67 @@ function handlePackPathInput(rawValue: string): void {
   } else {
     recipe.sceneArt = { packPath: trimmed };
   }
+  syncFromForm();
+}
+
+function setAvatarMode(nextMode: "disabled" | "vector" | "pack"): void {
+  if (!recipe) return;
+  if (nextMode === "disabled") {
+    recipe.avatar = undefined;
+  } else if (nextMode === "vector") {
+    const prev = recipe.avatar;
+    recipe.avatar = {
+      mode: "vector",
+      styleId: prev?.mode === "vector" ? prev.styleId : "open-peeps",
+      moodRules: prev?.moodRules ?? [],
+      ...(prev?.ageStages ? { ageStages: prev.ageStages } : {}),
+      defaultMood: prev?.defaultMood ?? "neutral",
+    };
+  } else {
+    const prev = recipe.avatar;
+    recipe.avatar = {
+      mode: "pack",
+      packPath: prev?.mode === "pack" ? prev.packPath : "packs/avatar",
+      moodRules: prev?.moodRules ?? [],
+      ...(prev?.ageStages ? { ageStages: prev.ageStages } : {}),
+      defaultMood: prev?.defaultMood ?? "neutral",
+    };
+  }
+  syncFromForm();
+}
+
+function addAvatarMoodRule(): void {
+  if (!recipe?.avatar) return;
+  const defaultStatId = recipe.stats[0]?.id ?? "health";
+  recipe.avatar.moodRules = [
+    ...recipe.avatar.moodRules,
+    {
+      mood: "distressed",
+      priority: 10,
+      condition: { op: "cmp", target: "stat", id: defaultStatId, cmp: "lte", value: 25 },
+    },
+  ];
+  syncFromForm();
+}
+
+function removeAvatarMoodRule(index: number): void {
+  if (!recipe?.avatar) return;
+  recipe.avatar.moodRules = recipe.avatar.moodRules.filter((_, i) => i !== index);
+  syncFromForm();
+}
+
+function addAvatarAgeStage(): void {
+  if (!recipe?.avatar) return;
+  const current = recipe.avatar.ageStages ?? [];
+  const nextMinPhase = current.length === 0 ? 1 : Math.max(...current.map((a) => a.minPhase)) + 1;
+  recipe.avatar.ageStages = [...current, { stage: "adult", minPhase: nextMinPhase }];
+  syncFromForm();
+}
+
+function removeAvatarAgeStage(index: number): void {
+  if (!recipe?.avatar?.ageStages) return;
+  const next = recipe.avatar.ageStages.filter((_, i) => i !== index);
+  recipe.avatar.ageStages = next.length > 0 ? next : undefined;
   syncFromForm();
 }
 
@@ -667,6 +742,187 @@ async function save(): Promise<void> {
                   oninput={(e) => handlePackPathInput((e.currentTarget as HTMLInputElement).value)}
                 />
               </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Reactive Avatar (Opt-In)</h2>
+            </div>
+            <div class="panel-body stack">
+              <div class="field">
+                <label class="field-label" for="r-avatar-mode">Avatar Mode</label>
+                <select
+                  id="r-avatar-mode"
+                  class="select mono"
+                  value={recipe.avatar ? recipe.avatar.mode : "disabled"}
+                  onchange={(e) =>
+                    setAvatarMode(
+                      (e.currentTarget as HTMLSelectElement).value as
+                        | "disabled"
+                        | "vector"
+                        | "pack",
+                    )
+                  }
+                >
+                  <option value="disabled">Disabled (0 KB)</option>
+                  <option value="vector">CC0 Vector (DiceBear)</option>
+                  <option value="pack">Local Avatar Pack (pack.json)</option>
+                </select>
+              </div>
+
+              {#if recipe.avatar}
+                {#if recipe.avatar.mode === "vector"}
+                  <div class="field">
+                    <label class="field-label" for="r-avatar-style">CC0 Vector Style</label>
+                    <select
+                      id="r-avatar-style"
+                      class="select mono"
+                      bind:value={recipe.avatar.styleId}
+                      onchange={syncFromForm}
+                    >
+                      {#each AVATAR_STYLES as styleId}
+                        <option value={styleId}>{styleId}</option>
+                      {/each}
+                    </select>
+                  </div>
+                {:else}
+                  <div class="field">
+                    <label class="field-label" for="r-avatar-pack-path">Local Avatar Pack Path</label>
+                    <input
+                      id="r-avatar-pack-path"
+                      class="input mono"
+                      type="text"
+                      placeholder="packs/hero (relative to worldDir)"
+                      bind:value={recipe.avatar.packPath}
+                      oninput={syncFromForm}
+                    />
+                  </div>
+                {/if}
+
+                <div class="field">
+                  <label class="field-label" for="r-avatar-default-mood">Default Mood</label>
+                  <select
+                    id="r-avatar-default-mood"
+                    class="select mono"
+                    bind:value={recipe.avatar.defaultMood}
+                    onchange={syncFromForm}
+                  >
+                    {#each AVATAR_MOODS as mood}
+                      <option value={mood}>{mood}</option>
+                    {/each}
+                  </select>
+                </div>
+
+                <div class="field">
+                  <div class="panel-header" style="padding: 0; border: 0;">
+                    <span class="field-label">Mood Rules ({recipe.avatar.moodRules.length})</span>
+                    <button type="button" class="btn btn-sm" onclick={addAvatarMoodRule}>
+                      <Icon name="plus" size={13} />
+                      <span>Rule</span>
+                    </button>
+                  </div>
+                  {#each recipe.avatar.moodRules as rule, i}
+                    <div class="swatch-row">
+                      <select
+                        class="select mono"
+                        aria-label="Rule {i + 1} mood"
+                        bind:value={rule.mood}
+                        onchange={syncFromForm}
+                      >
+                        {#each AVATAR_MOODS as mood}
+                          <option value={mood}>{mood}</option>
+                        {/each}
+                      </select>
+                      <input
+                        class="input mono tabular"
+                        type="number"
+                        aria-label="Rule {i + 1} priority"
+                        style="width: 64px;"
+                        bind:value={rule.priority}
+                        oninput={syncFromForm}
+                      />
+                      {#if rule.condition.op === "cmp"}
+                        <input
+                          class="input mono"
+                          aria-label="Rule {i + 1} stat id"
+                          bind:value={rule.condition.id}
+                          oninput={syncFromForm}
+                        />
+                        <select
+                          class="select mono"
+                          aria-label="Rule {i + 1} cmp"
+                          bind:value={rule.condition.cmp}
+                          onchange={syncFromForm}
+                        >
+                          {#each CMP_OPS as op}
+                            <option value={op}>{op}</option>
+                          {/each}
+                        </select>
+                        <input
+                          class="input mono tabular"
+                          type="number"
+                          aria-label="Rule {i + 1} value"
+                          style="width: 68px;"
+                          bind:value={rule.condition.value}
+                          oninput={syncFromForm}
+                        />
+                      {:else}
+                        <span class="mono" style="font-size: 11px;">Edit in Raw JSON</span>
+                      {/if}
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-ghost"
+                        aria-label="Remove mood rule {i + 1}"
+                        onclick={() => removeAvatarMoodRule(i)}
+                      >
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </div>
+                  {/each}
+                </div>
+
+                <div class="field">
+                  <div class="panel-header" style="padding: 0; border: 0;">
+                    <span class="field-label">Age Stages (Optional)</span>
+                    <button type="button" class="btn btn-sm" onclick={addAvatarAgeStage}>
+                      <Icon name="plus" size={13} />
+                      <span>Stage</span>
+                    </button>
+                  </div>
+                  {#each recipe.avatar.ageStages ?? [] as stageRule, i}
+                    <div class="swatch-row">
+                      <select
+                        class="select mono"
+                        aria-label="Age stage {i + 1}"
+                        bind:value={stageRule.stage}
+                        onchange={syncFromForm}
+                      >
+                        {#each AVATAR_AGE_STAGES as stage}
+                          <option value={stage}>{stage}</option>
+                        {/each}
+                      </select>
+                      <input
+                        class="input mono tabular"
+                        type="number"
+                        min="1"
+                        aria-label="Age stage {i + 1} minPhase"
+                        style="width: 80px;"
+                        bind:value={stageRule.minPhase}
+                        oninput={syncFromForm}
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-ghost"
+                        aria-label="Remove age stage {i + 1}"
+                        onclick={() => removeAvatarAgeStage(i)}
+                      >
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
             </div>
           </section>
 

@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import {
+  type AvatarAssetManifest,
   type ChunkManifestEntry,
+  type GlobalAvatarConfig,
   type GlobalChunk,
   type LocaleChunk,
   type Predicate,
@@ -13,7 +16,10 @@ import {
   type WorldManifest,
   type WorldRecipe,
 } from "@zerostory/schema";
+import type { LoadedAvatarPack } from "./avatar-pack.ts";
 import type { CompiledSceneAsset } from "./scene-art/types.ts";
+
+const MAX_AVATAR_CHUNK_GZIP_BYTES = 140 * 1024;
 
 export interface ExportWorldInput {
   recipe: WorldRecipe;
@@ -23,6 +29,8 @@ export interface ExportWorldInput {
   scenes: Record<string, CompiledSceneAsset>;
   distDir: string;
   shellDir?: string;
+  avatarsDir?: string;
+  avatarPack?: LoadedAvatarPack;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -60,9 +68,50 @@ function buildChunkTrigger(
 export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
   const { recipe, bible, storylets, locales, scenes, distDir } = input;
   const shellDir = input.shellDir ?? resolve(process.cwd(), "apps/web/dist-shell");
+  const avatarsDir = input.avatarsDir ?? resolve(process.cwd(), "apps/web/dist-avatars");
 
   if (!existsSync(join(shellDir, "app.js")) || !existsSync(join(shellDir, "index.html"))) {
     throw new Error(`Missing prebuilt web shell at ${shellDir}. Run bun run build:web first`);
+  }
+
+  let vectorAvatarBytes: Buffer | null = null;
+  let avatarAsset: AvatarAssetManifest | undefined;
+  let globalAvatar: GlobalAvatarConfig | undefined;
+
+  if (recipe.avatar) {
+    globalAvatar = {
+      moodRules: recipe.avatar.moodRules,
+      ...(recipe.avatar.ageStages ? { ageStages: recipe.avatar.ageStages } : {}),
+      defaultMood: recipe.avatar.defaultMood,
+    };
+
+    if (recipe.avatar.mode === "vector") {
+      const chunkPath = join(avatarsDir, `${recipe.avatar.styleId}.js`);
+      if (!existsSync(chunkPath)) {
+        throw new Error(
+          `Missing prebuilt avatar chunk at ${chunkPath}. Run bun run build:web first`,
+        );
+      }
+      vectorAvatarBytes = readFileSync(chunkPath);
+      const gzipBytes = gzipSync(vectorAvatarBytes).byteLength;
+      if (gzipBytes > MAX_AVATAR_CHUNK_GZIP_BYTES) {
+        throw new Error(
+          `Avatar chunk "${recipe.avatar.styleId}.js" gzipped size (${(gzipBytes / 1024).toFixed(2)} KB) exceeds ${MAX_AVATAR_CHUNK_GZIP_BYTES / 1024} KB budget`,
+        );
+      }
+      avatarAsset = {
+        mode: "vector",
+        scriptPath: "./assets/avatar-pack.js",
+        styleId: recipe.avatar.styleId,
+      };
+    } else {
+      if (!input.avatarPack) {
+        throw new Error(
+          `recipe.avatar.mode is "pack" (${recipe.avatar.packPath}) but no preloaded avatarPack was provided`,
+        );
+      }
+      avatarAsset = input.avatarPack.assetManifest;
+    }
   }
 
   // Group storylets by chunkId preserving declaration order
@@ -99,6 +148,14 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
       `|${bgTag}:${asset.format}:${asset.width}x${asset.height}:${Boolean(asset.pixelated)}|`,
     );
     hasher.update(asset.buffer);
+  }
+  if (recipe.avatar) {
+    hasher.update(JSON.stringify(recipe.avatar));
+    if (vectorAvatarBytes) {
+      hasher.update(vectorAvatarBytes);
+    } else if (input.avatarPack) {
+      hasher.update(input.avatarPack.contentHash);
+    }
   }
   const worldHash = hasher.digest("hex").slice(0, 12);
 
@@ -142,6 +199,7 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     allowFreeText: false,
     chunks: chunkEntries,
     assets,
+    ...(avatarAsset ? { avatarAsset } : {}),
   };
 
   const fallbackEnding =
@@ -174,6 +232,7 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     archetypes: bible.archetypes,
     globalStorylets: [],
     palette: [...recipe.svgPalette],
+    ...(globalAvatar ? { avatar: globalAvatar } : {}),
   };
 
   // Write static bundle atomically to distDir
@@ -215,6 +274,16 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
       writeFileSync(join(distDir, `assets/${bgTag}.${ext}`), asset.buffer, "utf8");
     } else {
       writeFileSync(join(distDir, `assets/${bgTag}.${ext}`), asset.buffer);
+    }
+  }
+
+  if (vectorAvatarBytes) {
+    writeFileSync(join(distDir, "assets/avatar-pack.js"), vectorAvatarBytes);
+  } else if (input.avatarPack) {
+    const avatarsOutDir = join(distDir, "assets/avatars");
+    mkdirSync(avatarsOutDir, { recursive: true });
+    for (const [fileName, buf] of input.avatarPack.files.entries()) {
+      writeFileSync(join(avatarsOutDir, fileName), buf);
     }
   }
 

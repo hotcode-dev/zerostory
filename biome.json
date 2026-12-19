@@ -10,6 +10,7 @@
       "node_modules",
       "dist",
       "dist-shell",
+      "dist-avatars",
       ".svelte-kit",
       "apps/studio/ui/build",
       ".zerostory-cache",

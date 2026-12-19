@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
   AssetPackManifestSchema,
+  AvatarAssetManifestSchema,
+  AvatarConfigSchema,
+  AvatarPackManifestSchema,
   BoundedPredicateSchema,
   BridgeBriefSchema,
   EffectSchema,
@@ -424,5 +427,87 @@ describe("@zerostory/schema", () => {
         entries: { default: { path: "a.svg" } },
       }).success,
     ).toBe(false);
+  });
+
+  test("validates AvatarConfigSchema, AvatarPackManifestSchema, and AvatarAssetManifestSchema", () => {
+    const vectorConfig = AvatarConfigSchema.parse({
+      mode: "vector",
+      styleId: "open-peeps",
+    });
+    expect(vectorConfig.defaultMood).toBe("neutral");
+    expect(vectorConfig.moodRules).toEqual([]);
+
+    const packConfig = AvatarConfigSchema.parse({
+      mode: "pack",
+      packPath: "packs/hero",
+      moodRules: [
+        {
+          mood: "distressed",
+          priority: 10,
+          condition: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: 25 },
+        },
+      ],
+      ageStages: [
+        { stage: "young", minPhase: 1 },
+        { stage: "elder", minPhase: 5 },
+      ],
+    });
+    expect(packConfig.mode).toBe("pack");
+
+    // Reject unknown styleId and minPhase < 1
+    expect(AvatarConfigSchema.safeParse({ mode: "vector", styleId: "noto-avatar" }).success).toBe(
+      false,
+    );
+    expect(
+      AvatarConfigSchema.safeParse({
+        mode: "vector",
+        styleId: "notionists",
+        ageStages: [{ stage: "child", minPhase: 0 }],
+      }).success,
+    ).toBe(false);
+
+    // AvatarPackManifestSchema requires 'default' entry
+    expect(
+      AvatarPackManifestSchema.safeParse({
+        schemaVersion: 1,
+        id: "hero-pixel",
+        kind: "avatar",
+        format: "webp",
+        width: 128,
+        height: 128,
+        pixelated: true,
+        license: "CC0-1.0",
+        entries: { default: { path: "default.webp" }, happy: { path: "happy.webp" } },
+      }).success,
+    ).toBe(true);
+    expect(
+      AvatarPackManifestSchema.safeParse({
+        schemaVersion: 1,
+        id: "hero-missing-default",
+        kind: "avatar",
+        format: "webp",
+        width: 128,
+        height: 128,
+        license: "CC0-1.0",
+        entries: { happy: { path: "happy.webp" } },
+      }).success,
+    ).toBe(false);
+
+    // AvatarAssetManifestSchema
+    expect(
+      AvatarAssetManifestSchema.safeParse({
+        mode: "vector",
+        scriptPath: "./assets/avatar-pack.js",
+        styleId: "notionists",
+      }).success,
+    ).toBe(true);
+    expect(
+      AvatarAssetManifestSchema.safeParse({
+        mode: "pack",
+        format: "webp",
+        pixelated: true,
+        entries: { default: { path: "assets/avatars/default.webp" } },
+      }).success,
+    ).toBe(true);
   });
 });

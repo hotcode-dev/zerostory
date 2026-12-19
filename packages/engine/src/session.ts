@@ -1,12 +1,14 @@
 import type {
   ActionRouter,
   AssetManifestEntry,
+  AvatarResolvedState,
   Ending,
   GameState,
   GlobalChunk,
   PlayerInput,
   Storylet,
 } from "@zerostory/schema";
+import { resolveAvatarState } from "./avatar-resolver.ts";
 import type { ChunkLoader } from "./chunk-loader.ts";
 import {
   evaluateArchetype,
@@ -79,6 +81,7 @@ export interface ResultCardPayload {
   phaseLabel: string;
   milestonesHeading: string;
   locale: string;
+  avatarState?: AvatarResolvedState;
 }
 
 export interface SessionView {
@@ -99,6 +102,7 @@ export interface SessionView {
   ending: EndingView | null;
   isGameOver: boolean;
   resultCardPayload: ResultCardPayload | null;
+  avatarState?: AvatarResolvedState;
 }
 
 export interface GameSessionOptions {
@@ -293,6 +297,9 @@ export class GameSession {
     const topMilestoneKeys = selectTopMilestones(state.milestones, 3);
     const stats = this.buildStatViews(state);
     const locale = this.loader.getLocale();
+    const avatarState = globalChunk.avatar
+      ? resolveAvatarState(state, globalChunk.avatar, ending.category)
+      : undefined;
 
     return {
       worldTitle: this.loader.translate("ui.world_title", state),
@@ -315,6 +322,7 @@ export class GameSession {
       phaseLabel: this.formatPhaseLabel(state, globalChunk, locale),
       milestonesHeading: this.getMilestonesHeading(state, locale),
       locale,
+      avatarState,
     };
   }
 
@@ -389,6 +397,9 @@ export class GameSession {
     }
 
     const locale = this.loader.getLocale();
+    const avatarState = globalChunk.avatar
+      ? resolveAvatarState(state, globalChunk.avatar, this.currentEnding?.category)
+      : undefined;
 
     return {
       state,
@@ -410,6 +421,7 @@ export class GameSession {
       ending: endingView,
       isGameOver: this.currentEnding !== null,
       resultCardPayload: this.getResultCardPayload(),
+      avatarState,
     };
   }
 }

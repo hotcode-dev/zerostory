@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
@@ -312,6 +312,65 @@ describe("@zerostory/harness", () => {
       });
       expect(result.passed).toBe(true);
       expect(result.checkedCases).toBe(4);
+      expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("validateWorldStatic rejects undeclared stat in avatar.moodRules", () => {
+    const bundle = loadMiniIslandBundle();
+    bundle.globalChunk.avatar = {
+      defaultMood: "neutral",
+      moodRules: [
+        {
+          mood: "distressed",
+          priority: 10,
+          condition: { op: "cmp", target: "stat", id: "nonexistent_stat", cmp: "lte", value: 20 },
+        },
+      ],
+    };
+    const res = validateWorldStatic(bundle);
+    expect(res.diagnostics.some((d) => d.code === "UNKNOWN_STAT" && d.tier === 2)).toBe(true);
+  });
+
+  test("runPlaywrightSmoke verifies vector avatar badge and 1080x1350 PNG card export", async () => {
+    const distAvatarsDir = resolve(DIST_SHELL_DIR, "../dist-avatars");
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerostory-harness-avatar-smoke-"));
+    try {
+      cpSync(DIST_SHELL_DIR, tmpDir, { recursive: true });
+      cpSync(MINI_ISLAND_DIR, tmpDir, { recursive: true });
+      cpSync(join(distAvatarsDir, "open-peeps.js"), join(tmpDir, "assets/avatar-pack.js"));
+
+      const manifestPath = join(tmpDir, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+      manifest.avatarAsset = {
+        mode: "vector",
+        scriptPath: "./assets/avatar-pack.js",
+        styleId: "open-peeps",
+      };
+      writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+
+      const globalPath = join(tmpDir, "chunks/global.json");
+      const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as Record<string, unknown>;
+      globalChunk.avatar = {
+        defaultMood: "neutral",
+        moodRules: [
+          {
+            mood: "happy",
+            priority: 10,
+            condition: { op: "cmp", target: "stat", id: "health", cmp: "gte", value: 50 },
+          },
+        ],
+      };
+      writeFileSync(globalPath, JSON.stringify(globalChunk, null, 2), "utf8");
+
+      const result = await runPlaywrightSmoke({
+        distDir: tmpDir,
+        locales: ["en"],
+        viewports: [{ width: 360, height: 640 }],
+      });
+      expect(result.passed).toBe(true);
       expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });

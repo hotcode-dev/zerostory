@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  AvatarAssetManifestSchema,
+  AvatarConfigSchema,
+  GlobalAvatarConfigSchema,
+} from "./avatar.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
 import { SceneArtConfigSchema } from "./scene.ts";
 
@@ -78,6 +83,7 @@ export const GlobalChunkSchema = z.object({
   archetypes: z.array(ArchetypeRuleSchema),
   globalStorylets: z.array(StoryletSchema),
   palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
+  avatar: GlobalAvatarConfigSchema.optional(),
 });
 export type GlobalChunk = z.infer<typeof GlobalChunkSchema>;
 
@@ -113,6 +119,7 @@ export const WorldManifestSchema = z.object({
   allowFreeText: z.boolean(),
   chunks: z.record(z.string(), ChunkManifestEntrySchema),
   assets: z.record(z.string(), AssetManifestEntrySchema),
+  avatarAsset: AvatarAssetManifestSchema.optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifestSchema>;
 
@@ -148,6 +155,7 @@ export const WorldRecipeSchema = z.object({
     .default({ min: 0.35, max: 0.6 }),
   maxEndingShare: z.number().min(0).max(1).default(0.3),
   sceneArt: SceneArtConfigSchema.optional(),
+  avatar: AvatarConfigSchema.optional(),
 });
 export type WorldRecipe = z.infer<typeof WorldRecipeSchema>;
 

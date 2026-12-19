@@ -630,6 +630,42 @@ export function validateWorldStatic(
     }
   }
 
+  // 3b. Validate optional avatar.moodRules predicates
+  if (bundle.globalChunk.avatar) {
+    for (let i = 0; i < bundle.globalChunk.avatar.moodRules.length; i++) {
+      const rule = bundle.globalChunk.avatar.moodRules[i];
+      if (!rule) continue;
+      const refs = collectPredicateRefs(rule.condition);
+      const consumerLabel = `avatar.moodRules[${i}]`;
+      for (const s of refs.stats) {
+        if (!statIds.has(s)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_STAT",
+            message: `Avatar mood rule #${i} ("${rule.mood}") references unknown stat "${s}".`,
+          });
+        }
+      }
+      for (const a of refs.axes) {
+        if (!axisIds.has(a)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_AXIS",
+            message: `Avatar mood rule #${i} ("${rule.mood}") references unknown axis "${a}".`,
+          });
+        }
+      }
+      for (const f of refs.flags) {
+        addEntry(producerConsumerMap.flags, f, "consumers", consumerLabel);
+      }
+      for (const item of refs.items) {
+        addEntry(producerConsumerMap.items, item, "consumers", consumerLabel);
+      }
+    }
+  }
+
   // 4. Detect missing flag/item producers
   for (const [flag, entry] of Object.entries(producerConsumerMap.flags)) {
     if (entry.consumers.length > 0 && entry.producers.length === 0) {
