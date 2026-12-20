@@ -7,7 +7,9 @@ import {
   StudioSettingsSchema,
   WorldRecipeSchema,
 } from "@zerostory/schema";
+import { CheckpointStore } from "./checkpoint-store.ts";
 import { readZerostoryEnv } from "./env-store.ts";
+import { planImpact } from "./impact-planner.ts";
 import {
   type ForgeStage,
   type StageRunFilter,
@@ -43,6 +45,9 @@ async function main(): Promise<void> {
   let skipTranslation = false;
   let stages: ForgeStage[] | undefined;
   let listStagesFlag = false;
+  let planFlag = false;
+  let jsonOutput = false;
+  let strictFlag = false;
   let getStageArg: string | undefined;
   let setStageArg: string | undefined;
   let itemArg: string | undefined;
@@ -105,6 +110,12 @@ async function main(): Promise<void> {
       stages = parsed;
     } else if (arg === "--list-stages") {
       listStagesFlag = true;
+    } else if (arg === "--plan" || arg === "--dry-run") {
+      planFlag = true;
+    } else if (arg === "--json") {
+      jsonOutput = true;
+    } else if (arg === "--strict") {
+      strictFlag = true;
     } else if (arg === "--get-stage" && args[i + 1]) {
       getStageArg = args[++i];
     } else if (arg === "--set-stage" && args[i + 1]) {
@@ -139,6 +150,47 @@ async function main(): Promise<void> {
 
   if (listStagesFlag) {
     console.log(JSON.stringify(listStageArtifacts(recipe.slug), null, 2));
+    return;
+  }
+
+  if (planFlag) {
+    const store = new CheckpointStore(recipe.slug);
+    const plan = planImpact(recipe, store.readSnapshot());
+    if (jsonOutput) {
+      console.log(JSON.stringify(plan, null, 2));
+    } else {
+      console.log(`[forge] Impact Plan for "${recipe.slug}"`);
+      console.log(
+        `  Stage 1: ${plan.stages.stage1.action} (est. ${plan.stages.stage1.estimatedLlmCalls} LLM calls)`,
+      );
+      console.log(
+        `  Stage 2: generate=${plan.stages.stage2.toGenerate.length}, regenerate=${plan.stages.stage2.toRegenerate.length}, preserved=${plan.stages.stage2.preserved.length}, archived=${plan.stages.stage2.archived.length}`,
+      );
+      console.log(
+        `  Stage 3: generate=${plan.stages.stage3.toGenerate.length}, regenerate=${plan.stages.stage3.toRegenerate.length}, preserved=${plan.stages.stage3.preserved.length}`,
+      );
+      for (const [loc, info] of Object.entries(plan.stages.stage5.perLocale)) {
+        console.log(
+          `  Stage 5 (${loc}): translate=${info.keysToTranslate.length} keys, preserved=${info.preservedCount}`,
+        );
+      }
+      console.log(`  Total estimated LLM calls: ${plan.totalEstimatedLlmCalls}`);
+      if (plan.hardErrors.length > 0) {
+        console.log(`  Hard errors (${plan.hardErrors.length}):`);
+        for (const err of plan.hardErrors) {
+          console.log(`    - [${err.code}] ${err.message}`);
+        }
+      }
+      if (plan.softWarnings.length > 0) {
+        console.log(`  Soft warnings (${plan.softWarnings.length}):`);
+        for (const warn of plan.softWarnings) {
+          console.log(`    - [${warn.code}] ${warn.message}`);
+        }
+      }
+    }
+    if (strictFlag && plan.hardErrors.length > 0) {
+      process.exit(1);
+    }
     return;
   }
 

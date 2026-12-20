@@ -375,7 +375,7 @@ export class ChunkLoader {
     const existing = this.localeChunks.get(lang);
     const staged = new Map<string, LocaleChunk>(existing ? existing.entries() : []);
 
-    const keysToFetch = ["global", ...new Set(loadedChunkIds)];
+    const keysToFetch = ["global", ...new Set([...loadedChunkIds, ...this.storyletChunks.keys()])];
     const missingKeys = keysToFetch.filter((key) => !staged.has(key));
 
     // Fetch all missing locale files into staged map; if any fail, currentLocale is untouched

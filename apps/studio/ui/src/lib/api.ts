@@ -25,6 +25,46 @@ export interface StageRunFilter {
   all?: boolean;
 }
 
+export interface ImpactDiagnostic {
+  code: string;
+  severity: "error" | "warning";
+  stage: string;
+  itemId?: string;
+  message: string;
+}
+
+export interface ImpactPlan {
+  hardErrors: ImpactDiagnostic[];
+  softWarnings: ImpactDiagnostic[];
+  stages: {
+    stage1: {
+      action: "skip" | "sync_metadata" | "expand_phases" | "generate_full";
+      addedPhases: number[];
+      estimatedLlmCalls: number;
+    };
+    stage2: {
+      toGenerate: string[];
+      toRegenerate: string[];
+      preserved: string[];
+      archived: string[];
+      estimatedLlmCalls: number;
+    };
+    stage3: {
+      toGenerate: string[];
+      toRegenerate: string[];
+      preserved: string[];
+      estimatedLlmCalls: number;
+    };
+    stage4: { willRun: boolean };
+    stage5: {
+      perLocale: Record<string, { keysToTranslate: string[]; preservedCount: number }>;
+      estimatedLlmCalls: number;
+    };
+    stage6: { willExport: boolean };
+  };
+  totalEstimatedLlmCalls: number;
+}
+
 export interface ForgeCheckpointProgress {
   hasCheckpoint: boolean;
   hasLatestCheckpoint: boolean;
@@ -43,6 +83,9 @@ export interface ForgeCheckpointProgress {
     stage5: StageProgressStats;
   };
   nextStage: ForgeStage;
+  hardErrors?: ImpactDiagnostic[];
+  softWarnings?: ImpactDiagnostic[];
+  impactPlan?: ImpactPlan;
 }
 
 export interface StageArtifactSummary {
@@ -174,6 +217,7 @@ export const studioApi = {
       method: "PUT",
       body: JSON.stringify(recipe),
     }),
+  getPlan: (slug: string) => apiJson<ImpactPlan>(`/api/projects/${slug}/plan`),
   getRunStatus: (slug: string) => apiJson<RunStatusResponse>(`/api/projects/${slug}/runs/status`),
   listStages: (slug: string) =>
     apiJson<{ stages: StageArtifactSummary }>(`/api/projects/${slug}/stages`),

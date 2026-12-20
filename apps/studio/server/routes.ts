@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { join, normalize, resolve } from "node:path";
 import {
   type BuiltWorldSummary,
+  CheckpointStore,
   ForgeAbortedError,
   type ForgeStage,
   type LlmCallLogEntry,
@@ -16,6 +17,7 @@ import {
   isForgeStage,
   listStageArtifacts,
   logStudioChatSession,
+  planImpact,
   readStageArtifact,
   readZerostoryEnv,
   runForgePipeline,
@@ -685,6 +687,17 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             );
           }
         }
+      }
+
+      if (subPath === "plan" && req.method === "GET") {
+        if (!existsSync(recipePath)) {
+          return Response.json({ error: "Recipe not found" }, { status: 404 });
+        }
+        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
+        const cacheRoot = join(ctx.rootDir, ".zerostory-cache");
+        const store = new CheckpointStore(slug, cacheRoot);
+        const plan = planImpact(recipe, store.readSnapshot());
+        return Response.json(plan);
       }
 
       if (subPath === "runs/status" && req.method === "GET") {

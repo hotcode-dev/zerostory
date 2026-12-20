@@ -106,12 +106,34 @@ export function startMockLlmServer(options?: MockLlmServerOptions): MockLlmServe
               reply: "Your world recipe looks balanced and ready to forge.",
             });
           }
+        } else if (sys.includes("Delta Phase Expansion")) {
+          const parsedUsr = JSON.parse(usr) as { phasesToAdd?: number[] };
+          const phasesToAdd = parsedUsr.phasesToAdd ?? [3];
+          const newOutline = phasesToAdd.map((p, idx) => ({
+            id: `s_phase_${p}_${idx + 1}`,
+            chunkId: `day-${p}`,
+            phase: p,
+            bgTag: "beach_day",
+            isBeatCheckpoint: true,
+            premise: `Expanded encounter for phase ${p}`,
+            producesFlags: [],
+            requiresFlags: [],
+          }));
+          content = JSON.stringify({
+            outline: newOutline,
+            newBgTags: [],
+            newFlags: [],
+            newItems: [],
+            newEndings: [],
+            newGlobalEn: {},
+          });
         } else if (sys.includes("Stage 1")) {
           const targetMatch = usr.match(/"targetStorylets"\s*:\s*(\d+)/);
           const outlineLen = Math.max(10, Number(targetMatch?.[1] ?? 10));
           const outline = Array.from({ length: outlineLen }, (_, idx) => ({
             id: `s${idx + 1}`,
             chunkId: idx < 5 ? "day-1" : "day-2",
+            phase: idx < 5 ? 1 : 2,
             bgTag: idx < 5 ? "beach_day" : "jungle_night",
             isBeatCheckpoint: idx === 0 || idx === 5,
             premise: PREMISES[idx] ?? `Unique island encounter ${idx + 1}`,

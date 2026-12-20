@@ -15,6 +15,15 @@ function hashSeed(input: string): number {
   return hash >>> 0 || 1;
 }
 
+export function resolveAccentHex(palette: readonly string[], accentHex?: string): string {
+  if (accentHex) {
+    const normalized = accentHex.toLowerCase();
+    const matched = palette.find((c) => c.toLowerCase() === normalized);
+    if (matched) return matched;
+  }
+  return palette[2] ?? "#F4A261";
+}
+
 function resolveSkyPalette(
   timeOfDay: SceneTimeOfDay,
   palette: readonly string[],
@@ -29,7 +38,7 @@ function resolveSkyPalette(
 } {
   const p0 = palette[0] ?? "#0B132B";
   const p1 = palette[1] ?? "#3A506B";
-  const p2 = accentHex ?? palette[2] ?? "#F4A261";
+  const p2 = resolveAccentHex(palette, accentHex);
   const p3 = palette[3] ?? "#E9C46A";
 
   switch (timeOfDay) {
@@ -174,7 +183,7 @@ export function renderProceduralVectorScene(
 ): CompiledSceneAsset {
   const rng = new SeededRNG(hashSeed(seed));
   const sky = resolveSkyPalette(spec.timeOfDay, palette, spec.accentHex);
-  const accent = spec.accentHex ?? palette[2] ?? "#F4A261";
+  const accent = resolveAccentHex(palette, spec.accentHex);
   const highlight = palette[3] ?? "#F8FAFC";
 
   const celestialX = Math.round(260 + rng.nextFloat() * 520);

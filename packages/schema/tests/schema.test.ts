@@ -279,6 +279,7 @@ describe("@zerostory/schema", () => {
         {
           id: "s1",
           chunkId: "day-1",
+          phase: 1,
           bgTag: "beach_day",
           isBeatCheckpoint: true,
           premise: "Wake up on shore",
@@ -288,6 +289,31 @@ describe("@zerostory/schema", () => {
       ],
     };
     expect(WorldBibleSchema.safeParse(bible).success).toBe(true);
+
+    // Archive, phaseOrder, archivePolicy, and OutlineItem.phase validation
+    const incrementalRecipe = WorldRecipeSchema.parse({
+      ...recipe,
+      stats: [
+        { id: "health", labelEn: "Health", initial: 100, min: 0, max: 100 },
+        { id: "morale", labelEn: "Morale", initial: 50, min: 0, max: 100, archived: true },
+      ],
+      archivedPhases: [2],
+      phaseOrder: [1, 4, 3],
+      archivePolicy: "suspend_branch",
+    });
+    expect(incrementalRecipe.archivedPhases).toEqual([2]);
+    expect(incrementalRecipe.phaseOrder).toEqual([1, 4, 3]);
+    expect(incrementalRecipe.archivePolicy).toBe("suspend_branch");
+    expect(incrementalRecipe.stats[1]?.archived).toBe(true);
+    expect(WorldRecipeSchema.safeParse({ ...recipe, archivePolicy: "invalid_mode" }).success).toBe(
+      false,
+    );
+    expect(
+      WorldBibleSchema.safeParse({
+        ...bible,
+        outline: [{ ...bible.outline[0], phase: 0 }],
+      }).success,
+    ).toBe(false);
   });
 
   test("validates Router, BridgeBrief, HarnessDiagnostic, PipelineEvent, and ProviderConfig", () => {

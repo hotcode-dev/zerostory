@@ -1,4 +1,10 @@
-import { type ChatMetrics, type LocaleStringEdit, type ProjectSummary, studioApi } from "$lib/api";
+import {
+  type ChatMetrics,
+  type ImpactPlan,
+  type LocaleStringEdit,
+  type ProjectSummary,
+  studioApi,
+} from "$lib/api";
 import type { WorldRecipe } from "@zerostory/schema";
 
 export interface ChatThreadItem {
@@ -68,11 +74,22 @@ class WorkspaceStore {
   loadedSettings = $state(false);
 
   recipeVersion = $state(0);
+  impactPlanBySlug = $state<Record<string, ImpactPlan>>({});
   chatOpen = $state(false);
   chatBySlug = $state<Record<string, ChatThreadItem[]>>(loadStoredChats());
 
   bumpRecipeVersion(): void {
     this.recipeVersion++;
+  }
+
+  async refreshPlan(slug: string): Promise<ImpactPlan | null> {
+    try {
+      const plan = await studioApi.getPlan(slug);
+      this.impactPlanBySlug = { ...this.impactPlanBySlug, [slug]: plan };
+      return plan;
+    } catch {
+      return null;
+    }
   }
 
   getChatThread(slug: string): ChatThreadItem[] {

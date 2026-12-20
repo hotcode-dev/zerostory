@@ -34,6 +34,9 @@ export interface ExportWorldInput {
   avatarsDir?: string;
   avatarPack?: LoadedAvatarPack;
   identityPool?: IdentityPool;
+  compiledGlobalChunk?: GlobalChunk;
+  compiledChunks?: Record<string, StoryletChunk>;
+  compiledChunkEntries?: ReadonlyArray<ChunkManifestEntry>;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -177,22 +180,34 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
   }
   const worldHash = hasher.digest("hex").slice(0, 12);
 
-  const initialChunkId = chunkOrder[0] as string;
   const chunkEntries: Record<string, ChunkManifestEntry> = {};
   const chunks: Record<string, StoryletChunk> = {};
+  let initialChunkId: string;
 
-  for (let i = 0; i < chunkOrder.length; i++) {
-    const chunkId = chunkOrder[i] as string;
-    const nextChunkId = chunkOrder[i + 1];
-    chunkEntries[chunkId] = {
-      chunkId,
-      loadTrigger: buildChunkTrigger(recipe.chunkStrategy, chunkId, i),
-      prefetchNext: nextChunkId ? [nextChunkId] : [],
-    };
-    chunks[chunkId] = {
-      chunkId,
-      storylets: grouped.get(chunkId) ?? [],
-    };
+  if (input.compiledChunks && input.compiledChunkEntries && input.compiledChunkEntries.length > 0) {
+    initialChunkId = input.compiledChunkEntries[0]?.chunkId ?? (chunkOrder[0] as string);
+    for (const entry of input.compiledChunkEntries) {
+      chunkEntries[entry.chunkId] = entry;
+      const chunk = input.compiledChunks[entry.chunkId];
+      if (chunk) {
+        chunks[entry.chunkId] = chunk;
+      }
+    }
+  } else {
+    initialChunkId = chunkOrder[0] as string;
+    for (let i = 0; i < chunkOrder.length; i++) {
+      const chunkId = chunkOrder[i] as string;
+      const nextChunkId = chunkOrder[i + 1];
+      chunkEntries[chunkId] = {
+        chunkId,
+        loadTrigger: buildChunkTrigger(recipe.chunkStrategy, chunkId, i),
+        prefetchNext: nextChunkId ? [nextChunkId] : [],
+      };
+      chunks[chunkId] = {
+        chunkId,
+        storylets: grouped.get(chunkId) ?? [],
+      };
+    }
   }
 
   const assets: WorldManifest["assets"] = {};
@@ -229,32 +244,55 @@ export function exportStaticWorld(input: ExportWorldInput): ExportWorldResult {
     throw new Error("WorldBible must declare at least one ending");
   }
 
-  const globalChunk: GlobalChunk = {
-    schemaVersion: SCHEMA_VERSION,
-    worldHash,
-    ticksPerPhase: recipe.ticksPerPhase,
-    maxPhase: recipe.maxPhase,
-    stats: recipe.stats.map((s) => ({
-      id: s.id,
-      labelKey: `stat.${s.id}`,
-      initial: s.initial,
-      min: s.min,
-      max: s.max,
-    })),
-    axes: recipe.axes.map((a) => ({
-      id: a.id,
-      labelKey: `axis.${a.id}`,
-      initial: a.initial,
-      min: a.min,
-      max: a.max,
-    })),
-    endings: bible.endings,
-    fallbackEndingId: fallbackEnding.id,
-    archetypes: bible.archetypes,
-    globalStorylets: [],
-    palette: [...recipe.svgPalette],
-    ...(globalAvatar ? { avatar: globalAvatar } : {}),
-  };
+  const globalChunk: GlobalChunk = input.compiledGlobalChunk
+    ? {
+        ...input.compiledGlobalChunk,
+        worldHash,
+        palette: [...recipe.svgPalette],
+        ...(globalAvatar
+          ? {
+              avatar: {
+                ...globalAvatar,
+                ...(input.compiledGlobalChunk.avatar
+                  ? {
+                      moodRules: input.compiledGlobalChunk.avatar.moodRules,
+                      ageStages: input.compiledGlobalChunk.avatar.ageStages,
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+      }
+    : {
+        schemaVersion: SCHEMA_VERSION,
+        worldHash,
+        ticksPerPhase: recipe.ticksPerPhase,
+        maxPhase: recipe.maxPhase,
+        stats: recipe.stats
+          .filter((s) => !s.archived)
+          .map((s) => ({
+            id: s.id,
+            labelKey: `stat.${s.id}`,
+            initial: s.initial,
+            min: s.min,
+            max: s.max,
+          })),
+        axes: recipe.axes
+          .filter((a) => !a.archived)
+          .map((a) => ({
+            id: a.id,
+            labelKey: `axis.${a.id}`,
+            initial: a.initial,
+            min: a.min,
+            max: a.max,
+          })),
+        endings: bible.endings,
+        fallbackEndingId: fallbackEnding.id,
+        archetypes: bible.archetypes,
+        globalStorylets: [],
+        palette: [...recipe.svgPalette],
+        ...(globalAvatar ? { avatar: globalAvatar } : {}),
+      };
 
   // Write static bundle atomically to distDir
   rmSync(distDir, { recursive: true, force: true });

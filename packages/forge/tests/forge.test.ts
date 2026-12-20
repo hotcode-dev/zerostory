@@ -20,23 +20,25 @@ import {
   MAX_IDENTITY_POOL_GZIP_BYTES,
   PROMPT_VERSION,
   compileIdentityPool,
-  computeStage1Hash,
-  computeStage2Hash,
-  computeStage3Hash,
-  computeStage5Hash,
+  computeStage1EffectiveHash,
+  computeStage2EffectiveHash,
+  computeStage3EffectiveHash,
+  computeStage5KeyHash,
   exportStaticWorld,
   inspectForgeProgress,
   listStageArtifacts,
   loadLocalAvatarPack,
   loadLocalScenePack,
   logStudioChatSession,
-  mergePreservedStage1Bible,
+  planImpact,
   readStageArtifact,
   renderProceduralVectorScene,
   runForgePipeline,
   sanitizeSvg,
   translateLocaleChunk,
   validateStage1BgTags,
+  validateStage1EndingComplexity,
+  validateStage1LocaleKeys,
   validateStoryletLocaleKeys,
   writeStageArtifact,
 } from "../src/index.ts";
@@ -137,7 +139,7 @@ describe("@zerostory/forge", () => {
     expect(empty.ok).toBe(false);
   });
 
-  test("4-stage checkpoint keys isolate unrelated recipe/bible mutations", () => {
+  test("4-stage effective hashes isolate unrelated recipe/bible mutations", () => {
     const recipeA = makeTestRecipe();
     const recipeB = {
       ...recipeA,
@@ -145,57 +147,48 @@ describe("@zerostory/forge", () => {
       thExemplars: ["ตัวอย่างใหม่"],
       sceneArt: { packPath: "packs/custom" },
     };
-    // Stage 1 hash ignores svgPalette, thExemplars, and sceneArt
-    expect(computeStage1Hash(recipeA, PROMPT_VERSION, "m1")).toBe(
-      computeStage1Hash(recipeB, PROMPT_VERSION, "m1"),
-    );
+    // Stage 1 effective hash ignores svgPalette, thExemplars, and sceneArt
+    expect(computeStage1EffectiveHash(recipeA)).toBe(computeStage1EffectiveHash(recipeB));
 
-    const bibleA = {
-      stats: ["health"],
-      axes: ["cautious_bold"],
-      flags: ["f1"],
-      items: ["i1"],
-      phases: [1],
-      bgTags: [{ id: "beach_day", brief: "Brief A" }],
-      endings: [],
-      archetypes: [],
-      outline: [],
-    };
-    const bibleB = {
-      ...bibleA,
-      bgTags: [{ id: "beach_day", brief: "Brief B changed!" }],
-    };
-    const item = {
+    const itemA = {
       id: "s1",
       chunkId: "day-1",
+      phase: 1,
       bgTag: "beach_day",
       isBeatCheckpoint: true,
       premise: "Wake up",
       producesFlags: [],
       requiresFlags: [],
     };
-    // Stage 2 hash ignores visual brief changes when bgTag IDs stay identical
-    expect(computeStage2Hash(bibleA, item, recipeA.enExemplars, PROMPT_VERSION, "m1")).toBe(
-      computeStage2Hash(bibleB, item, recipeA.enExemplars, PROMPT_VERSION, "m1"),
+    const itemB = { ...itemA, premise: "Different premise" };
+    // Stage 2 effective hash depends only on the outline item itself
+    expect(computeStage2EffectiveHash(itemA)).not.toBe(computeStage2EffectiveHash(itemB));
+
+    // Stage 3 effective hash changes when svgBrief changes (ignores svgPalette)
+    expect(computeStage3EffectiveHash({ id: "beach_day", brief: "A" })).not.toBe(
+      computeStage3EffectiveHash({ id: "beach_day", brief: "B" }),
     );
-    // Stage 3 hash DOES change when svgBrief changes
-    expect(
-      computeStage3Hash({ id: "beach_day", brief: "A" }, recipeA.svgPalette, PROMPT_VERSION, "m1"),
-    ).not.toBe(
-      computeStage3Hash({ id: "beach_day", brief: "B" }, recipeA.svgPalette, PROMPT_VERSION, "m1"),
-    );
-    // Stage 5 hash changes when thExemplars change
-    expect(computeStage5Hash({ a: "hello" }, recipeA.thExemplars, PROMPT_VERSION, "m1")).not.toBe(
-      computeStage5Hash({ a: "hello" }, recipeB.thExemplars, PROMPT_VERSION, "m1"),
-    );
+    // Stage 5 key hash depends only on the individual English string
+    expect(computeStage5KeyHash("hello")).toBe(computeStage5KeyHash("hello"));
+    expect(computeStage5KeyHash("hello")).not.toBe(computeStage5KeyHash("world"));
 
     const tmpCache = mkdtempSync(join(tmpdir(), "zerostory-ckpt-"));
     try {
       const store = new CheckpointStore("demo", tmpCache);
-      store.write("stage1", "abc", { ok: true });
-      expect(store.read<{ ok: boolean }>("stage1", "abc")).toEqual({ ok: true });
+      store.writeStage3(
+        "beach_day",
+        {
+          biome: "coast",
+          timeOfDay: "day",
+          weather: "clear",
+          lighting: "warm",
+          motif: "none",
+        },
+        "abc",
+      );
+      expect(store.readStage3("beach_day")?.biome).toBe("coast");
       store.clean();
-      expect(store.read("stage1", "abc")).toBeNull();
+      expect(store.readStage3("beach_day")).toBeNull();
     } finally {
       rmSync(tmpCache, { recursive: true, force: true });
     }
@@ -703,10 +696,10 @@ describe("@zerostory/forge", () => {
     };
 
     try {
-      // Stage 1 hash stability
-      const hBase = computeStage1Hash(baseRecipe, PROMPT_VERSION, "mock-model");
-      const hVec = computeStage1Hash(vectorRecipe, PROMPT_VERSION, "mock-model");
-      const hPack = computeStage1Hash(packRecipe, PROMPT_VERSION, "mock-model");
+      // Stage 1 effective hash stability
+      const hBase = computeStage1EffectiveHash(baseRecipe);
+      const hVec = computeStage1EffectiveHash(vectorRecipe);
+      const hPack = computeStage1EffectiveHash(packRecipe);
       expect(hBase).toBe(hVec);
       expect(hBase).toBe(hPack);
 
@@ -885,14 +878,13 @@ describe("@zerostory/forge", () => {
     expect(uniformPool.countries.map((c) => c.code)).toEqual(["TH", "JP", "US"]);
     expect(uniformPool.countries.every((c) => c.weight === 1)).toBe(true);
 
-    // Stage 1 hash is invariant to recipe.identity
-    const s1Base = computeStage1Hash(baseRecipe, PROMPT_VERSION, "m");
-    const s1Id = computeStage1Hash(identityRecipe, PROMPT_VERSION, "m");
-    const s1Prose = computeStage1Hash(uniformRecipe, PROMPT_VERSION, "m");
+    // Stage 1 effective hash is invariant to recipe.identity
+    const s1Base = computeStage1EffectiveHash(baseRecipe);
+    const s1Id = computeStage1EffectiveHash(identityRecipe);
+    const s1Prose = computeStage1EffectiveHash(uniformRecipe);
     expect(s1Id).toBe(s1Base);
     expect(s1Prose).toBe(s1Base);
 
-    // Stage 2 & Stage 5 hashes change only when enableProseTokens === true
     const dummyBible = {
       stats: ["health"],
       axes: [],
@@ -914,26 +906,6 @@ describe("@zerostory/forge", () => {
       archetypes: [],
       outline: [],
     };
-    const dummyOutline = {
-      id: "s1",
-      chunkId: "phase_1",
-      bgTag: "dock",
-      isBeatCheckpoint: false,
-      premise: "p",
-      producesFlags: [],
-      requiresFlags: [],
-    };
-    const s2Default = computeStage2Hash(dummyBible, dummyOutline, ["ex"], PROMPT_VERSION, "m");
-    const s2False = computeStage2Hash(dummyBible, dummyOutline, ["ex"], PROMPT_VERSION, "m", false);
-    const s2True = computeStage2Hash(dummyBible, dummyOutline, ["ex"], PROMPT_VERSION, "m", true);
-    expect(s2False).toBe(s2Default);
-    expect(s2True).not.toBe(s2Default);
-
-    const s5Default = computeStage5Hash({ "s1.body": "Hi" }, ["ex"], PROMPT_VERSION, "m");
-    const s5False = computeStage5Hash({ "s1.body": "Hi" }, ["ex"], PROMPT_VERSION, "m", false);
-    const s5True = computeStage5Hash({ "s1.body": "Hi" }, ["ex"], PROMPT_VERSION, "m", true);
-    expect(s5False).toBe(s5Default);
-    expect(s5True).not.toBe(s5Default);
 
     // Static export writes dist/assets/identity-pool.json and updates worldHash
     const tmpRoot = mkdtempSync(join(tmpdir(), "zs-identity-export-"));
@@ -1392,7 +1364,7 @@ describe("@zerostory/forge", () => {
     }
   });
 
-  test("computeStage1Hash ignores non-structural recipe edits and supports selective stages + stage artifact edits", async () => {
+  test("computeStage1EffectiveHash ignores non-structural recipe edits and supports selective stages + stage artifact edits", async () => {
     const base = makeTestRecipe();
     const tweaked: WorldRecipe = {
       ...base,
@@ -1406,9 +1378,7 @@ describe("@zerostory/forge", () => {
       stats: base.stats.map((s) => ({ ...s, labelEn: `${s.labelEn} (Renamed)` })),
       axes: base.axes.map((a) => ({ ...a, labelEn: `${a.labelEn} (Renamed)` })),
     };
-    expect(computeStage1Hash(base, PROMPT_VERSION, "m1")).toBe(
-      computeStage1Hash(tweaked, PROMPT_VERSION, "m1"),
-    );
+    expect(computeStage1EffectiveHash(base)).toBe(computeStage1EffectiveHash(tweaked));
 
     const tmpRoot = mkdtempSync(join(tmpdir(), "zerostory-selective-"));
     try {
@@ -1526,25 +1496,58 @@ describe("@zerostory/forge", () => {
       });
       expect(mockServer.requests.length).toBe(reqsBeforeIncUnchanged);
 
-      // 5. Inspect changed stats & verify { missing: true } skips changed items while { changed: true } runs them
-      const changedRecipe = {
+      // 5. Inspect changed stats: enExemplars edit causes 0 invalidations; editing 1 outline item marks only that 1 item changed
+      const exemplarOnlyRecipe = {
         ...base,
-        enExemplars: ["A fresh voice exemplar that changes stage2 hashes."],
+        enExemplars: ["A fresh voice exemplar that does NOT invalidate existing stage2 items."],
       };
-      const changedProgress = inspectForgeProgress({
-        recipe: changedRecipe,
+      const exemplarProgress = inspectForgeProgress({
+        recipe: exemplarOnlyRecipe,
         modelId: provider.model,
         cacheRoot,
         worldDir,
       });
-      expect(changedProgress.stageStats.stage2.changed).toBe(summary.stage2.items.length - 1);
-      expect(changedProgress.stageStats.stage2.done).toBe(1); // manual override preserved
+      expect(exemplarProgress.stageStats.stage2.changed).toBe(0);
+      expect(exemplarProgress.stageStats.stage2.done).toBe(summary.stage2.items.length);
+
+      // Edit one non-overridden outline item in Stage 1 to trigger a targeted 1-item Stage 2 change
+      const secondStoryletId = summary.stage2.items[1] as string;
+      const loadedS1 = readStageArtifact(base.slug, "stage1", undefined, cacheRoot);
+      expect(loadedS1).not.toBeNull();
+      const s1Data = loadedS1?.data as {
+        bible: { outline: Array<{ id: string; premise: string }> };
+        globalEn: Record<string, string>;
+      };
+      writeStageArtifact(
+        base.slug,
+        "stage1",
+        {
+          ...s1Data,
+          bible: {
+            ...s1Data.bible,
+            outline: s1Data.bible.outline.map((o) =>
+              o.id === secondStoryletId ? { ...o, premise: `${o.premise} (revised)` } : o,
+            ),
+          },
+        },
+        undefined,
+        cacheRoot,
+      );
+
+      const changedProgress = inspectForgeProgress({
+        recipe: base,
+        modelId: provider.model,
+        cacheRoot,
+        worldDir,
+      });
+      expect(changedProgress.stageStats.stage2.changed).toBe(1);
+      expect(changedProgress.stageStats.stage2.done).toBe(summary.stage2.items.length - 1);
       expect(changedProgress.stageStats.stage2.missing).toBe(0);
       expect(changedProgress.stageStats.stage2.error).toBe(0);
 
       const reqsBeforeMissingOnly = mockServer.requests.length;
       await runForgePipeline({
-        recipe: changedRecipe,
+        recipe: base,
         provider,
         worldDir,
         cacheRoot,
@@ -1558,7 +1561,7 @@ describe("@zerostory/forge", () => {
 
       const reqsBeforeChangedOnly = mockServer.requests.length;
       await runForgePipeline({
-        recipe: changedRecipe,
+        recipe: base,
         provider,
         worldDir,
         cacheRoot,
@@ -1569,14 +1572,13 @@ describe("@zerostory/forge", () => {
         stageRunFilter: { changed: true },
       });
       const incChangedCalls = mockServer.requests.length - reqsBeforeChangedOnly;
-      expect(incChangedCalls).toBe(summary.stage2.items.length - 1);
+      expect(incChangedCalls).toBe(1);
 
       // 6. Error tracking: record an error on one storylet, verify error count and { error: true } runs only that 1 item
-      const secondStoryletId = summary.stage2.items[1] as string;
       const store = new CheckpointStore(base.slug, cacheRoot);
       store.recordError("stage2", "Simulated validation failure", secondStoryletId);
       const errorProgress = inspectForgeProgress({
-        recipe: changedRecipe,
+        recipe: base,
         modelId: provider.model,
         cacheRoot,
         worldDir,
@@ -1585,7 +1587,7 @@ describe("@zerostory/forge", () => {
 
       const reqsBeforeErrorOnly = mockServer.requests.length;
       await runForgePipeline({
-        recipe: changedRecipe,
+        recipe: base,
         provider,
         worldDir,
         cacheRoot,
@@ -1597,7 +1599,7 @@ describe("@zerostory/forge", () => {
       });
       expect(mockServer.requests.length - reqsBeforeErrorOnly).toBe(1);
       const afterErrorProgress = inspectForgeProgress({
-        recipe: changedRecipe,
+        recipe: base,
         modelId: provider.model,
         cacheRoot,
         worldDir,
@@ -1658,21 +1660,20 @@ describe("@zerostory/forge", () => {
       expect(initialProgress.stageStats.stage2.done).toBe(10);
       expect(initialProgress.stageStats.stage3.done).toBe(2);
 
-      // 2. Edit structural recipe fields (targetStorylets 10 -> 12 and themePrompt)
+      // 2. Increment maxPhase (2 -> 3) and insert Phase 3 between Phase 1 and Phase 2 via phaseOrder
       const expandedRecipe: WorldRecipe = {
         ...base,
-        targetStorylets: 12,
-        themePrompt: `${base.themePrompt} Add two new cliffside encounters.`,
+        maxPhase: 3,
+        phaseOrder: [1, 3, 2],
       };
-      const beforeS1Progress = inspectForgeProgress({
-        recipe: expandedRecipe,
-        modelId: provider.model,
-        cacheRoot,
-        worldDir,
-      });
-      expect(beforeS1Progress.stageStats.stage1.changed).toBe(1);
+      const beforeS1Plan = planImpact(
+        expandedRecipe,
+        new CheckpointStore(base.slug, cacheRoot).readSnapshot(),
+      );
+      expect(beforeS1Plan.stages.stage1.action).toBe("expand_phases");
+      expect(beforeS1Plan.stages.stage1.addedPhases).toEqual([3]);
 
-      // 3. Re-run ONLY Stage 1 with { changed: true }
+      // 3. Re-run Stage 1 (delta phase expansion)
       const reqsBeforeS1 = mockServer.requests.length;
       await runForgePipeline({
         recipe: expandedRecipe,
@@ -1683,20 +1684,16 @@ describe("@zerostory/forge", () => {
         shellDir: DIST_SHELL_DIR,
         skipPlaywright: true,
         stages: ["stage1"],
-        stageRunFilter: { changed: true },
       });
 
-      // Verify the Stage 1 prompt carried incremental preservation context
+      // Verify delta phase expansion prompt was sent (1 LLM call)
+      expect(mockServer.requests.length - reqsBeforeS1).toBe(1);
       const s1Req = mockServer.requests[reqsBeforeS1];
-      expect(JSON.stringify(s1Req?.body.response_format)).not.toContain('"propertyNames"');
       const s1Messages = (s1Req?.body.messages as Array<{ role: string; content: string }>) ?? [];
-      expect(s1Messages[0]?.content).toContain("INCREMENTAL PRESERVATION MODE");
-      expect(s1Messages[1]?.content).toContain('"preservation"');
-      expect(s1Messages[1]?.content).toContain('"lockedOutlineItems"');
-      expect(s1Messages[1]?.content).toContain('"beach_day"');
-      expect(s1Messages[1]?.content).toContain('"jungle_night"');
+      expect(s1Messages[0]?.content).toContain("Delta Phase Expansion");
+      expect(s1Messages[1]?.content).toContain('"phaseOrderContext"');
 
-      // Existing 10 Stage 2 storylets stay done; only the 2 new outline items are missing; Stage 3 stays done
+      // Existing 10 Stage 2 storylets stay done; only the 1 new phase-3 outline item is missing; Stage 3 stays done
       const afterS1Progress = inspectForgeProgress({
         recipe: expandedRecipe,
         modelId: provider.model,
@@ -1704,14 +1701,13 @@ describe("@zerostory/forge", () => {
         worldDir,
       });
       expect(afterS1Progress.stageStats.stage1.done).toBe(1);
-      expect(afterS1Progress.stageStats.stage1.changed).toBe(0);
-      expect(afterS1Progress.stageStats.stage2.total).toBe(12);
+      expect(afterS1Progress.stageStats.stage2.total).toBe(11);
       expect(afterS1Progress.stageStats.stage2.done).toBe(10);
-      expect(afterS1Progress.stageStats.stage2.missing).toBe(2);
+      expect(afterS1Progress.stageStats.stage2.missing).toBe(1);
       expect(afterS1Progress.stageStats.stage2.changed).toBe(0);
       expect(afterS1Progress.stageStats.stage3.done).toBe(2);
 
-      // 4. Running Stage 2 with { missing: true } generates ONLY the 2 new storylets
+      // 4. Running Stage 2 with { missing: true } generates ONLY the 1 new storylet
       const reqsBeforeS2Missing = mockServer.requests.length;
       await runForgePipeline({
         recipe: expandedRecipe,
@@ -1724,81 +1720,23 @@ describe("@zerostory/forge", () => {
         stages: ["stage2"],
         stageRunFilter: { missing: true },
       });
-      expect(mockServer.requests.length - reqsBeforeS2Missing).toBe(2);
+      expect(mockServer.requests.length - reqsBeforeS2Missing).toBe(1);
 
-      // 5. Unit-verify mergePreservedStage1Bible restores locked items/vocab even if LLM drops them
-      const merged = mergePreservedStage1Bible(
-        {
-          stats: ["health", "hydration"],
-          axes: ["cautious_bold"],
-          flags: ["new_flag"],
-          items: ["new_item"],
-          phases: [1, 2],
-          bgTags: [{ id: "cliff_dusk", brief: "Red cliff at dusk" }],
-          endings: [],
-          archetypes: [],
-          outline: [
-            {
-              id: "s_new_1",
-              chunkId: "day-2",
-              bgTag: "cliff_dusk",
-              isBeatCheckpoint: false,
-              premise: "New cliff scene",
-              producesFlags: ["new_flag"],
-              requiresFlags: [],
-            },
-          ],
-        },
-        {
-          lockedOutlineItems: [
-            {
-              id: "s_locked_1",
-              chunkId: "day-1",
-              bgTag: "beach_day",
-              isBeatCheckpoint: true,
-              premise: "Original beach scene",
-              producesFlags: ["signal_lit"],
-              requiresFlags: [],
-            },
-          ],
-          lockedFlags: ["signal_lit"],
-          lockedItems: ["flare_gun"],
-          lockedBgTags: [{ id: "beach_day", brief: "Sunny deserted beach" }],
-        },
-      );
-      expect(merged.flags).toEqual(expect.arrayContaining(["new_flag", "signal_lit"]));
-      expect(merged.items).toEqual(expect.arrayContaining(["new_item", "flare_gun"]));
-      expect(merged.bgTags.map((b) => b.id)).toEqual(
-        expect.arrayContaining(["cliff_dusk", "beach_day"]),
-      );
-      expect(merged.outline.map((o) => o.id)).toEqual(["s_locked_1", "s_new_1"]);
-
-      // 6. If enExemplars ALSO changed when Stage 1 re-runs, Stage 2 items stay `changed` (not falsely marked `done`)
-      const exemplarsAndPromptChanged: WorldRecipe = {
+      // 5. Editing enExemplars or themePrompt never auto-invalidates existing Stage 2 storylets
+      const exemplarsChanged: WorldRecipe = {
         ...expandedRecipe,
         themePrompt: `${expandedRecipe.themePrompt} Shift voice.`,
         enExemplars: ["A completely new voice exemplar."],
       };
-      await runForgePipeline({
-        recipe: exemplarsAndPromptChanged,
-        provider,
-        worldDir,
-        cacheRoot,
-        logsRoot: false,
-        shellDir: DIST_SHELL_DIR,
-        skipPlaywright: true,
-        stages: ["stage1"],
-        stageRunFilter: { changed: true },
-      });
       const afterExemplarProgress = inspectForgeProgress({
-        recipe: exemplarsAndPromptChanged,
+        recipe: exemplarsChanged,
         modelId: provider.model,
         cacheRoot,
         worldDir,
       });
       expect(afterExemplarProgress.stageStats.stage1.done).toBe(1);
-      expect(afterExemplarProgress.stageStats.stage2.changed).toBe(12);
-      expect(afterExemplarProgress.stageStats.stage2.done).toBe(0);
+      expect(afterExemplarProgress.stageStats.stage2.changed).toBe(0);
+      expect(afterExemplarProgress.stageStats.stage2.done).toBe(11);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
@@ -1828,6 +1766,7 @@ describe("@zerostory/forge", () => {
         {
           id: "s1",
           chunkId: "night_1",
+          phase: 1,
           bgTag: "missing_bg",
           isBeatCheckpoint: false,
           premise: "Test",
@@ -1839,6 +1778,74 @@ describe("@zerostory/forge", () => {
     expect(bgTagErrors.length).toBe(2);
     expect(bgTagErrors[0]).toContain("hallway_dark");
     expect(bgTagErrors[1]).toContain("missing_bg");
+
+    const s1LocaleErrors = validateStage1LocaleKeys(
+      {
+        stats: ["health"],
+        axes: [],
+        flags: [],
+        items: [],
+        phases: [1],
+        bgTags: [{ id: "beach_day", brief: "Sunny beach" }],
+        endings: [
+          {
+            id: "ending_fallen",
+            priority: 100,
+            category: "death",
+            trigger: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: 0 },
+            titleKey: "ending.fallen.title",
+            epilogueKey: "ending.fallen.epilogue",
+            bgTag: "beach_day",
+          },
+        ],
+        archetypes: [
+          {
+            id: "arch_survivor",
+            titleKey: "arch.survivor",
+            priority: 1,
+            condition: { op: "cmp", target: "stat", id: "health", cmp: "gt", value: 0 },
+          },
+        ],
+        outline: [],
+      },
+      { "ending.fallen.title": "Fallen" },
+    );
+    expect(s1LocaleErrors.length).toBe(2);
+    expect(s1LocaleErrors[0]).toContain("ending.fallen.epilogue");
+    expect(s1LocaleErrors[1]).toContain("arch.survivor");
+
+    // Ending trigger complexity guard scales with world length (2*4=8 ticks -> max 2 required flags/items)
+    const overConstrainedEnding = {
+      id: "end_win",
+      priority: 1,
+      category: "rescue" as const,
+      trigger: {
+        op: "and" as const,
+        predicates: [
+          { op: "has_item" as const, item: "keys" },
+          { op: "has_flag" as const, flag: "f1" },
+          { op: "has_flag" as const, flag: "f2" },
+          { op: "has_flag" as const, flag: "f3" },
+        ],
+      },
+      titleKey: "end.win.title",
+      epilogueKey: "end.win.epilogue",
+      bgTag: "beach_day",
+    };
+    expect(
+      validateStage1EndingComplexity([overConstrainedEnding], { maxPhase: 2, ticksPerPhase: 4 })
+        .length,
+    ).toBe(1);
+    // Secret endings and longer worlds (20 ticks -> max 5) are allowed
+    expect(
+      validateStage1EndingComplexity([{ ...overConstrainedEnding, secret: true }], {
+        maxPhase: 2,
+        ticksPerPhase: 4,
+      }),
+    ).toEqual([]);
+    expect(
+      validateStage1EndingComplexity([overConstrainedEnding], { maxPhase: 5, ticksPerPhase: 4 }),
+    ).toEqual([]);
 
     const localeDiags = validateStoryletLocaleKeys(
       {

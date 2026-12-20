@@ -9,29 +9,15 @@ import type { ChatMessage } from "./llm-client.ts";
 
 export const PROMPT_VERSION = "v1";
 
-export interface Stage1PreservationContext {
-  lockedOutlineItems: OutlineItem[];
-  lockedFlags: string[];
-  lockedItems: string[];
-  lockedBgTags: BgTagBrief[];
-  existingEndings?: WorldBible["endings"];
-  existingArchetypes?: WorldBible["archetypes"];
+export interface PhaseOrderContext {
+  phaseOrder: number[];
+  archivedPhases: number[];
 }
 
-export function buildStage1Messages(
-  recipe: WorldRecipe,
-  preservation?: Stage1PreservationContext,
-): ChatMessage[] {
-  const hasLockedStorylets = Boolean(preservation && preservation.lockedOutlineItems.length > 0);
+export function buildStage1Messages(recipe: WorldRecipe): ChatMessage[] {
   const systemParts = [
-    "You are ZeroStory Forge Stage 1. Design a complete, coherent Quality-Based Narrative (QBN) WorldBible JSON with stats, axes, flags, items, phases, bgTags, endings, archetypes, and a storylet outline. Every ending trigger must use only declared stats, axes, flags, and items, with numeric thresholds inside stat/axis bounds and zero duplicate triggers. For multi-phase worlds (maxPhase >= 2), include at least one reflective phase-transition storylet with isBeatCheckpoint: true and repeatable: false per phase boundary that records a milestone (add_milestone).",
+    'You are ZeroStory Forge Stage 1. Design a complete, coherent Quality-Based Narrative (QBN) WorldBible JSON with stats, axes, flags, items, phases, bgTags, endings, archetypes, and a storylet outline. Every outline item MUST include a canonical integer phase in 1..maxPhase matching its narrative phase. Every ending trigger must use only declared stats, axes, flags, and items, with numeric thresholds inside stat/axis bounds and zero duplicate triggers. Keep non-secret rescue/win ending triggers achievable (1-2 conditions or an "or" of simple paths, NOT 4+ required flags/items in a single "and"). In globalEn, you MUST include a non-empty English string for EVERY ending.titleKey, ending.epilogueKey, and archetype.titleKey (e.g. "ending.rescue.title": "Dawn Escape", "ending.rescue.epilogue": "You break free at first light."). For multi-phase worlds (maxPhase >= 2), include at least one reflective phase-transition storylet with isBeatCheckpoint: true and repeatable: false per phase boundary that records a milestone (add_milestone).',
   ];
-
-  if (hasLockedStorylets) {
-    systemParts.push(
-      "INCREMENTAL PRESERVATION MODE: Existing Stage 2 storylets are already generated and cached. You MUST preserve every item in preservation.lockedOutlineItems with its exact id, chunkId, bgTag, and isBeatCheckpoint (do not delete or rename them), and keep all preservation.lockedFlags, preservation.lockedItems, and preservation.lockedBgTags declared in bible.flags, bible.items, and bible.bgTags. Build on top of them by adding new outline items, flags, items, or bgTags and updating endings/archetypes/globalEn as needed to satisfy the updated recipe.",
-    );
-  }
 
   const userPayload: Record<string, unknown> = {
     title: recipe.title,
@@ -41,23 +27,10 @@ export function buildStage1Messages(
     maxPhase: recipe.maxPhase,
     targetStorylets: recipe.targetStorylets,
     targetEndings: recipe.targetEndings,
-    stats: recipe.stats,
-    axes: recipe.axes,
+    stats: recipe.stats.filter((s) => !s.archived),
+    axes: recipe.axes.filter((a) => !a.archived),
     enExemplars: recipe.enExemplars,
   };
-
-  if (hasLockedStorylets && preservation) {
-    userPayload.preservation = {
-      lockedOutlineItems: preservation.lockedOutlineItems,
-      lockedFlags: preservation.lockedFlags,
-      lockedItems: preservation.lockedItems,
-      lockedBgTags: preservation.lockedBgTags,
-      ...(preservation.existingEndings ? { existingEndings: preservation.existingEndings } : {}),
-      ...(preservation.existingArchetypes
-        ? { existingArchetypes: preservation.existingArchetypes }
-        : {}),
-    };
-  }
 
   return [
     {
@@ -68,6 +41,63 @@ export function buildStage1Messages(
       role: "user",
       content: JSON.stringify(userPayload, null, 2),
     },
+  ];
+}
+
+export function buildStage1PhaseExpansionMessages(
+  recipe: WorldRecipe,
+  existingBible: WorldBible,
+  phasesToAdd: ReadonlyArray<number>,
+  phaseOrderContext?: PhaseOrderContext,
+): ChatMessage[] {
+  const existingPhaseCount = Math.max(1, existingBible.phases.length);
+  const perPhaseStorylets = Math.max(
+    1,
+    Math.round(recipe.targetStorylets / Math.max(1, recipe.maxPhase)),
+  );
+  const targetNewStorylets = Math.max(phasesToAdd.length, perPhaseStorylets * phasesToAdd.length);
+
+  const systemContent = [
+    "You are ZeroStory Forge Stage 1 (Delta Phase Expansion).",
+    `Generate ONLY new outline items for the added canonical phase(s): [${phasesToAdd.join(", ")}].`,
+    "Rules:",
+    "1. Do NOT re-emit or modify existing outline items, existing endings, or archetypes.",
+    "2. Every new outline item MUST have a unique id not present in existingOutlineIds, and its phase MUST be one of phasesToAdd.",
+    "3. You may optionally declare newBgTags, newFlags, newItems, and additive newEndings (with unique ids and matching newGlobalEn entries).",
+    "4. If phaseOrderContext places a new phase between existing phases, bridge the narrative cleanly between its preceding and following phases.",
+  ].join("\n");
+
+  const userPayload = {
+    title: recipe.title,
+    themePrompt: recipe.themePrompt,
+    chunkStrategy: recipe.chunkStrategy,
+    phasesToAdd,
+    targetNewStorylets,
+    existingPhaseCount,
+    ...(phaseOrderContext ? { phaseOrderContext } : {}),
+    existingBibleSummary: {
+      stats: existingBible.stats,
+      axes: existingBible.axes,
+      flags: existingBible.flags,
+      items: existingBible.items,
+      phases: existingBible.phases,
+      bgTagIds: existingBible.bgTags.map((b) => b.id),
+      existingOutlineIds: existingBible.outline.map((o) => o.id),
+      existingEndingIds: existingBible.endings.map((e) => e.id),
+      outlineByPhase: existingBible.outline.map((o) => ({
+        id: o.id,
+        phase: o.phase,
+        chunkId: o.chunkId,
+        premise: o.premise,
+        producesFlags: o.producesFlags,
+      })),
+    },
+    enExemplars: recipe.enExemplars,
+  };
+
+  return [
+    { role: "system", content: systemContent },
+    { role: "user", content: JSON.stringify(userPayload, null, 2) },
   ];
 }
 
@@ -92,12 +122,13 @@ export function buildStage2Prefix(
   const rules = [
     "You are ZeroStory Forge Stage 2. Expand a single QBN storylet and its English locale strings.",
     "Rules:",
-    "1. Use ONLY stats, axes, flags, items, and bgTagIds declared in WORLD_BIBLE.",
-    '2. At least one action MUST omit the "condition" field completely (an unconditional fallback choice; do NOT put a condition on every action).',
+    "1. Use ONLY stats, axes, flags, items, and bgTagIds declared in WORLD_BIBLE. Never invent new items, flags, stats, axes, or bgTags.",
+    '2. At least one action MUST be unconditional (omit "condition" or set "condition": null). Do NOT put a condition on every action.',
     "3. Keep titles <= 60 chars, bodies <= 320 chars, button labels <= 48 chars.",
     "4. Match the voice and pacing of EN_EXEMPLARS.",
     "5. Include meaningful stat_delta (and axis_delta when relevant) trade-offs across actions — including real risk/damage (e.g. -15 to -35 on 0-100 stats) on risky choices so failure/death endings are genuinely reachable, alongside safer or recovery choices.",
-    '6. Every titleKey, bodyKey, action labelKey, action outcomeTextKey, and add_milestone milestoneKey MUST exist in enStrings (never prefix keys with "en.").',
+    '6. Every titleKey, bodyKey, action labelKey, action outcomeTextKey, and add_milestone milestoneKey MUST have a non-empty string in enStrings (never prefix keys with "en.").',
+    'Example shape: {"storylet":{"id":"s1","chunkId":"day-1","titleKey":"s1.title","bodyKey":"s1.body","bgTag":"<declared_bgTag>","isBeatCheckpoint":false,"priority":1,"weight":10,"cooldownTurns":2,"repeatable":false,"actions":[{"id":"a1","labelKey":"s1.a1.label","outcomeTextKey":"s1.a1.outcome","timeCost":1,"effects":[{"op":"stat_delta","stat":"<declared_stat>","delta":-10},{"op":"add_milestone","milestoneKey":"s1.m1"}]}]},"enStrings":{"s1.title":"Short Title","s1.body":"Concise scene prose.","s1.a1.label":"Take risk","s1.a1.outcome":"Consequence text.","s1.m1":"Short milestone"}}',
   ];
   if (enableProseTokens) {
     rules.push(

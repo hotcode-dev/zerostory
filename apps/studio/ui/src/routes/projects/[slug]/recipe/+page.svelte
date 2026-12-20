@@ -624,6 +624,80 @@ async function save(): Promise<void> {
                 </div>
               </div>
 
+              <div class="four-col">
+                <div class="field">
+                  <label class="field-label" for="r-archive-policy">Archive Policy</label>
+                  <select
+                    id="r-archive-policy"
+                    class="input"
+                    value={recipe.archivePolicy ?? "suspend_branch"}
+                    onchange={(e) => {
+                      if (!recipe) return;
+                      recipe.archivePolicy = (e.currentTarget.value as "suspend_branch" | "block");
+                      syncFromForm();
+                    }}
+                  >
+                    <option value="suspend_branch">Suspend branch (lossless)</option>
+                    <option value="block">Block export (strict)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-archived-phases">Archived Phases</label>
+                  <input
+                    id="r-archived-phases"
+                    class="input mono"
+                    placeholder="e.g. 2, 4"
+                    value={(recipe.archivedPhases ?? []).join(", ")}
+                    onchange={(e) => {
+                      if (!recipe) return;
+                      const parsed = e.currentTarget.value
+                        .split(",")
+                        .map((s) => Number.parseInt(s.trim(), 10))
+                        .filter((n) => Number.isInteger(n) && n >= 1);
+                      recipe.archivedPhases = parsed.length > 0 ? parsed : undefined;
+                      syncFromForm();
+                    }}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-phase-order">Phase Order (optional)</label>
+                  <input
+                    id="r-phase-order"
+                    class="input mono"
+                    placeholder="e.g. 1, 4, 3"
+                    value={(recipe.phaseOrder ?? []).join(", ")}
+                    onchange={(e) => {
+                      if (!recipe) return;
+                      const parsed = e.currentTarget.value
+                        .split(",")
+                        .map((s) => Number.parseInt(s.trim(), 10))
+                        .filter((n) => Number.isInteger(n) && n >= 1);
+                      recipe.phaseOrder = parsed.length > 0 ? parsed : undefined;
+                      syncFromForm();
+                    }}
+                  />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="r-max-ending-flags">Max Ending Flags</label>
+                  <input
+                    id="r-max-ending-flags"
+                    class="input mono tabular"
+                    type="number"
+                    min="1"
+                    placeholder="auto ({Math.max(2, Math.floor(totalTicks / 4))})"
+                    value={recipe.maxEndingTriggerFlags ?? ""}
+                    onchange={(e) => {
+                      if (!recipe) return;
+                      const raw = e.currentTarget.value.trim();
+                      const n = Number.parseInt(raw, 10);
+                      recipe.maxEndingTriggerFlags =
+                        raw.length > 0 && Number.isInteger(n) && n >= 1 ? n : undefined;
+                      syncFromForm();
+                    }}
+                  />
+                </div>
+              </div>
+
               <div class="three-col">
                 <div class="field">
                   <label class="field-label" for="r-win-min">Win Rate Min (0–1)</label>
@@ -731,6 +805,17 @@ async function save(): Promise<void> {
                       <div class="range-fill" style="width: {statPercent(stat)}%"></div>
                     </div>
                     <span class="mono tabular">init {stat.initial} / {stat.max}</span>
+                    <label class="archive-toggle">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(stat.archived)}
+                        onchange={(e) => {
+                          stat.archived = e.currentTarget.checked || undefined;
+                          syncFromForm();
+                        }}
+                      />
+                      <span>Archived</span>
+                    </label>
                   </div>
                 </div>
               {/each}
@@ -799,6 +884,17 @@ async function save(): Promise<void> {
                       <div class="range-fill axis" style="width: {statPercent(axis)}%"></div>
                     </div>
                     <span class="mono tabular">init {axis.initial} / {axis.max}</span>
+                    <label class="archive-toggle">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(axis.archived)}
+                        onchange={(e) => {
+                          axis.archived = e.currentTarget.checked || undefined;
+                          syncFromForm();
+                        }}
+                      />
+                      <span>Archived</span>
+                    </label>
                   </div>
                 </div>
               {:else}

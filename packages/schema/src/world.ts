@@ -131,6 +131,7 @@ export const RecipeStatSchema = z.object({
   initial: z.number().finite(),
   min: z.number().finite(),
   max: z.number().finite(),
+  archived: z.boolean().optional(),
 });
 export type RecipeStat = z.infer<typeof RecipeStatSchema>;
 
@@ -142,6 +143,10 @@ export const WorldRecipeSchema = z.object({
   chunkStrategy: ChunkStrategySchema,
   ticksPerPhase: z.number().int().min(1),
   maxPhase: z.number().int().min(1),
+  archivedPhases: z.array(z.number().int().min(1)).optional(),
+  phaseOrder: z.array(z.number().int().min(1)).optional(),
+  archivePolicy: z.enum(["suspend_branch", "block"]).optional(),
+  maxEndingTriggerFlags: z.number().int().min(1).optional(),
   targetStorylets: z.number().int().min(1),
   targetEndings: z.number().int().min(1),
   stats: z.array(RecipeStatSchema).min(1),
@@ -165,6 +170,7 @@ export type WorldRecipe = z.infer<typeof WorldRecipeSchema>;
 export const OutlineItemSchema = z.object({
   id: z.string().min(1),
   chunkId: z.string().min(1),
+  phase: z.number().int().min(1),
   bgTag: z.string().min(1),
   isBeatCheckpoint: z.boolean(),
   premise: z.string().min(1),

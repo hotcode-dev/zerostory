@@ -272,7 +272,7 @@ describe("@zerostory/studio server", () => {
     expect(entries["app.js"]).toBeDefined();
     expect(entries["chunks/global.json"]).toBeDefined();
 
-    // 6. Verify run status endpoint reports saved checkpoints
+    // 6. Verify run status endpoint reports saved checkpoints and /plan returns ImpactPlan
     const statusRes = await fetch(`${studio.url}/api/projects/studio-island/runs/status`, {
       headers: { Cookie: cookieHeader },
     });
@@ -284,12 +284,30 @@ describe("@zerostory/studio server", () => {
         stage1Done: boolean;
         stage2Done: number;
         stage2Total: number;
+        hardErrors: unknown[];
+        softWarnings: unknown[];
+        impactPlan: { totalEstimatedLlmCalls: number };
       };
     };
     expect(statusData.active).toBe(false);
     expect(statusData.progress.hasCheckpoint).toBe(true);
     expect(statusData.progress.stage1Done).toBe(true);
     expect(statusData.progress.stage2Done).toBe(statusData.progress.stage2Total);
+    expect(Array.isArray(statusData.progress.hardErrors)).toBe(true);
+    expect(statusData.progress.impactPlan.totalEstimatedLlmCalls).toBe(0);
+
+    const planRes = await fetch(`${studio.url}/api/projects/studio-island/plan`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(planRes.status).toBe(200);
+    const planData = (await planRes.json()) as {
+      hardErrors: unknown[];
+      totalEstimatedLlmCalls: number;
+      stages: { stage1: { action: string } };
+    };
+    expect(planData.stages.stage1.action).toBe("skip");
+    expect(planData.totalEstimatedLlmCalls).toBe(0);
+    expect(planData.hardErrors).toEqual([]);
 
     // 7. Verify chat fix/edit proposals & apply (recipe + built locale string)
     const chatRecipeRes = await fetch(`${studio.url}/api/projects/studio-island/chat`, {

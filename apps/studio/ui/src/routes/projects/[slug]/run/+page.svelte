@@ -39,6 +39,7 @@ interface StageRecord {
 
 interface EventEntry {
   id: number;
+  timestamp: number;
   event: PipelineEvent;
 }
 
@@ -107,7 +108,10 @@ function stageStatsFor(stage: ForgeStage): StageProgressStats | null {
 }
 
 const isRunning = $derived(
-  activeStage !== "idle" && activeStage !== "complete" && activeStage !== "stopped",
+  activeStage !== "idle" &&
+    activeStage !== "complete" &&
+    activeStage !== "stopped" &&
+    activeStage !== "failed",
 );
 const canContinue = $derived(
   Boolean(
@@ -139,6 +143,8 @@ async function refreshRunStatus(currentSlug = slug): Promise<void> {
     }
     if (status.active && !isRunning) {
       activeStage = status.activeStage ?? "starting";
+    } else if (!status.active && isRunning) {
+      activeStage = "idle";
     }
   } catch {
     // Ignore transient status fetch errors
@@ -364,11 +370,20 @@ const STAGE_LABELS: Record<string, string> = {
   stage5: "Translation",
   stage6: "Export",
   stopped: "Stopped",
+  failed: "Failed",
   complete: "Complete",
 };
 
 function formatStageLabel(stage: string): string {
   return STAGE_LABELS[stage] ?? stage;
+}
+
+function formatEventTime(ts: number): string {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
 }
 
 function formatDuration(ms: number): string {
@@ -446,7 +461,9 @@ onMount(() => {
         liveItem = ev.itemId;
         return;
       }
-      events = [...events.slice(-249), { id: nextEventId++, event: ev }];
+      const eventTs =
+        "timestamp" in ev && typeof ev.timestamp === "number" ? ev.timestamp : Date.now();
+      events = [...events.slice(-249), { id: nextEventId++, timestamp: eventTs, event: ev }];
       if (ev.type === "stage_start") {
         activeStage = ev.stage;
         recordStageStart(ev.stage);
@@ -465,6 +482,13 @@ onMount(() => {
         lastWinRate = ev.winRate;
         lastMaxShare = ev.maxEndingShare;
         unreachableCount = ev.unreachableEndings.length;
+      } else if (ev.type === "diagnostic" && ev.diagnostic.code === "PIPELINE_FAILED") {
+        activeStage = "failed";
+        error = ev.diagnostic.message;
+        stopping = false;
+        liveTokens = null;
+        liveItem = "";
+        void refreshRunStatus();
       } else if (ev.type === "stopped") {
         activeStage = "stopped";
         stoppedStage = ev.stage;
@@ -493,6 +517,24 @@ onDestroy(() => {
 });
 
 async function startRun(overrideStages?: ForgeStage[]): Promise<void> {
+  const stagesToRun =
+    overrideStages && overrideStages.length > 0
+      ? overrideStages
+      : selectedStages.length > 0
+        ? selectedStages
+        : undefined;
+  const willCleanCache = !stagesToRun && cleanCache;
+  if (
+    willCleanCache &&
+    runStatus?.progress.hasLatestCheckpoint &&
+    typeof window !== "undefined" &&
+    !window.confirm(
+      "Clean cache will delete all cached checkpoints and manual overrides and regenerate the entire pipeline from Stage 1. Continue?",
+    )
+  ) {
+    return;
+  }
+
   error = "";
   stoppedStage = "";
   events = [];
@@ -507,15 +549,9 @@ async function startRun(overrideStages?: ForgeStage[]): Promise<void> {
   liveItem = "";
   activeStage = "starting";
   starting = true;
-  const stagesToRun =
-    overrideStages && overrideStages.length > 0
-      ? overrideStages
-      : selectedStages.length > 0
-        ? selectedStages
-        : undefined;
   try {
     await studioApi.startRun(slug, {
-      cleanCache: stagesToRun ? false : cleanCache,
+      cleanCache: willCleanCache,
       preserveCheckpoints: !cleanCache && preserveCheckpoints,
       ...(stagesToRun
         ? {
@@ -558,7 +594,10 @@ async function stopRun(): Promise<void> {
       <span>{connected ? "WS Live" : "Reconnecting..."}</span>
     </span>
 
-    <label class="cache-toggle">
+    <label
+      class="cache-toggle"
+      title="Deletes all cached checkpoints and manual overrides and regenerates the entire pipeline from Stage 1"
+    >
       <input type="checkbox" bind:checked={cleanCache} />
       <span>Clean cache</span>
     </label>
@@ -590,6 +629,16 @@ async function stopRun(): Promise<void> {
     <div class="banner banner-danger" role="alert">{error}</div>
   {/if}
 
+  {#if cleanCache && !isRunning}
+    <div class="banner banner-warning" role="alert">
+      <span>
+        <strong>Clean cache enabled:</strong> Starting Forge will delete all cached checkpoints and
+        manual overrides for this world and regenerate the entire pipeline from Stage 1 (World
+        Bible).
+      </span>
+    </div>
+  {/if}
+
   {#if activeStage === "stopped"}
     <div class="banner banner-warning" role="status">
       <span>
@@ -602,15 +651,38 @@ async function stopRun(): Promise<void> {
 
   {#if runStatus?.progress.hasLatestCheckpoint && !isRunning}
     <section class="panel checkpoint-card" aria-label="Saved checkpoint progress">
+      {#if (runStatus.progress.hardErrors?.length ?? 0) > 0}
+        <div class="banner banner-danger diagnostic-banner" role="alert">
+          <strong>{runStatus.progress.hardErrors?.length} hard error(s) blocking export:</strong>
+          {#each runStatus.progress.hardErrors ?? [] as err}
+            <div class="diagnostic-line mono">[{err.code}] {err.message}</div>
+          {/each}
+        </div>
+      {/if}
+      {#if (runStatus.progress.softWarnings?.length ?? 0) > 0}
+        <div class="banner banner-warning diagnostic-banner" role="status">
+          <strong>{runStatus.progress.softWarnings?.length} warning(s):</strong>
+          {#each (runStatus.progress.softWarnings ?? []).slice(0, 4) as warn}
+            <div class="diagnostic-line mono">[{warn.code}] {warn.message}</div>
+          {/each}
+        </div>
+      {/if}
       <div class="checkpoint-row">
         <div class="checkpoint-info">
-          {#if runStatus.progress.stage1Stale}
+          {#if (runStatus.progress.hardErrors?.length ?? 0) > 0}
+            <span class="badge badge-danger">{runStatus.progress.hardErrors?.length} Hard Errors</span>
+          {:else if runStatus.progress.stage1Stale}
             <span class="badge badge-warning">Recipe Edited</span>
           {:else}
             <span class="badge badge-success">Checkpoint Saved</span>
           {/if}
+          {#if runStatus.progress.impactPlan}
+            <span class="badge mono tabular">
+              Est. {runStatus.progress.impactPlan.totalEstimatedLlmCalls} LLM calls
+            </span>
+          {/if}
           <span class="checkpoint-stats mono tabular">
-            World Bible ✓ · Storylets {runStatus.progress.stage2Done}/{runStatus.progress.stage2Total} ·
+            World Bible {runStatus.progress.stage1Done ? "✓" : "✗"} · Storylets {runStatus.progress.stage2Done}/{runStatus.progress.stage2Total} ·
             Scenes {runStatus.progress.stage3Done}/{runStatus.progress.stage3Total}
             {#if runStatus.progress.stage5Total > 0}
               · Locales {runStatus.progress.stage5Done}/{runStatus.progress.stage5Total}
@@ -997,10 +1069,16 @@ async function stopRun(): Promise<void> {
           <div class="log-row" class:has-trace={expandable}>
             <div class="log-row-main">
               {#if showRawJson}
-                <code class="raw-line mono">{JSON.stringify(ev)}</code>
+                <div class="log-entry-inline">
+                  <span class="log-time mono tabular">{formatEventTime(entry.timestamp)}</span>{" "}
+                  <code class="raw-line mono">{JSON.stringify(ev)}</code>
+                </div>
               {:else}
-                <span class="log-tag mono tone-{item.tone}">{item.tag}</span>
-                <span class="log-summary">{item.summary}</span>
+                <div class="log-entry-inline">
+                  <span class="log-time mono tabular">{formatEventTime(entry.timestamp)}</span>{" "}
+                  <span class="log-tag mono tone-{item.tone}">{item.tag}</span>{" "}
+                  <span class="log-summary">{item.summary}</span>
+                </div>
                 {#if expandable}
                   <button
                     type="button"
@@ -1514,9 +1592,36 @@ async function stopRun(): Promise<void> {
     gap: 10px;
   }
 
+  .diagnostic-banner {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+
+  .diagnostic-line {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .log-entry-inline {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+
+  .log-time {
+    font-size: 11px;
+    color: #7c93a3;
+    margin-right: 4px;
+  }
+
   .trace-toggle {
     margin-left: auto;
     flex-shrink: 0;
+    user-select: none;
     background: rgba(255, 255, 255, 0.08);
     color: #cbd8e3;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -1619,10 +1724,11 @@ async function stopRun(): Promise<void> {
   }
 
   .log-tag {
-    flex-shrink: 0;
+    display: inline-block;
     font-size: 10.5px;
     font-weight: 700;
     padding: 1px 6px;
+    margin-right: 4px;
     border-radius: 4px;
     background: rgba(255, 255, 255, 0.1);
     color: #cbd5e1;
