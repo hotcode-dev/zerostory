@@ -3,39 +3,59 @@
 - **Locale:** `en`
 - **Strategy:** `greedy`
 - **Seed:** `1000`
-- **Turns:** `3`
+- **Turns:** `5`
 - **Outcome:** `softlock`
 
 - **Persona:** Easter Jast (Halifax, Canada — Engineer)
 
-## Turn 1 — Phase 1 (Tick 0) — Inventory in the Dark
+## Turn 1 — Phase 1 (Tick 0) — Night One, Counted
 
-The lamp stays off. You sit in the good chair with your back to the wall and take inventory: the dried line at your wrist, which doors actually hold, the rhythm a stranger's footsteps have settled into. Say Easter Jast quiet, out of habit. It sounds like somebody else's name in a house this still.
+You sit in the dark living room and take inventory: what holds, what hums, what still breathes behind the stair. Blood has dried at your wrist. His routine has a shape now. The second night has not started, but it is already listening.
 
-> **Choice:** Sit until the shaking stops
+> **Choice:** Count what still holds
 
-You name the hour, the two doors, the stranger's habit of pausing on the stairs. Then you stop writing things down, because paper carries. Night Two begins the way a held breath does.
+You log the doors that hold, the floorboard that groans, and the kitchen knife's poor weight in your fist. Night One is survived. Night Two begins.
 
-_State:_ health=70 | composure=56
+_State:_ health=70 | composure=55
 
-## Turn 2 — Phase 1 (Tick 1) — Refrigerator Light
+## Turn 2 — Phase 2 (Tick 1) — The Bedroom That Isn't on the Plan
 
-The humming keeps its time on the far side of the wall. You work inside the refrigerator's bad blue bulb, and every drawer you open is a small loud door. Nobody warned Easter Jast that houses keep their secrets in cutlery.
+Night Two drags you down cinder-block stairs into air that tastes of rust and wet paint. The humming has a source now. Above you, the kitchen door still swings on its chain.
 
-> **Choice:** Search slow. Stay in the light.
+> **Choice:** Climb back toward the kitchen light
 
-You pull one drawer out no farther than your wrist requires, read its contents by fridge-light, and walk it home with both hands so the wood stays quiet. The humming has not changed pitch. That is the whole of your progress.
+You take the steps two at a time. Behind you the frameless door stays open, and the humming counts down from something.
 
-_State:_ health=70 | composure=57 | flags=[kitchen_searched]
+_State:_ health=70 | composure=55 | flags=[killer_alerted]
 
-## Turn 3 — Phase 1 (Tick 2) — en.storylet.s1_night1_barricade.title
+## Turn 3 — Phase 2 (Tick 2) — The Last Hour Before Gray
 
-en.storylet.s1_night1_barricade.body
+The last hour smells of wet gravel. The barricade flexes in its frame with each patient step; a police radio mutters two streets over, talking in its sleep. Between you and the porch is the room where he keeps his habits. Gray is coming. You can be nothing, or you can be seen.
 
-> **Choice:** en.storylet.s1_night1_barricade.act_take_trophy_plate.label
+> **Choice:** Lean close and let the radio finish
 
-en.storylet.s1_night1_barricade.act_take_trophy_plate.outcome
+You press your ear to the cold glass and let the static spell it out: two streets, one unit, coming. The barricade holds one more breath. Gray edges the porch boards, and the night agrees to begin again.
 
-_State:_ health=70 | composure=58 | items=[trophy_plate] | flags=[kitchen_searched]
+_State:_ health=70 | composure=55 | flags=[killer_alerted, milestone_second_night_begins]
+
+## Turn 4 — Phase 2 (Tick 3) — Drawer by Drawer
+
+Refrigerator light spills a bruise-blue rectangle across the linoleum. You work inside it: knife block, battery drawer, the cordless phone in its cradle. Every drawer you open is a sound, and every sound is a coordinate handed to whatever hums past the wall. Nobody in Halifax is awake but you.
+
+> **Choice:** Open the knife block
+
+The heaviest blade lifts free of its slot without a click. Cold steel, a familiar weight, a promise you hope never to have to keep.
+
+_State:_ health=70 | composure=55 | items=[kitchen_knife] | flags=[killer_alerted, milestone_second_night_begins, kitchen_searched]
+
+## Turn 5 — Phase 3 (Tick 0) — Night One: The Deadbolt Slides Home
+
+The deadbolt clicks behind you. Two dining chairs, a coat rack, the table wedged low — a wall built for one night only. Something tests the door twice, patient as a debt collector, then stops right in front of it and simply waits.
+
+> **Choice:** Brace the door with your shoulder
+
+You throw your weight against the panel and the chairs skid into a stubborn angle. It holds. For now. Somewhere behind the wood, shoes shift on the mat.
+
+_State:_ health=70 | composure=55 | items=[kitchen_knife] | flags=[killer_alerted, milestone_second_night_begins, kitchen_searched, front_door_barricaded]
 
 ## Ending: Soft Lock (no ending reached)

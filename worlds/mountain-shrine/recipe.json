@@ -9,7 +9,7 @@
   "chunkStrategy": "by_day",
   "ticksPerPhase": 4,
   "maxPhase": 2,
-  "targetStorylets": 4,
+  "targetStorylets": 10,
   "targetEndings": 2,
   "stats": [
     {
