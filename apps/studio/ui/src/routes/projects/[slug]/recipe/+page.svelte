@@ -1,11 +1,14 @@
 <script lang="ts">
 import { page } from "$app/state";
 import { ApiError, connectStudioEvents, studioApi } from "$lib/api";
+import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import {
+  type AnyCharacterPackManifest,
   type CharacterAgeStage,
+  type CharacterLayerRule,
   type CharacterMood,
   type EndingCategory,
   type HarnessDiagnostic,
@@ -44,6 +47,8 @@ let conflictMsg = $state("");
 let errorMsg = $state("");
 let statusMsg = $state("");
 let diagnostics = $state<HarnessDiagnostic[]>([]);
+let hasCharacterPack = $state(false);
+let characterPack = $state<AnyCharacterPackManifest | undefined>(undefined);
 let sseConnected = $state(false);
 
 let newLocale = $state("");
@@ -88,6 +93,8 @@ async function loadWorld(): Promise<void> {
     etag = res.etag;
     worldDir = res.dir;
     stale = res.stale;
+    hasCharacterPack = res.hasCharacterPack;
+    characterPack = res.characterPack;
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
   } finally {
@@ -161,6 +168,8 @@ async function handleSave(): Promise<boolean> {
     etag = res.etag;
     stale = res.stale;
     diagnostics = res.diagnostics;
+    hasCharacterPack = res.hasCharacterPack;
+    characterPack = res.characterPack;
     const errs = res.diagnostics.filter((d) => d.severity === "error").length;
     const warns = res.diagnostics.filter((d) => d.severity === "warning").length;
     statusMsg = `Saved world.json (${errs} error(s), ${warns} warning(s)).`;
@@ -372,10 +381,16 @@ function toggleCharacter(enabled: boolean): void {
       defaultMood: "neutral",
       moodRules: [],
       ageStages: [],
+      rules: [],
     };
   } else if (!enabled) {
     draft.character = undefined;
   }
+}
+
+function updateCharacterRules(next: CharacterLayerRule[]): void {
+  if (!draft?.character) return;
+  draft.character.rules = next.length > 0 ? next : undefined;
 }
 
 function addAgeStage(): void {
@@ -1118,6 +1133,14 @@ $effect(() => {
         </div>
         <div class="panel-body form-stack">
           {#if draft.character}
+            {#if !hasCharacterPack}
+              <div class="banner banner-warning" role="status">
+                <span>
+                  Missing character pack: <code class="mono">{draft.character.packPath || "assets/characters"}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found. Add a pack or run <code class="mono">zerostory generate characters</code>.
+                </span>
+              </div>
+            {/if}
+
             <div class="grid-2">
               <label class="field">
                 <span class="field-label">Default Mood</span>
@@ -1132,6 +1155,15 @@ $effect(() => {
                 <input class="input mono" type="text" bind:value={draft.character.packPath} placeholder="assets/characters" />
               </label>
             </div>
+
+            <CharacterRulesEditor
+              rules={draft.character.rules ?? []}
+              onChange={updateCharacterRules}
+              stats={draft.stats}
+              axes={draft.axes}
+              items={draft.items ?? []}
+              {characterPack}
+            />
 
             <div class="sub-list">
               <div class="sub-list-header">
@@ -1172,15 +1204,12 @@ $effect(() => {
             </div>
 
             <div class="audio-summary">
-              <span class="field-label">Mood &amp; Rig Rules</span>
-              <span class="badge tabular">{draft.character.moodRules.length} mood · {draft.character.rules?.length ?? 0} rig</span>
+              <span class="field-label">Mood Rules (v1)</span>
+              <span class="badge tabular">{draft.character.moodRules.length} mood</span>
               <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
-                Edit rules in JSON
+                Edit mood rules in JSON
               </button>
             </div>
-            <span class="field-hint">
-              Requires a character pack in <code class="mono">{draft.character.packPath || "assets/characters"}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) to render in Preview.
-            </span>
           {:else}
             <p class="empty-note">Disabled. Enable to configure mood/rig rules, age stages, and character packs.</p>
           {/if}

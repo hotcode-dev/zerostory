@@ -1,4 +1,9 @@
-import type { HarnessDiagnostic, StudioEvent, WorldSourceConfig } from "@zerostory/schema";
+import type {
+  AnyCharacterPackManifest,
+  HarnessDiagnostic,
+  StudioEvent,
+  WorldSourceConfig,
+} from "@zerostory/schema";
 
 export interface ProjectSummary {
   slug: string;
@@ -38,6 +43,8 @@ export interface WorldResponse {
   sourceHash?: string;
   dir: string;
   disambiguated: boolean;
+  hasCharacterPack: boolean;
+  characterPack?: AnyCharacterPackManifest;
 }
 
 export interface SaveWorldResponse {
@@ -46,6 +53,8 @@ export interface SaveWorldResponse {
   sourceHash?: string;
   stale: boolean;
   diagnostics: HarnessDiagnostic[];
+  hasCharacterPack: boolean;
+  characterPack?: AnyCharacterPackManifest;
 }
 
 export interface PreviewUrlResponse {

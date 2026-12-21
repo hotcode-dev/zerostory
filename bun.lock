@@ -16,6 +16,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@zerostory/compiler": "workspace:*",
+        "@zerostory/engine": "workspace:*",
         "@zerostory/harness": "workspace:*",
         "@zerostory/schema": "workspace:*",
         "fflate": "^0.8.2",

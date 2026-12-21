@@ -271,4 +271,61 @@ describe("@zerostory/studio v2 server", () => {
       srv.stop();
     }
   });
+
+  test("reports hasCharacterPack, characterPack, and MISSING_CHARACTER_PACK warning when pack is absent", async () => {
+    const root = makeTemp("zs-studio-rig-");
+    const worldDir = join(root, "lighthouse-copy");
+    cpSync(LIGHTHOUSE_DIR, worldDir, { recursive: true });
+
+    const srv = await startStudioServer({
+      rootDir: root,
+      port: 0,
+      previewPort: 0,
+      shellDir: SHELL_DIR,
+    });
+
+    try {
+      const cookie = await authCookie(srv.authUrl);
+
+      // Present pack -> hasCharacterPack: true and parsed schemaVersion: 2 manifest
+      const withPackRes = await fetch(`${srv.url}/api/projects/lighthouse-test/world`, {
+        headers: { Cookie: cookie },
+      });
+      expect(withPackRes.status).toBe(200);
+      const withPack = (await withPackRes.json()) as {
+        hasCharacterPack: boolean;
+        characterPack?: { schemaVersion?: number; slots?: unknown[] };
+      };
+      expect(withPack.hasCharacterPack).toBe(true);
+      expect(withPack.characterPack?.schemaVersion).toBe(2);
+      expect((withPack.characterPack?.slots ?? []).length).toBeGreaterThan(0);
+
+      // Remove character pack -> hasCharacterPack: false and validate emits MISSING_CHARACTER_PACK warning
+      rmSync(join(worldDir, "assets/characters"), { recursive: true, force: true });
+      const missingRes = await fetch(`${srv.url}/api/projects/lighthouse-test/world`, {
+        headers: { Cookie: cookie },
+      });
+      expect(missingRes.status).toBe(200);
+      const missing = (await missingRes.json()) as {
+        hasCharacterPack: boolean;
+        characterPack?: unknown;
+      };
+      expect(missing.hasCharacterPack).toBe(false);
+      expect(missing.characterPack).toBeUndefined();
+
+      const valRes = await fetch(`${srv.url}/api/projects/lighthouse-test/validate`, {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: srv.url },
+      });
+      expect(valRes.status).toBe(200);
+      const valJson = (await valRes.json()) as {
+        diagnostics: Array<{ code: string; severity: string }>;
+      };
+      const warn = valJson.diagnostics.find((d) => d.code === "MISSING_CHARACTER_PACK");
+      expect(warn).toBeDefined();
+      expect(warn?.severity).toBe("warning");
+    } finally {
+      srv.stop();
+    }
+  });
 });

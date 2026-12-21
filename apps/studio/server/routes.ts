@@ -18,6 +18,8 @@ import {
   validateWorldStatic,
 } from "@zerostory/harness";
 import {
+  type AnyCharacterPackManifest,
+  AnyCharacterPackManifestSchema,
   type HarnessDiagnostic,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
@@ -285,6 +287,37 @@ export function discoverWorlds(rootDir: string): DiscoveredWorld[] {
   });
 }
 
+function inspectCharacterPack(
+  worldDir: string,
+  world: unknown,
+): { hasCharacterPack: boolean; characterPack?: AnyCharacterPackManifest } {
+  const charRelDir =
+    (world as { character?: { packPath?: string } } | null)?.character?.packPath ??
+    "assets/characters";
+  try {
+    const safeCharRoot = confinePath(worldDir, charRelDir, "character pack");
+    if (!existsSync(safeCharRoot)) {
+      return { hasCharacterPack: false };
+    }
+    const packJsonPath = join(safeCharRoot, "pack.json");
+    if (existsSync(packJsonPath)) {
+      const safePackJson = confinePath(safeCharRoot, "pack.json", "character pack.json");
+      const parsed = AnyCharacterPackManifestSchema.safeParse(
+        JSON.parse(readFileSync(safePackJson, "utf8")),
+      );
+      return {
+        hasCharacterPack: true,
+        ...(parsed.success ? { characterPack: parsed.data } : {}),
+      };
+    }
+    const entries = readdirSync(safeCharRoot);
+    const hasDefault = entries.some((name) => /^default\.(svg|png|webp|jpe?g)$/i.test(name));
+    return { hasCharacterPack: hasDefault };
+  } catch {
+    return { hasCharacterPack: false };
+  }
+}
+
 function findWorld(rootDir: string, slug: string): DiscoveredWorld | null {
   return discoverWorlds(rootDir).find((w) => w.slug === slug) ?? null;
 }
@@ -500,6 +533,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         const etag = sha256Quoted(rawBytes);
         const parsed = JSON.parse(rawBytes.toString("utf8"));
         const staleInfo = computeStaleness(world.dir);
+        const packInfo = inspectCharacterPack(world.dir, parsed);
         return jsonResponse(
           {
             world: parsed,
@@ -508,6 +542,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             sourceHash: staleInfo.worldHash,
             dir: world.dir,
             disambiguated: world.disambiguated,
+            hasCharacterPack: packInfo.hasCharacterPack,
+            ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
           },
           200,
           { ETag: etag },
@@ -585,6 +621,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         ];
       }
 
+      const packInfo = inspectCharacterPack(world.dir, parsed.data);
       return jsonResponse(
         {
           world: parsed.data,
@@ -592,6 +629,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           sourceHash,
           stale: true,
           diagnostics,
+          hasCharacterPack: packInfo.hasCharacterPack,
+          ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
         },
         200,
         { ETag: nextEtag },

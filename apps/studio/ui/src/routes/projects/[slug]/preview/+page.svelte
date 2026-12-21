@@ -1,10 +1,15 @@
 <script lang="ts">
 import { page } from "$app/state";
 import { type PreviewUrlResponse, studioApi } from "$lib/api";
+import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
-import type { WorldManifest } from "@zerostory/schema";
+import type {
+  AnyCharacterAssetManifest,
+  WorldManifest,
+  WorldSourceConfig,
+} from "@zerostory/schema";
 
 const slug = $derived(page.params.slug ?? "");
 const project = $derived(workspace.findProject(slug));
@@ -14,6 +19,8 @@ let lang = $state("en");
 let reloadKey = $state(0);
 let urls = $state<PreviewUrlResponse | null>(null);
 let manifest = $state<WorldManifest | null>(null);
+let world = $state<WorldSourceConfig | null>(null);
+let characterPack = $state<AnyCharacterAssetManifest | null>(null);
 let building = $state(false);
 let errorMsg = $state("");
 
@@ -29,15 +36,30 @@ const availableLocales = $derived(manifest?.locales ?? ["en"]);
 async function loadMeta(): Promise<void> {
   if (!slug) return;
   try {
-    const u = await studioApi.getPreviewUrls(slug);
+    const [u, worldRes] = await Promise.all([
+      studioApi.getPreviewUrls(slug),
+      studioApi.getWorld(slug).catch(() => null),
+    ]);
     urls = u;
+    world = worldRes?.world ?? null;
+
     const res = await fetch(u.manifestUrl);
     if (res.ok) {
       const m = (await res.json()) as WorldManifest;
       manifest = m;
       if (!m.locales.includes(lang)) lang = m.defaultLocale;
+
+      if (m.characterPack?.path) {
+        const packRes = await fetch(
+          `${u.previewUrl}__pack__/${m.characterPack.path}?v=${encodeURIComponent(m.worldHash)}`,
+        );
+        characterPack = packRes.ok ? ((await packRes.json()) as AnyCharacterAssetManifest) : null;
+      } else {
+        characterPack = null;
+      }
     } else {
       manifest = null;
+      characterPack = null;
     }
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
@@ -139,33 +161,46 @@ $effect(() => {
         {/if}
       </div>
 
-      {#if sceneEntries.length > 0}
-        <aside class="panel scene-gallery" aria-label="Compiled scene assets">
-          <div class="panel-header">
-            <h2>Compiled Scenes</h2>
-            <span class="badge mono tabular">{sceneEntries.length}</span>
-          </div>
-          <div class="gallery-list">
-            {#each sceneEntries as [bgTag, asset]}
-              {#if asset.kind === "image" && urls}
-                <figure class="scene-card">
-                  <div class="scene-thumb-wrap" style="aspect-ratio: {asset.width} / {asset.height};">
-                    <img
-                      class="scene-thumb"
-                      class:pixelated={Boolean(asset.pixelated)}
-                      src="{urls.previewUrl}__pack__/{asset.path}?v={manifest?.worldHash ?? reloadKey}"
-                      alt={bgTag}
-                      loading="lazy"
-                    />
-                  </div>
-                  <figcaption class="scene-meta mono tabular">
-                    <span>{bgTag}</span>
-                    <span>{asset.format.toUpperCase()} · {asset.width}×{asset.height}</span>
-                  </figcaption>
-                </figure>
-              {/if}
-            {/each}
-          </div>
+      {#if (characterPack && world && urls) || sceneEntries.length > 0}
+        <aside class="preview-sidebar" aria-label="Rig preview and compiled scene assets">
+          {#if characterPack && world && urls}
+            <CharacterRigPreview
+              {world}
+              pack={characterPack}
+              packBaseUrl="{urls.previewUrl}__pack__"
+              cacheBust={manifest?.worldHash ?? reloadKey}
+            />
+          {/if}
+
+          {#if sceneEntries.length > 0}
+            <div class="panel scene-gallery">
+              <div class="panel-header">
+                <h2>Compiled Scenes</h2>
+                <span class="badge mono tabular">{sceneEntries.length}</span>
+              </div>
+              <div class="gallery-list">
+                {#each sceneEntries as [bgTag, asset]}
+                  {#if asset.kind === "image" && urls}
+                    <figure class="scene-card">
+                      <div class="scene-thumb-wrap" style="aspect-ratio: {asset.width} / {asset.height};">
+                        <img
+                          class="scene-thumb"
+                          class:pixelated={Boolean(asset.pixelated)}
+                          src="{urls.previewUrl}__pack__/{asset.path}?v={manifest?.worldHash ?? reloadKey}"
+                          alt={bgTag}
+                          loading="lazy"
+                        />
+                      </div>
+                      <figcaption class="scene-meta mono tabular">
+                        <span>{bgTag}</span>
+                        <span>{asset.format.toUpperCase()} · {asset.width}×{asset.height}</span>
+                      </figcaption>
+                    </figure>
+                  {/if}
+                {/each}
+              </div>
+            </div>
+          {/if}
         </aside>
       {/if}
     </div>
@@ -211,8 +246,14 @@ $effect(() => {
     border-radius: 12px;
     background: #0b132b;
   }
+  .preview-sidebar {
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
   .scene-gallery {
-    width: 280px;
+    width: 100%;
   }
   .gallery-list {
     padding: 12px;

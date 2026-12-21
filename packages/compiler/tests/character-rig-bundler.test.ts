@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveCharacterRig } from "@zerostory/engine";
@@ -139,5 +139,18 @@ describe("v2 character rig bundler E2E (lighthouse-test)", () => {
     // Stacked status_fx overlays ordered by ascending priority: rain_spray (10), resolve_aura (15), stress_lines (20)
     const fxParts = crisisLayers.filter((l) => l.slotId === "status_fx").map((l) => l.partId);
     expect(fxParts).toEqual(["rain_spray", "resolve_aura", "stress_lines"]);
+  });
+
+  test("emits MISSING_CHARACTER_PACK warning when world.character is enabled without a pack", () => {
+    const dir = makeTemp();
+    cpSync(LIGHTHOUSE_DIR, dir, { recursive: true });
+    rmSync(join(dir, "assets/characters"), { recursive: true, force: true });
+
+    const loaded = loadWorldSource(dir, { skipMedia: false });
+    expect(loaded.bundle.characterPack).toBeUndefined();
+    const warn = loaded.diagnostics.find((d) => d.code === "MISSING_CHARACTER_PACK");
+    expect(warn).toBeDefined();
+    expect(warn?.severity).toBe("warning");
+    expect(warn?.file).toBe("assets/characters/pack.json");
   });
 });

@@ -393,5 +393,18 @@ export function bundleWorldAssets(
     }
   }
 
+  if (world.character && !characterManifest) {
+    const alreadyErrored = diagnostics.some((d) => d.code === "INVALID_CHARACTER_PACK");
+    if (!alreadyErrored) {
+      diagnostics.push({
+        severity: "warning",
+        tier: 1,
+        code: "MISSING_CHARACTER_PACK",
+        file: `${charRelDir}/pack.json`,
+        message: `world.character is enabled, but no character pack was found at "${charRelDir}/pack.json" (or "${charRelDir}/default.<ext>").`,
+      });
+    }
+  }
+
   return { assets, files, characterManifest, diagnostics };
 }
