@@ -2,10 +2,7 @@
   "sourceSchemaVersion": 1,
   "slug": "island-7-days",
   "defaultLocale": "en",
-  "locales": [
-    "en",
-    "th"
-  ],
+  "locales": ["en", "th"],
   "title": "7-Day Deserted Island Survival",
   "allowFreeText": false,
   "uiLabels": {
@@ -39,39 +36,27 @@
   "chunks": [
     {
       "id": "day_1",
-      "prefetchNext": [
-        "day_2"
-      ]
+      "prefetchNext": ["day_2"]
     },
     {
       "id": "day_2",
-      "prefetchNext": [
-        "day_3"
-      ]
+      "prefetchNext": ["day_3"]
     },
     {
       "id": "day_3",
-      "prefetchNext": [
-        "day_4"
-      ]
+      "prefetchNext": ["day_4"]
     },
     {
       "id": "day_4",
-      "prefetchNext": [
-        "day_5"
-      ]
+      "prefetchNext": ["day_5"]
     },
     {
       "id": "day_5",
-      "prefetchNext": [
-        "day_6"
-      ]
+      "prefetchNext": ["day_6"]
     },
     {
       "id": "day_6",
-      "prefetchNext": [
-        "day_7"
-      ]
+      "prefetchNext": ["day_7"]
     },
     {
       "id": "day_7",
@@ -259,14 +244,7 @@
       "priority": 10
     }
   ],
-  "palette": [
-    "#0F2C3F",
-    "#1E88A8",
-    "#40916C",
-    "#E8C99B",
-    "#FF9F1C",
-    "#5D576B"
-  ],
+  "palette": ["#0F2C3F", "#1E88A8", "#40916C", "#E8C99B", "#FF9F1C", "#5D576B"],
   "media": {
     "sceneAspect": {
       "width": 1,
@@ -282,10 +260,7 @@
     "maxAudioBytes": 5242880
   },
   "qa": {
-    "winRateBand": [
-      0.15,
-      0.85
-    ],
+    "winRateBand": [0.15, 0.85],
     "maxEndingShare": 0.85,
     "i18nProfile": "mobile-compact",
     "dedupThreshold": 0.78

@@ -10,6 +10,8 @@
     "typecheck": "bunx tsc --noEmit -p packages/schema/tsconfig.json && bunx tsc --noEmit -p packages/engine/tsconfig.json && bunx tsc --noEmit -p packages/harness/tsconfig.json && bunx tsc --noEmit -p packages/compiler/tsconfig.json && bunx tsc --noEmit -p packages/cli/tsconfig.json && bunx tsc --noEmit -p apps/web/tsconfig.json && bunx tsc --noEmit -p apps/web/tsconfig.build.json && bunx tsc --noEmit -p apps/studio/server/tsconfig.json && bun run --cwd apps/studio check:ui",
     "lint": "bunx biome check .",
     "test": "bun test",
+    "precommit": "bun run lint && bun run typecheck && bun test",
+    "prepare": "[ -n \"$CI\" ] || (git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks) || true",
     "build:web": "bun run apps/web/build.ts",
     "build:studio": "bun run --cwd apps/studio build:ui",
     "version-packages": "bunx changeset version",

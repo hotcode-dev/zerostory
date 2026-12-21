@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "[pre-commit] Running lint..."
+bun run lint
+
+echo "[pre-commit] Running typecheck..."
+bun run typecheck
+
+echo "[pre-commit] Running tests..."
+bun test
