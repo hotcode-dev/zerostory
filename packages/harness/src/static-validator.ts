@@ -1,4 +1,5 @@
 import {
+  type AnyCharacterAssetManifest,
   type Effect,
   type Ending,
   type GlobalChunk,
@@ -33,6 +34,7 @@ export interface WorldBundleData {
   chunks: Record<string, StoryletChunk>;
   locales: Record<string, Record<string, LocaleChunk>>;
   identityPool?: IdentityPool;
+  characterPack?: AnyCharacterAssetManifest;
 }
 
 export interface StaticValidationResult {
@@ -757,19 +759,19 @@ export function validateWorldStatic(
     }
   }
 
-  if (bundle.globalChunk.avatar) {
-    for (let i = 0; i < bundle.globalChunk.avatar.moodRules.length; i++) {
-      const rule = bundle.globalChunk.avatar.moodRules[i];
+  if (bundle.globalChunk.character) {
+    for (let i = 0; i < bundle.globalChunk.character.moodRules.length; i++) {
+      const rule = bundle.globalChunk.character.moodRules[i];
       if (!rule) continue;
       const refs = collectPredicateRefs(rule.condition);
-      const consumerLabel = `avatar.moodRules[${i}]`;
+      const consumerLabel = `character.moodRules[${i}]`;
       for (const s of refs.stats) {
         if (!statIds.has(s)) {
           diagnostics.push({
             severity: "error",
             tier: 2,
             code: "UNKNOWN_STAT",
-            message: `Avatar mood rule #${i} ("${rule.mood}") references unknown stat "${s}".`,
+            message: `Character mood rule #${i} ("${rule.mood}") references unknown stat "${s}".`,
           });
         }
       }
@@ -779,7 +781,7 @@ export function validateWorldStatic(
             severity: "error",
             tier: 2,
             code: "UNKNOWN_AXIS",
-            message: `Avatar mood rule #${i} ("${rule.mood}") references unknown axis "${a}".`,
+            message: `Character mood rule #${i} ("${rule.mood}") references unknown axis "${a}".`,
           });
         }
       }
@@ -787,6 +789,102 @@ export function validateWorldStatic(
         addEntry(producerConsumerMap.flags, f, "consumers", consumerLabel);
       for (const item of refs.items)
         addEntry(producerConsumerMap.items, item, "consumers", consumerLabel);
+    }
+
+    const layerRules = bundle.globalChunk.character.rules ?? [];
+    const rigSlots =
+      bundle.characterPack?.schemaVersion === 2
+        ? new Map(bundle.characterPack.slots.map((s) => [s.id, s]))
+        : null;
+    const rigParts = bundle.characterPack?.schemaVersion === 2 ? bundle.characterPack.parts : null;
+
+    for (let i = 0; i < layerRules.length; i++) {
+      const rule = layerRules[i];
+      if (!rule) continue;
+      const refs = collectPredicateRefs(rule.condition);
+      const consumerLabel = `character.rules[${i}]`;
+      for (const s of refs.stats) {
+        if (!statIds.has(s)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_STAT",
+            message: `Character layer rule #${i} (slot "${rule.slot}") references unknown stat "${s}".`,
+          });
+        }
+      }
+      for (const a of refs.axes) {
+        if (!axisIds.has(a)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_AXIS",
+            message: `Character layer rule #${i} (slot "${rule.slot}") references unknown axis "${a}".`,
+          });
+        }
+      }
+      for (const f of refs.flags)
+        addEntry(producerConsumerMap.flags, f, "consumers", consumerLabel);
+      for (const item of refs.items)
+        addEntry(producerConsumerMap.items, item, "consumers", consumerLabel);
+
+      if (rigSlots && rigParts) {
+        if (!rigSlots.has(rule.slot)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 1,
+            code: "UNKNOWN_RIG_SLOT",
+            message: `Character layer rule #${i} references unknown slot "${rule.slot}".`,
+          });
+        } else if (rule.part) {
+          const partsForSlot = rigParts[rule.slot] ?? [];
+          const matchedPart = partsForSlot.find((p) => p.id === rule.part);
+          if (!matchedPart) {
+            diagnostics.push({
+              severity: "error",
+              tier: 1,
+              code: "UNKNOWN_RIG_PART",
+              message: `Character layer rule #${i} references unknown part "${rule.part}" in slot "${rule.slot}".`,
+            });
+          } else if (rule.variant && !matchedPart.variants?.[rule.variant]) {
+            diagnostics.push({
+              severity: "warning",
+              tier: 1,
+              code: "UNKNOWN_RIG_VARIANT",
+              message: `Character layer rule #${i} references missing variant "${rule.variant}" on part "${rule.part}".`,
+            });
+          }
+        }
+      }
+    }
+
+    if (rigSlots) {
+      for (const slot of rigSlots.values()) {
+        if (slot.anchorFrom && !rigSlots.has(slot.anchorFrom)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 1,
+            code: "UNKNOWN_RIG_ANCHOR_PARENT",
+            message: `Rig slot "${slot.id}" anchorFrom references unknown slot "${slot.anchorFrom}".`,
+          });
+          continue;
+        }
+        const seen = new Set<string>([slot.id]);
+        let cur = slot.anchorFrom;
+        while (cur) {
+          if (seen.has(cur)) {
+            diagnostics.push({
+              severity: "error",
+              tier: 1,
+              code: "CYCLIC_RIG_ANCHOR",
+              message: `Rig slot "${slot.id}" has a cyclic anchorFrom chain through "${cur}".`,
+            });
+            break;
+          }
+          seen.add(cur);
+          cur = rigSlots.get(cur)?.anchorFrom;
+        }
+      }
     }
   }
 

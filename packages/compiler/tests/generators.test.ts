@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AvatarPackManifestSchema,
+  CharacterPackManifestSchema,
   IdentityPoolSchema,
   WorldSourceConfigSchema,
 } from "@zerostory/schema";
-import { generateDicebearAvatars } from "../src/generators/dicebear-avatars.ts";
+import { generateDicebearCharacters } from "../src/generators/dicebear-characters.ts";
 import { generateIdentityPool } from "../src/generators/identity-pool.ts";
 import { generateSfxAssets, synthesizeWavBuffer } from "../src/generators/sfx-synth.ts";
 import { bundleWorldAssets } from "../src/media/asset-bundler.ts";
@@ -51,7 +51,7 @@ function sampleWorld() {
     ],
     fallbackEndingId: "e1",
     archetypes: [{ id: "a1", title: "A1", priority: 1 }],
-    avatar: {
+    character: {
       generator: { kind: "dicebear", styleId: "open-peeps", seed: "keeper-01", variants: 1 },
       defaultMood: "neutral",
       moodRules: [],
@@ -65,11 +65,11 @@ function sampleWorld() {
 }
 
 describe("generators", () => {
-  test("generateDicebearAvatars emits sanitized SVGs and valid pack.json", async () => {
+  test("generateDicebearCharacters emits sanitized SVGs and valid pack.json", async () => {
     const dir = makeTemp();
-    const res = await generateDicebearAvatars(dir, sampleWorld());
+    const res = await generateDicebearCharacters(dir, sampleWorld());
     expect(existsSync(res.packManifestPath)).toBe(true);
-    const manifest = AvatarPackManifestSchema.parse(
+    const manifest = CharacterPackManifestSchema.parse(
       JSON.parse(readFileSync(res.packManifestPath, "utf8")),
     );
     expect(manifest.format).toBe("svg");

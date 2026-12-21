@@ -385,8 +385,24 @@ button:focus-visible {
 
 .pixelated,
 .scene-svg.pixelated,
-.avatar-img.pixelated {
+.avatar-img.pixelated,
+.character-layer.pixelated {
   image-rendering: pixelated;
+}
+
+.character-rig {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.character-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .stage-top-bar {
@@ -489,8 +505,24 @@ button:focus-visible {
   display: block;
 }
 
-.avatar-img.pixelated {
+.avatar-img.pixelated,
+.character-layer.pixelated {
   image-rendering: pixelated;
+}
+
+.character-rig {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.character-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 /* ── Story Narrative & Choice Sheet ────────────────────────────────────────── */

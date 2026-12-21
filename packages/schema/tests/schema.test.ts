@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
+  AnyCharacterPackManifestSchema,
   AssetManifestEntrySchema,
-  AvatarAssetManifestSchema,
-  AvatarConfigSchema,
-  AvatarPackManifestSchema,
   BridgeBriefSchema,
+  CharacterAssetManifestSchema,
+  CharacterConfigSchema,
+  CharacterPackManifestSchema,
+  CharacterRigPackManifestSchema,
   ChunkStrategySchema,
   CliJsonEnvelopeSchema,
   EffectSchema,
@@ -236,7 +238,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
           sha256: sha,
         },
       },
-      avatarPack: { path: "assets/avatars/pack.json" },
+      characterPack: { path: "assets/characters/pack.json" },
       identityPool: { path: "assets/identity-pool.json" },
     };
     expect(WorldManifestSchema.safeParse(manifest).success).toBe(true);
@@ -295,15 +297,15 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
     expect(GlobalChunkSchema.safeParse(globalChunk).success).toBe(true);
   });
 
-  test("validates flat Avatar schemas and locale-agnostic IdentityPoolSchema", () => {
+  test("validates flat and rig Character schemas and locale-agnostic IdentityPoolSchema", () => {
     const sha = "b".repeat(64);
-    const config = AvatarConfigSchema.parse({
+    const config = CharacterConfigSchema.parse({
       generator: { kind: "dicebear", styleId: "open-peeps", seed: "keeper" },
     });
     expect(config.defaultMood).toBe("neutral");
 
     expect(
-      AvatarPackManifestSchema.safeParse({
+      CharacterPackManifestSchema.safeParse({
         format: "svg",
         width: 128,
         height: 128,
@@ -312,10 +314,10 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
     ).toBe(true);
 
     expect(
-      AvatarAssetManifestSchema.safeParse({
+      CharacterAssetManifestSchema.safeParse({
         entries: {
           default: {
-            path: "assets/avatars/default.svg",
+            path: "assets/characters/default.svg",
             format: "svg",
             width: 128,
             height: 128,
@@ -326,6 +328,26 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
         },
       }).success,
     ).toBe(true);
+
+    const rigPack = {
+      schemaVersion: 2 as const,
+      id: "forest-creatures",
+      format: "png" as const,
+      pixelated: true,
+      canvas: { width: 64, height: 64 },
+      slots: [
+        { id: "body", z: 10 },
+        { id: "eyes", z: 20, anchorFrom: "body" },
+        { id: "injury", z: 30, optional: true, stack: true },
+      ],
+      parts: {
+        body: [{ id: "fox", path: "body/fox.png", anchors: { eyes: [0, -2] } }],
+        eyes: [{ id: "round", path: "eyes/round.png", variants: { dead: "eyes/dead.png" } }],
+        injury: [{ id: "scratches", path: "injury/scratches.png" }],
+      },
+    };
+    expect(CharacterRigPackManifestSchema.safeParse(rigPack).success).toBe(true);
+    expect(AnyCharacterPackManifestSchema.safeParse(rigPack).success).toBe(true);
 
     expect(IdentityConfigSchema.parse({})).toEqual({
       weighting: "population",

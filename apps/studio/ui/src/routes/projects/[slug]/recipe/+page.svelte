@@ -4,16 +4,40 @@ import { ApiError, connectStudioEvents, studioApi } from "$lib/api";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
-import type { HarnessDiagnostic, WorldSourceConfig } from "@zerostory/schema";
+import {
+  type CharacterAgeStage,
+  type CharacterMood,
+  type EndingCategory,
+  type HarnessDiagnostic,
+  IDENTITY_COUNTRY_CODES,
+  type IdentityCountryCode,
+  type WorldSourceConfig,
+  WorldSourceConfigSchema,
+} from "@zerostory/schema";
 
 const slug = $derived(page.params.slug ?? "");
 
+type EditorMode = "form" | "json";
+
+const ENDING_CATEGORIES: EndingCategory[] = ["rescue", "death", "secret"];
+const CHARACTER_MOODS: CharacterMood[] = [
+  "neutral",
+  "happy",
+  "stressed",
+  "distressed",
+  "triumphant",
+  "dead",
+];
+const CHARACTER_AGE_STAGES: CharacterAgeStage[] = ["child", "young", "adult", "elder"];
+
+let mode = $state<EditorMode>("form");
 let loading = $state(true);
 let saving = $state(false);
 let runningOp = $state("");
 let etag = $state("");
 let worldDir = $state("");
-let world = $state<WorldSourceConfig | null>(null);
+let draft = $state<WorldSourceConfig | null>(null);
+let savedSnapshot = $state("");
 let jsonText = $state("");
 let stale = $state(false);
 let conflictMsg = $state("");
@@ -22,6 +46,37 @@ let statusMsg = $state("");
 let diagnostics = $state<HarnessDiagnostic[]>([]);
 let sseConnected = $state(false);
 
+let newLocale = $state("");
+let newChunkId = $state("");
+let newColor = $state("#3A506B");
+
+const currentSerialized = $derived(
+  mode === "json" ? jsonText : draft ? JSON.stringify(draft, null, 2) : "",
+);
+const isDirty = $derived(savedSnapshot !== "" && currentSerialized !== savedSnapshot);
+
+const errorCount = $derived(diagnostics.filter((d) => d.severity === "error").length);
+const warningCount = $derived(diagnostics.filter((d) => d.severity === "warning").length);
+
+function cloneWorld(w: WorldSourceConfig): WorldSourceConfig {
+  return structuredClone(w);
+}
+
+function formatZodError(issues: { path: PropertyKey[]; message: string }[]): string {
+  return issues
+    .slice(0, 5)
+    .map((i) => `${i.path.map(String).join(".") || "(root)"}: ${i.message}`)
+    .join("; ");
+}
+
+function syncDraftFromWorld(next: WorldSourceConfig): void {
+  const cloned = cloneWorld(next);
+  draft = cloned;
+  const serialized = JSON.stringify(cloned, null, 2);
+  jsonText = serialized;
+  savedSnapshot = serialized;
+}
+
 async function loadWorld(): Promise<void> {
   if (!slug) return;
   loading = true;
@@ -29,11 +84,10 @@ async function loadWorld(): Promise<void> {
   conflictMsg = "";
   try {
     const res = await studioApi.getWorld(slug);
-    world = res.world;
+    syncDraftFromWorld(res.world);
     etag = res.etag;
     worldDir = res.dir;
     stale = res.stale;
-    jsonText = JSON.stringify(res.world, null, 2);
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
   } finally {
@@ -41,28 +95,75 @@ async function loadWorld(): Promise<void> {
   }
 }
 
+function switchMode(next: EditorMode): void {
+  if (next === mode) return;
+  errorMsg = "";
+  if (next === "json") {
+    if (draft) jsonText = JSON.stringify(draft, null, 2);
+    mode = "json";
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (err) {
+    errorMsg = `Cannot switch to Form view — invalid JSON: ${err instanceof Error ? err.message : String(err)}`;
+    return;
+  }
+  const result = WorldSourceConfigSchema.safeParse(parsed);
+  if (!result.success) {
+    errorMsg = `Cannot switch to Form view — schema error: ${formatZodError(result.error.issues)}`;
+    return;
+  }
+  draft = cloneWorld(result.data);
+  mode = "form";
+}
+
+function revertChanges(): void {
+  if (!savedSnapshot) return;
+  const parsed = JSON.parse(savedSnapshot) as WorldSourceConfig;
+  draft = cloneWorld(parsed);
+  jsonText = savedSnapshot;
+  errorMsg = "";
+  statusMsg = "Reverted unsaved changes.";
+}
+
 async function handleSave(): Promise<void> {
   if (!slug || !etag) return;
   errorMsg = "";
   conflictMsg = "";
   statusMsg = "";
-  let parsed: WorldSourceConfig;
-  try {
-    parsed = JSON.parse(jsonText) as WorldSourceConfig;
-  } catch (err) {
-    errorMsg = `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`;
+
+  let rawCandidate: unknown;
+  if (mode === "json") {
+    try {
+      rawCandidate = JSON.parse(jsonText);
+    } catch (err) {
+      errorMsg = `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`;
+      return;
+    }
+  } else if (draft) {
+    rawCandidate = draft;
+  } else {
     return;
   }
+
+  const parsed = WorldSourceConfigSchema.safeParse(rawCandidate);
+  if (!parsed.success) {
+    errorMsg = `Validation failed: ${formatZodError(parsed.error.issues)}`;
+    return;
+  }
+
   saving = true;
   try {
-    const merged: WorldSourceConfig = { ...(world ?? ({} as WorldSourceConfig)), ...parsed };
-    const res = await studioApi.saveWorld(slug, merged, etag);
-    world = res.world;
+    const res = await studioApi.saveWorld(slug, parsed.data, etag);
+    syncDraftFromWorld(res.world);
     etag = res.etag;
     stale = res.stale;
     diagnostics = res.diagnostics;
-    jsonText = JSON.stringify(res.world, null, 2);
-    statusMsg = `Saved world.json (${res.diagnostics.filter((d) => d.severity === "error").length} error(s), ${res.diagnostics.filter((d) => d.severity === "warning").length} warning(s)).`;
+    const errs = res.diagnostics.filter((d) => d.severity === "error").length;
+    const warns = res.diagnostics.filter((d) => d.severity === "warning").length;
+    statusMsg = `Saved world.json (${errs} error(s), ${warns} warning(s)).`;
     await workspace.refreshProjects();
   } catch (err) {
     if (err instanceof ApiError && err.status === 412) {
@@ -99,6 +200,212 @@ async function runOp(kind: "validate" | "simulate" | "build"): Promise<void> {
   }
 }
 
+// Locales helpers
+function addLocale(): void {
+  if (!draft) return;
+  const tag = newLocale.trim();
+  if (!tag || draft.locales.includes(tag)) return;
+  draft.locales = [...draft.locales, tag];
+  newLocale = "";
+}
+
+function removeLocale(tag: string): void {
+  if (!draft || draft.locales.length <= 1) return;
+  draft.locales = draft.locales.filter((l) => l !== tag);
+  if (draft.defaultLocale === tag) {
+    draft.defaultLocale = draft.locales[0] ?? "en";
+  }
+}
+
+// Chunk helpers
+function addChunk(): void {
+  if (!draft) return;
+  const id = newChunkId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "_");
+  if (!id || id === "global" || draft.chunks.some((c) => c.id === id)) return;
+  draft.chunks = [...draft.chunks, { id, prefetchNext: false }];
+  newChunkId = "";
+}
+
+function removeChunk(index: number): void {
+  if (!draft || draft.chunks.length <= 1) return;
+  draft.chunks = draft.chunks.filter((_, i) => i !== index);
+}
+
+// Stat & Axis helpers
+function addStat(): void {
+  if (!draft) return;
+  const nextIdx = draft.stats.length + 1;
+  draft.stats = [
+    ...draft.stats,
+    { id: `stat_${nextIdx}`, label: `Stat ${nextIdx}`, min: 0, initial: 50, max: 100 },
+  ];
+}
+
+function removeStat(index: number): void {
+  if (!draft || draft.stats.length <= 1) return;
+  draft.stats = draft.stats.filter((_, i) => i !== index);
+}
+
+function addAxis(): void {
+  if (!draft) return;
+  const nextIdx = draft.axes.length + 1;
+  draft.axes = [
+    ...draft.axes,
+    { id: `axis_${nextIdx}`, label: `Axis ${nextIdx}`, min: -10, initial: 0, max: 10 },
+  ];
+}
+
+function removeAxis(index: number): void {
+  if (!draft) return;
+  draft.axes = draft.axes.filter((_, i) => i !== index);
+}
+
+// Milestones & Items helpers
+function addMilestone(): void {
+  if (!draft) return;
+  const list = draft.milestones ?? [];
+  const nextIdx = list.length + 1;
+  draft.milestones = [...list, { id: `milestone_${nextIdx}`, label: `Milestone ${nextIdx}` }];
+}
+
+function removeMilestone(index: number): void {
+  if (!draft?.milestones) return;
+  draft.milestones = draft.milestones.filter((_, i) => i !== index);
+}
+
+function addItem(): void {
+  if (!draft) return;
+  const list = draft.items ?? [];
+  const nextIdx = list.length + 1;
+  draft.items = [...list, { id: `item_${nextIdx}`, label: `Item ${nextIdx}` }];
+}
+
+function removeItem(index: number): void {
+  if (!draft?.items) return;
+  draft.items = draft.items.filter((_, i) => i !== index);
+}
+
+// Ending & Archetype helpers
+function addArchetype(): void {
+  if (!draft) return;
+  const nextIdx = draft.archetypes.length + 1;
+  draft.archetypes = [
+    ...draft.archetypes,
+    { id: `archetype_${nextIdx}`, title: `Archetype ${nextIdx}`, priority: 10 },
+  ];
+}
+
+function removeArchetype(index: number): void {
+  if (!draft) return;
+  draft.archetypes = draft.archetypes.filter((_, i) => i !== index);
+}
+
+// Palette helpers
+function addColor(): void {
+  if (!draft) return;
+  const hex = newColor.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+  draft.palette = [...(draft.palette ?? []), hex.toUpperCase()];
+}
+
+function removeColor(index: number): void {
+  if (!draft?.palette) return;
+  draft.palette = draft.palette.filter((_, i) => i !== index);
+}
+
+// Optional section toggles
+function toggleQa(enabled: boolean): void {
+  if (!draft) return;
+  if (enabled && !draft.qa) {
+    draft.qa = {
+      winRateBand: [0.15, 0.85],
+      maxEndingShare: 0.85,
+      i18nProfile: "generic",
+      dedupThreshold: 0.78,
+    };
+  } else if (!enabled) {
+    draft.qa = undefined;
+  }
+}
+
+function setWinRateBand(index: 0 | 1, raw: string): void {
+  if (!draft?.qa) return;
+  const num = Number.parseFloat(raw);
+  if (!Number.isFinite(num)) return;
+  const current = draft.qa.winRateBand ?? [0.15, 0.85];
+  const next: [number, number] = [current[0], current[1]];
+  next[index] = num;
+  draft.qa.winRateBand = next;
+}
+
+function toggleMedia(enabled: boolean): void {
+  if (!draft) return;
+  if (enabled && !draft.media) {
+    draft.media = {
+      sceneAspect: { width: 1, height: 1, tolerance: 0.05 },
+      pixelated: false,
+      maxSvgBytes: 32_768,
+      maxSvgElements: 300,
+      maxRasterBytes: 524_288,
+      maxImageDimension: 4_096,
+      maxImagePixels: 16_777_216,
+      maxAudioBytes: 5_242_880,
+    };
+  } else if (!enabled) {
+    draft.media = undefined;
+  }
+}
+
+function toggleCharacter(enabled: boolean): void {
+  if (!draft) return;
+  if (enabled && !draft.character) {
+    draft.character = {
+      defaultMood: "neutral",
+      moodRules: [],
+      ageStages: [],
+    };
+  } else if (!enabled) {
+    draft.character = undefined;
+  }
+}
+
+function addAgeStage(): void {
+  if (!draft?.character) return;
+  const stages = draft.character.ageStages ?? [];
+  draft.character.ageStages = [...stages, { stage: "adult", minPhase: 1 }];
+}
+
+function removeAgeStage(index: number): void {
+  if (!draft?.character?.ageStages) return;
+  draft.character.ageStages = draft.character.ageStages.filter((_, i) => i !== index);
+}
+
+function toggleIdentity(enabled: boolean): void {
+  if (!draft) return;
+  if (enabled && !draft.identity) {
+    draft.identity = {
+      weighting: "population",
+      enableProseTokens: false,
+    };
+  } else if (!enabled) {
+    draft.identity = undefined;
+  }
+}
+
+function toggleCountry(code: IdentityCountryCode): void {
+  if (!draft?.identity) return;
+  const existing = draft.identity.countries ?? [];
+  if (existing.includes(code)) {
+    const next = existing.filter((c) => c !== code);
+    draft.identity.countries = next.length > 0 ? next : undefined;
+  } else {
+    draft.identity.countries = [...existing, code];
+  }
+}
+
 $effect(() => {
   const current = slug;
   void workspace.worldVersion;
@@ -120,20 +427,59 @@ $effect(() => {
 <WorldMeridian
   {slug}
   activeStage="recipe"
-  subtitle="Edit world.json with ETag concurrency safety and cross-file validation diagnostics"
+  subtitle="Edit world.json via structured form or Raw JSON with ETag concurrency safety"
 >
   {#snippet actions()}
     <span class="badge mono">{sseConnected ? "SSE live" : "SSE offline"}</span>
-    <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("validate")}>Validate</button>
-    <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("simulate")}>Simulate (250)</button>
-    <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("build")}>Build</button>
+    <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("validate")}>
+      {runningOp === "validate" ? "Validating..." : "Validate"}
+    </button>
+    <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("simulate")}>
+      {runningOp === "simulate" ? "Simulating..." : "Simulate (250)"}
+    </button>
+    <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("build")}>
+      {runningOp === "build" ? "Building..." : "Build"}
+    </button>
     <button type="button" class="btn btn-primary" disabled={saving || loading} onclick={handleSave}>
-      {saving ? "Saving..." : "Save world.json"}
+      {saving ? "Saving..." : isDirty ? "Save world.json *" : "Save world.json"}
     </button>
   {/snippet}
 </WorldMeridian>
 
 <div class="page">
+  <div class="toolbar">
+    <div class="segmented" role="tablist" aria-label="Editor mode">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === "form"}
+        class:active={mode === "form"}
+        onclick={() => switchMode("form")}
+      >
+        <Icon name="sliders" size={14} />
+        <span>Form</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === "json"}
+        class:active={mode === "json"}
+        onclick={() => switchMode("json")}
+      >
+        <Icon name="code" size={14} />
+        <span>Raw JSON</span>
+      </button>
+    </div>
+
+    <div class="toolbar-meta">
+      <span class="badge mono">ETag: {etag ? etag.slice(0, 12) : "—"}</span>
+      {#if isDirty}
+        <span class="badge badge-warning">Unsaved changes</span>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={revertChanges}>Revert</button>
+      {/if}
+    </div>
+  </div>
+
   {#if conflictMsg}
     <div class="banner banner-danger" role="alert">
       <span>{conflictMsg}</span>
@@ -152,29 +498,756 @@ $effect(() => {
     </div>
   {/if}
 
-  <section class="panel">
-    <div class="panel-header">
-      <h2>world.json</h2>
-      <span class="badge mono">ETag: {etag ? etag.slice(0, 14) : "—"}</span>
-    </div>
-    <div class="editor-wrap">
-      {#if loading}
-        <p class="muted">Loading world.json...</p>
-      {:else}
-        <textarea class="json-editor mono" bind:value={jsonText} spellcheck="false"></textarea>
+  {#if loading}
+    <section class="panel">
+      <div class="panel-body">
+        <div class="skeleton" style="height: 22px; width: 220px; margin-bottom: 12px;"></div>
+        <div class="skeleton" style="height: 160px; width: 100%;"></div>
+      </div>
+    </section>
+  {:else if mode === "json" || !draft}
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Raw world.json</h2>
+        <span class="badge mono">sourceSchemaVersion: {draft?.sourceSchemaVersion ?? 1}</span>
+      </div>
+      <div class="editor-wrap">
+        <textarea
+          class="json-editor mono"
+          aria-label="world.json editor"
+          bind:value={jsonText}
+          spellcheck="false"
+        ></textarea>
         <div class="cli-hint mono">
           <span>CLI:</span>
           <code>zerostory validate "{worldDir || slug}" --json</code>
         </div>
-      {/if}
+      </div>
+    </section>
+  {:else}
+    <!-- 1. World Identity & Locales -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>World Identity &amp; Locales</h2>
+        <span class="badge mono">v{draft.sourceSchemaVersion}</span>
+      </div>
+      <div class="panel-body form-stack">
+        <div class="grid-2">
+          <label class="field">
+            <span class="field-label">Title</span>
+            <input class="input" type="text" bind:value={draft.title} placeholder="2-Night Storm Lighthouse" />
+          </label>
+          <label class="field">
+            <span class="field-label">Slug</span>
+            <input class="input mono" type="text" bind:value={draft.slug} placeholder="lighthouse-test" />
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span class="field-label">Default Locale</span>
+            <select class="select mono" bind:value={draft.defaultLocale}>
+              {#each draft.locales as loc}
+                <option value={loc}>{loc}</option>
+              {/each}
+            </select>
+          </label>
+          <div class="field">
+            <span class="field-label">Locales</span>
+            <div class="chip-row">
+              {#each draft.locales as loc}
+                <span class="chip mono">
+                  {loc}
+                  {#if draft.locales.length > 1}
+                    <button
+                      type="button"
+                      class="chip-remove"
+                      aria-label="Remove locale {loc}"
+                      onclick={() => removeLocale(loc)}
+                    >
+                      ×
+                    </button>
+                  {/if}
+                </span>
+              {/each}
+              <div class="inline-add">
+                <input
+                  class="input input-compact mono"
+                  type="text"
+                  placeholder="th"
+                  bind:value={newLocale}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addLocale();
+                    }
+                  }}
+                />
+                <button type="button" class="btn btn-sm" onclick={addLocale}>
+                  <Icon name="plus" size={13} /> Add
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Author Notes</span>
+          <textarea
+            class="textarea"
+            rows="2"
+            bind:value={draft.authorNotes}
+            placeholder="Brief premise or design intent for this world..."
+          ></textarea>
+        </label>
+
+        <label class="toggle-row">
+          <input type="checkbox" bind:checked={draft.allowFreeText} />
+          <span>Allow free-text input</span>
+          <span class="field-hint">(Warning: v2 ships no built-in free-text router)</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- 2. Pacing & Chunks -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Pacing &amp; Chunks</h2>
+        <span class="badge tabular">{draft.chunks.length} chunk{draft.chunks.length === 1 ? "" : "s"}</span>
+      </div>
+      <div class="panel-body form-stack">
+        <div class="grid-3">
+          <label class="field">
+            <span class="field-label">Chunk Strategy</span>
+            <select class="select mono" bind:value={draft.chunkStrategy}>
+              <option value="single">single</option>
+              <option value="by_day">by_day</option>
+              <option value="by_phase">by_phase</option>
+              <option value="by_chapter">by_chapter</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Ticks per Phase</span>
+            <input class="input tabular" type="number" min="1" step="1" bind:value={draft.ticksPerPhase} />
+          </label>
+          <label class="field">
+            <span class="field-label">Max Phase</span>
+            <input class="input tabular" type="number" min="1" step="1" bind:value={draft.maxPhase} />
+          </label>
+        </div>
+
+        <div class="sub-list">
+          <div class="sub-list-header">
+            <span class="field-label">Declared Chunks</span>
+            <div class="inline-add">
+              <input
+                class="input input-compact mono"
+                type="text"
+                placeholder="chunk_day3"
+                bind:value={newChunkId}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addChunk();
+                  }
+                }}
+              />
+              <button type="button" class="btn btn-sm" onclick={addChunk}>
+                <Icon name="plus" size={13} /> Add Chunk
+              </button>
+            </div>
+          </div>
+          {#each draft.chunks as chunk, i}
+            <div class="list-row">
+              <input class="input mono" type="text" aria-label="Chunk {i + 1} ID" bind:value={chunk.id} />
+              <span class="badge mono">
+                prefetch: {Array.isArray(chunk.prefetchNext) ? chunk.prefetchNext.join(", ") || "none" : chunk.prefetchNext ? "true" : "false"}
+              </span>
+              {#if chunk.loadTrigger}
+                <span class="badge">custom trigger</span>
+              {/if}
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                aria-label="Remove chunk {chunk.id}"
+                disabled={draft.chunks.length <= 1}
+                onclick={() => removeChunk(i)}
+              >
+                <Icon name="trash" size={14} />
+              </button>
+            </div>
+          {/each}
+          <span class="field-hint">Edit <code>prefetchNext</code> arrays and custom <code>loadTrigger</code> predicates in Raw JSON.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Stats & Personality Axes -->
+    <div class="grid-2-panels">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Stats</h2>
+          <button type="button" class="btn btn-sm" onclick={addStat}>
+            <Icon name="plus" size={13} /> Add Stat
+          </button>
+        </div>
+        <div class="panel-body form-stack">
+          <div class="metric-grid-head">
+            <span>ID</span>
+            <span>Label</span>
+            <span>Min</span>
+            <span>Init</span>
+            <span>Max</span>
+            <span></span>
+          </div>
+          {#each draft.stats as stat, i}
+            <div class="metric-grid-row">
+              <input class="input mono" type="text" aria-label="Stat {i + 1} ID" bind:value={stat.id} />
+              <input class="input" type="text" aria-label="Stat {i + 1} label" bind:value={stat.label} />
+              <input class="input tabular" type="number" aria-label="Stat {i + 1} min" bind:value={stat.min} />
+              <input class="input tabular" type="number" aria-label="Stat {i + 1} initial" bind:value={stat.initial} />
+              <input class="input tabular" type="number" aria-label="Stat {i + 1} max" bind:value={stat.max} />
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                aria-label="Remove stat {stat.id}"
+                disabled={draft.stats.length <= 1}
+                onclick={() => removeStat(i)}
+              >
+                <Icon name="trash" size={14} />
+              </button>
+            </div>
+          {/each}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Personality Axes</h2>
+          <button type="button" class="btn btn-sm" onclick={addAxis}>
+            <Icon name="plus" size={13} /> Add Axis
+          </button>
+        </div>
+        <div class="panel-body form-stack">
+          {#if draft.axes.length === 0}
+            <p class="empty-note">No personality axes configured.</p>
+          {:else}
+            <div class="metric-grid-head">
+              <span>ID</span>
+              <span>Label</span>
+              <span>Min</span>
+              <span>Init</span>
+              <span>Max</span>
+              <span></span>
+            </div>
+            {#each draft.axes as axis, i}
+              <div class="metric-grid-row">
+                <input class="input mono" type="text" aria-label="Axis {i + 1} ID" bind:value={axis.id} />
+                <input class="input" type="text" aria-label="Axis {i + 1} label" bind:value={axis.label} />
+                <input class="input tabular" type="number" aria-label="Axis {i + 1} min" bind:value={axis.min} />
+                <input class="input tabular" type="number" aria-label="Axis {i + 1} initial" bind:value={axis.initial} />
+                <input class="input tabular" type="number" aria-label="Axis {i + 1} max" bind:value={axis.max} />
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  aria-label="Remove axis {axis.id}"
+                  onclick={() => removeAxis(i)}
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </section>
     </div>
-  </section>
+
+    <!-- 4. Endings & Archetypes -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Endings &amp; Archetypes</h2>
+        <div class="header-actions">
+          <span class="badge tabular">{draft.endings.length} ending{draft.endings.length === 1 ? "" : "s"}</span>
+          <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
+            <Icon name="code" size={13} /> Edit conditions in JSON
+          </button>
+        </div>
+      </div>
+      <div class="panel-body form-stack">
+        <label class="field" style="max-width: 320px;">
+          <span class="field-label">Fallback Ending ID</span>
+          <select class="select mono" bind:value={draft.fallbackEndingId}>
+            {#each draft.endings as ending}
+              <option value={ending.id}>{ending.id}</option>
+            {/each}
+          </select>
+        </label>
+
+        <div class="ending-list">
+          {#each draft.endings as ending, i}
+            <div class="ending-card">
+              <div class="ending-top">
+                <span class="badge mono">{ending.id}</span>
+                <select class="select select-compact mono" aria-label="Ending {i + 1} category" bind:value={ending.category}>
+                  {#each ENDING_CATEGORIES as cat}
+                    <option value={cat}>{cat}</option>
+                  {/each}
+                </select>
+                <label class="inline-field">
+                  <span class="field-label">Priority</span>
+                  <input class="input input-num tabular" type="number" step="1" bind:value={ending.priority} />
+                </label>
+                <label class="toggle-row compact">
+                  <input type="checkbox" bind:checked={ending.secret} />
+                  <span>Secret</span>
+                </label>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span class="field-label">Title</span>
+                  <input class="input" type="text" bind:value={ending.title} />
+                </label>
+                <label class="field">
+                  <span class="field-label">Background Tag</span>
+                  <input class="input mono" type="text" bind:value={ending.bgTag} />
+                </label>
+              </div>
+              <label class="field">
+                <span class="field-label">Epilogue</span>
+                <textarea class="textarea" rows="2" bind:value={ending.epilogue}></textarea>
+              </label>
+            </div>
+          {/each}
+        </div>
+
+        <div class="sub-list">
+          <div class="sub-list-header">
+            <span class="field-label">Playstyle Archetypes</span>
+            <button type="button" class="btn btn-sm" onclick={addArchetype}>
+              <Icon name="plus" size={13} /> Add Archetype
+            </button>
+          </div>
+          {#if draft.archetypes.length === 0}
+            <p class="empty-note">No archetypes configured.</p>
+          {:else}
+            {#each draft.archetypes as arch, i}
+              <div class="arch-row">
+                <input class="input mono" type="text" aria-label="Archetype {i + 1} ID" bind:value={arch.id} />
+                <input class="input" type="text" aria-label="Archetype {i + 1} title" bind:value={arch.title} />
+                <input class="input input-num tabular" type="number" aria-label="Archetype {i + 1} priority" bind:value={arch.priority} />
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  aria-label="Remove archetype {arch.id}"
+                  onclick={() => removeArchetype(i)}
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Milestones & Items -->
+    <div class="grid-2-panels">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Milestones</h2>
+          <button type="button" class="btn btn-sm" onclick={addMilestone}>
+            <Icon name="plus" size={13} /> Add Milestone
+          </button>
+        </div>
+        <div class="panel-body form-stack">
+          {#if !draft.milestones || draft.milestones.length === 0}
+            <p class="empty-note">No milestones configured.</p>
+          {:else}
+            {#each draft.milestones as m, i}
+              <div class="pair-row">
+                <input class="input mono" type="text" aria-label="Milestone {i + 1} ID" bind:value={m.id} />
+                <input class="input" type="text" aria-label="Milestone {i + 1} label" bind:value={m.label} />
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  aria-label="Remove milestone {m.id}"
+                  onclick={() => removeMilestone(i)}
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Items</h2>
+          <button type="button" class="btn btn-sm" onclick={addItem}>
+            <Icon name="plus" size={13} /> Add Item
+          </button>
+        </div>
+        <div class="panel-body form-stack">
+          {#if !draft.items || draft.items.length === 0}
+            <p class="empty-note">No items configured.</p>
+          {:else}
+            {#each draft.items as item, i}
+              <div class="pair-row">
+                <input class="input mono" type="text" aria-label="Item {i + 1} ID" bind:value={item.id} />
+                <input class="input" type="text" aria-label="Item {i + 1} label" bind:value={item.label} />
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  aria-label="Remove item {item.id}"
+                  onclick={() => removeItem(i)}
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </section>
+    </div>
+
+    <!-- 6. Palette & Scene Media -->
+    <div class="grid-2-panels">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Color Palette</h2>
+          <div class="inline-add">
+            <input class="color-picker" type="color" aria-label="New color" bind:value={newColor} />
+            <button type="button" class="btn btn-sm" onclick={addColor}>
+              <Icon name="plus" size={13} /> Add Color
+            </button>
+          </div>
+        </div>
+        <div class="panel-body">
+          {#if !draft.palette || draft.palette.length === 0}
+            <p class="empty-note">No palette hex colors defined.</p>
+          {:else}
+            <div class="swatch-grid">
+              {#each draft.palette as hex, i}
+                <div class="swatch-item">
+                  <input
+                    class="color-picker"
+                    type="color"
+                    aria-label="Color picker {i + 1}"
+                    value={hex}
+                    oninput={(e) => {
+                      if (draft?.palette) draft.palette[i] = (e.currentTarget as HTMLInputElement).value.toUpperCase();
+                    }}
+                  />
+                  <input
+                    class="input input-hex mono"
+                    type="text"
+                    aria-label="Hex color {i + 1}"
+                    value={hex}
+                    oninput={(e) => {
+                      if (draft?.palette) draft.palette[i] = (e.currentTarget as HTMLInputElement).value;
+                    }}
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    aria-label="Remove color {hex}"
+                    onclick={() => removeColor(i)}
+                  >
+                    ×
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Scene Media &amp; Audio</h2>
+          <label class="toggle-row compact">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.media)}
+              onchange={(e) => toggleMedia((e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>Media config</span>
+          </label>
+        </div>
+        <div class="panel-body form-stack">
+          {#if draft.media}
+            <div class="grid-3">
+              <label class="field">
+                <span class="field-label">Aspect W</span>
+                <input class="input tabular" type="number" min="0.1" step="0.1" bind:value={draft.media.sceneAspect.width} />
+              </label>
+              <label class="field">
+                <span class="field-label">Aspect H</span>
+                <input class="input tabular" type="number" min="0.1" step="0.1" bind:value={draft.media.sceneAspect.height} />
+              </label>
+              <label class="field">
+                <span class="field-label">Tolerance</span>
+                <input class="input tabular" type="number" min="0" max="1" step="0.01" bind:value={draft.media.sceneAspect.tolerance} />
+              </label>
+            </div>
+            <label class="toggle-row">
+              <input type="checkbox" bind:checked={draft.media.pixelated} />
+              <span>Pixelated rendering</span>
+            </label>
+          {:else}
+            <p class="empty-note">Using default 1:1 scene aspect and asset limits.</p>
+          {/if}
+
+          <div class="audio-summary">
+            <span class="field-label">Audio</span>
+            {#if draft.audio?.generator}
+              <span class="badge mono">
+                synth · {draft.audio.generator.tracks.length} tracks · {draft.audio.generator.sampleRate} Hz
+              </span>
+            {:else if draft.audio?.tracks}
+              <span class="badge mono">{Object.keys(draft.audio.tracks).length} custom tracks</span>
+            {:else}
+              <span class="badge">Not configured</span>
+            {/if}
+            <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
+              Edit in JSON
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 7. QA Thresholds -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>QA &amp; Simulation Thresholds</h2>
+        <label class="toggle-row compact">
+          <input
+            type="checkbox"
+            checked={Boolean(draft.qa)}
+            onchange={(e) => toggleQa((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>Enable custom QA</span>
+        </label>
+      </div>
+      <div class="panel-body">
+        {#if draft.qa}
+          <div class="grid-4">
+            <label class="field">
+              <span class="field-label">Win Rate Min</span>
+              <input
+                class="input tabular"
+                type="number"
+                min="0"
+                max="1"
+                step="0.05"
+                value={draft.qa.winRateBand?.[0] ?? 0.15}
+                oninput={(e) => setWinRateBand(0, (e.currentTarget as HTMLInputElement).value)}
+              />
+            </label>
+            <label class="field">
+              <span class="field-label">Win Rate Max</span>
+              <input
+                class="input tabular"
+                type="number"
+                min="0"
+                max="1"
+                step="0.05"
+                value={draft.qa.winRateBand?.[1] ?? 0.85}
+                oninput={(e) => setWinRateBand(1, (e.currentTarget as HTMLInputElement).value)}
+              />
+            </label>
+            <label class="field">
+              <span class="field-label">Max Ending Share</span>
+              <input
+                class="input tabular"
+                type="number"
+                min="0"
+                max="1"
+                step="0.05"
+                bind:value={draft.qa.maxEndingShare}
+              />
+            </label>
+            <label class="field">
+              <span class="field-label">Dedup Threshold</span>
+              <input
+                class="input tabular"
+                type="number"
+                min="0"
+                max="1"
+                step="0.01"
+                bind:value={draft.qa.dedupThreshold}
+              />
+            </label>
+          </div>
+          <div style="margin-top: 12px; max-width: 240px;">
+            <label class="field">
+              <span class="field-label">i18n Profile</span>
+              <select class="select mono" bind:value={draft.qa.i18nProfile}>
+                <option value="generic">generic</option>
+                <option value="mobile-compact">mobile-compact</option>
+              </select>
+            </label>
+          </div>
+        {:else}
+          <p class="empty-note">Using default harness QA thresholds.</p>
+        {/if}
+      </div>
+    </section>
+
+    <!-- 8. Opt-in Systems: Reactive Character & Identity Pool -->
+    <div class="grid-2-panels">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Reactive Character (Opt-In)</h2>
+          <label class="toggle-row compact">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.character)}
+              onchange={(e) => toggleCharacter((e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>Enable</span>
+          </label>
+        </div>
+        <div class="panel-body form-stack">
+          {#if draft.character}
+            <div class="grid-2">
+              <label class="field">
+                <span class="field-label">Default Mood</span>
+                <select class="select mono" bind:value={draft.character.defaultMood}>
+                  {#each CHARACTER_MOODS as mood}
+                    <option value={mood}>{mood}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Pack Path (optional)</span>
+                <input class="input mono" type="text" bind:value={draft.character.packPath} placeholder="assets/characters" />
+              </label>
+            </div>
+
+            <div class="sub-list">
+              <div class="sub-list-header">
+                <span class="field-label">Age Stages</span>
+                <button type="button" class="btn btn-sm" onclick={addAgeStage}>
+                  <Icon name="plus" size={13} /> Add Stage
+                </button>
+              </div>
+              {#if !draft.character.ageStages || draft.character.ageStages.length === 0}
+                <p class="empty-note">No phase-based age stages.</p>
+              {:else}
+                {#each draft.character.ageStages as st, i}
+                  <div class="pair-row">
+                    <select class="select mono" aria-label="Age stage {i + 1}" bind:value={st.stage}>
+                      {#each CHARACTER_AGE_STAGES as s}
+                        <option value={s}>{s}</option>
+                      {/each}
+                    </select>
+                    <input
+                      class="input tabular"
+                      type="number"
+                      min="1"
+                      step="1"
+                      aria-label="Age stage {i + 1} minPhase"
+                      bind:value={st.minPhase}
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      aria-label="Remove age stage {i + 1}"
+                      onclick={() => removeAgeStage(i)}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                {/each}
+              {/if}
+            </div>
+
+            <div class="audio-summary">
+              <span class="field-label">Mood &amp; Rig Rules</span>
+              <span class="badge tabular">{draft.character.moodRules.length} mood · {draft.character.rules?.length ?? 0} rig</span>
+              <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
+                Edit rules in JSON
+              </button>
+            </div>
+          {:else}
+            <p class="empty-note">Disabled. Enable to configure mood/rig rules, age stages, and character packs.</p>
+          {/if}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Identity Pool (Opt-In)</h2>
+          <label class="toggle-row compact">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.identity)}
+              onchange={(e) => toggleIdentity((e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>Enable</span>
+          </label>
+        </div>
+        <div class="panel-body form-stack">
+          {#if draft.identity}
+            <label class="field">
+              <span class="field-label">Weighting</span>
+              <select class="select mono" bind:value={draft.identity.weighting}>
+                <option value="population">population</option>
+                <option value="uniform">uniform</option>
+              </select>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" bind:checked={draft.identity.enableProseTokens} />
+              <span>Enable prose tokens</span>
+              <span class="field-hint"><code>{"{{persona.name}}"}</code></span>
+            </label>
+            <div class="field">
+              <span class="field-label">
+                Countries
+                <span class="field-hint">({draft.identity.countries?.length ? `${draft.identity.countries.length} selected` : "all"})</span>
+              </span>
+              <div class="country-grid">
+                {#each IDENTITY_COUNTRY_CODES as code}
+                  <button
+                    type="button"
+                    class="country-chip mono"
+                    class:selected={Boolean(draft.identity.countries?.includes(code))}
+                    onclick={() => toggleCountry(code)}
+                  >
+                    {code}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <p class="empty-note">Disabled. Enable to configure deterministic player identity pools.</p>
+          {/if}
+        </div>
+      </section>
+    </div>
+
+    <div class="cli-hint mono">
+      <span>CLI:</span>
+      <code>zerostory validate "{worldDir || slug}" --json</code>
+    </div>
+  {/if}
 
   {#if diagnostics.length > 0}
     <section class="panel">
       <div class="panel-header">
         <h2>Diagnostics</h2>
-        <span class="badge tabular">{diagnostics.length}</span>
+        <div class="header-actions">
+          {#if errorCount > 0}
+            <span class="badge badge-danger tabular">{errorCount} err</span>
+          {/if}
+          {#if warningCount > 0}
+            <span class="badge badge-warning tabular">{warningCount} warn</span>
+          {/if}
+          <span class="badge tabular">{diagnostics.length}</span>
+        </div>
       </div>
       <div class="diag-list">
         {#each diagnostics as d}
@@ -193,12 +1266,249 @@ $effect(() => {
 
 <style>
   .page {
-    padding: 20px 28px 40px;
+    padding: 20px 28px 48px;
     display: flex;
     flex-direction: column;
     gap: 16px;
     max-width: 1180px;
     width: 100%;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .toolbar-meta,
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .form-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .grid-2-panels {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .chip-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 99px;
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-default);
+    font-size: 12px;
+  }
+  .chip-remove {
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    cursor: pointer;
+    padding: 0 2px;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .chip-remove:hover {
+    color: var(--danger);
+  }
+  .inline-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .input-compact {
+    width: 112px;
+    padding: 4px 8px;
+    font-size: 12.5px;
+  }
+  .input-num {
+    width: 78px;
+  }
+  .input-hex {
+    width: 96px;
+    padding: 4px 8px;
+    font-size: 12.5px;
+  }
+  .select-compact {
+    width: auto;
+    padding: 4px 8px;
+    font-size: 12.5px;
+  }
+  .toggle-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--ink-primary);
+    cursor: pointer;
+    flex-wrap: wrap;
+  }
+  .toggle-row.compact {
+    font-size: 12.5px;
+    color: var(--ink-secondary);
+  }
+  .sub-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .sub-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .list-row {
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) auto auto auto;
+    align-items: center;
+    gap: 8px;
+  }
+  .metric-grid-head {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 64px 64px 64px 32px;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    padding: 0 2px;
+  }
+  .metric-grid-row {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 64px 64px 64px 32px;
+    gap: 6px;
+    align-items: center;
+  }
+  .metric-grid-row .input {
+    padding: 5px 8px;
+    font-size: 12.5px;
+  }
+  .ending-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ending-card {
+    padding: 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-recessed);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ending-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .inline-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .arch-row {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr 80px 32px;
+    gap: 8px;
+    align-items: center;
+  }
+  .pair-row {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr 32px;
+    gap: 8px;
+    align-items: center;
+  }
+  .swatch-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .swatch-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-recessed);
+  }
+  .color-picker {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .audio-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+  }
+  .country-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+  }
+  .country-chip {
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-input);
+    color: var(--ink-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .country-chip.selected {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .empty-note {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--ink-muted);
   }
   .editor-wrap {
     padding: 16px;
@@ -208,7 +1518,7 @@ $effect(() => {
   }
   .json-editor {
     width: 100%;
-    min-height: 460px;
+    min-height: 480px;
     padding: 14px;
     font-size: 12.5px;
     line-height: 1.5;
@@ -248,8 +1558,26 @@ $effect(() => {
     font-size: 11.5px;
     color: var(--ink-muted);
   }
-  .muted {
-    color: var(--ink-muted);
-    font-size: 13px;
+
+  @media (max-width: 960px) {
+    .grid-2-panels,
+    .grid-4 {
+      grid-template-columns: 1fr;
+    }
+    .grid-3 {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 640px) {
+    .page {
+      padding: 16px;
+    }
+    .grid-2 {
+      grid-template-columns: 1fr;
+    }
+    .metric-grid-head,
+    .metric-grid-row {
+      grid-template-columns: 1fr 1fr 54px 54px 54px 28px;
+    }
   }
 </style>

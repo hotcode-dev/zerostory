@@ -136,7 +136,7 @@
     "i18nProfile": "generic",
     "dedupThreshold": 0.78
   },
-  "avatar": {
+  "character": {
     "generator": {
       "kind": "dicebear",
       "styleId": "open-peeps",

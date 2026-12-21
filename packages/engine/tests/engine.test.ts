@@ -11,7 +11,7 @@ import {
   applyEffects,
   createGameSession,
   createInitialState,
-  deriveAvatarSeed,
+  deriveCharacterSeed,
   deserializeState,
   evaluateArchetype,
   evaluateEnding,
@@ -19,8 +19,9 @@ import {
   getSaveKey,
   interpolateText,
   isValidGameState,
-  resolveAvatarAssetPath,
-  resolveAvatarState,
+  resolveCharacterAssetPath,
+  resolveCharacterRig,
+  resolveCharacterState,
   resolvePersonaView,
   rollPersonaIndices,
   selectNextStorylet,
@@ -436,7 +437,7 @@ describe("@zerostory/engine", () => {
     expect(failSession.getView().locale).toBe("en");
   });
 
-  test("resolveAvatarState and resolveAvatarAssetPath fallback precedence", () => {
+  test("resolveCharacterState, resolveCharacterAssetPath, and resolveCharacterRig", () => {
     const manifest = JSON.parse(
       readFileSync(join(FIXTURE_DIR, "manifest.json"), "utf8"),
     ) as WorldManifest;
@@ -444,13 +445,13 @@ describe("@zerostory/engine", () => {
       readFileSync(join(FIXTURE_DIR, "chunks/global.json"), "utf8"),
     ) as GlobalChunk;
     const state = createInitialState(globalChunk, manifest, 42);
-    const s1 = deriveAvatarSeed(42);
-    const avatarState = resolveAvatarState(state, {
+    const s1 = deriveCharacterSeed(42);
+    const charState = resolveCharacterState(state, {
       defaultMood: "neutral",
       moodRules: [],
       ageStages: [{ stage: "young", minPhase: 1 }],
     });
-    expect(avatarState).toEqual({ seed: s1, mood: "neutral", ageStage: "young" });
+    expect(charState).toEqual({ seed: s1, mood: "neutral", ageStage: "young" });
 
     const entryBase = {
       format: "svg" as const,
@@ -462,17 +463,89 @@ describe("@zerostory/engine", () => {
     };
     const pack = {
       entries: {
-        v1_young_neutral: { ...entryBase, path: "assets/avatars/v1_young_neutral.svg" },
-        young: { ...entryBase, path: "assets/avatars/young.svg" },
-        neutral: { ...entryBase, path: "assets/avatars/neutral.svg" },
-        default: { ...entryBase, path: "assets/avatars/default.svg" },
+        v1_young_neutral: { ...entryBase, path: "assets/characters/v1_young_neutral.svg" },
+        young: { ...entryBase, path: "assets/characters/young.svg" },
+        neutral: { ...entryBase, path: "assets/characters/neutral.svg" },
+        default: { ...entryBase, path: "assets/characters/default.svg" },
       },
     };
-    expect(resolveAvatarAssetPath(avatarState, pack, 1)).toBe(
-      "assets/avatars/v1_young_neutral.svg",
+    expect(resolveCharacterAssetPath(charState, pack, 1)).toBe(
+      "assets/characters/v1_young_neutral.svg",
     );
     // Without variantIndex, ageStage ("young") wins over mood ("neutral")
-    expect(resolveAvatarAssetPath(avatarState, pack)).toBe("assets/avatars/young.svg");
+    expect(resolveCharacterAssetPath(charState, pack)).toBe("assets/characters/young.svg");
+
+    // v2 rig resolution: base identity + anchors + stacked overlays + hide
+    const rigAsset = (p: string) => ({
+      path: p,
+      format: "png" as const,
+      width: 64,
+      height: 64,
+      pixelated: true,
+      bytes: 64,
+      sha256: SHA_A,
+    });
+    const rigPack = {
+      schemaVersion: 2 as const,
+      canvas: { width: 64, height: 64 },
+      pixelated: true,
+      slots: [
+        { id: "body", z: 10, optional: false, stack: false },
+        { id: "eyes", z: 20, optional: false, stack: false, anchorFrom: "body" },
+        { id: "injury", z: 30, optional: true, stack: true },
+      ],
+      parts: {
+        body: [{ id: "fox", asset: rigAsset("body/fox.png"), anchors: { eyes: [2, -4] } }],
+        eyes: [
+          {
+            id: "round",
+            asset: rigAsset("eyes/round.png"),
+            variants: { dead: rigAsset("eyes/dead.png") },
+          },
+        ],
+        injury: [
+          { id: "scratches", asset: rigAsset("injury/scratches.png") },
+          { id: "blood", asset: rigAsset("injury/blood.png") },
+        ],
+      },
+    };
+    const rigState = { ...state, stats: { ...state.stats, lantern: 20 } };
+    const layers = resolveCharacterRig(
+      rigState,
+      {
+        defaultMood: "neutral",
+        moodRules: [],
+        rules: [
+          {
+            slot: "injury",
+            part: "scratches",
+            priority: 10,
+            condition: { op: "cmp", target: "stat", id: "lantern", cmp: "lte", value: 60 },
+          },
+          {
+            slot: "injury",
+            part: "blood",
+            priority: 20,
+            condition: { op: "cmp", target: "stat", id: "lantern", cmp: "lte", value: 30 },
+          },
+          {
+            slot: "eyes",
+            variant: "dead",
+            priority: 100,
+            condition: { op: "cmp", target: "stat", id: "lantern", cmp: "lte", value: 25 },
+          },
+        ],
+      },
+      rigPack,
+    );
+    expect(layers.map((l) => l.path)).toEqual([
+      "body/fox.png",
+      "eyes/dead.png",
+      "injury/scratches.png",
+      "injury/blood.png",
+    ]);
+    expect(layers[1]?.x).toBe(2);
+    expect(layers[1]?.y).toBe(-4);
   });
 
   test("locale-agnostic identity rolling and resolution without requiring 'en'", () => {

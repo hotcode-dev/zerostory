@@ -1,4 +1,4 @@
-export * from "./avatar-resolver.ts";
+export * from "./character-resolver.ts";
 export * from "./chunk-loader.ts";
 export * from "./identity-resolver.ts";
 export * from "./interpolate.ts";

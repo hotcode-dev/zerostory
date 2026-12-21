@@ -1,7 +1,7 @@
 import type {
+  AnyCharacterAssetManifest,
   AssetManifestEntry,
   AudioAssetManifestEntry,
-  AvatarAssetManifest,
   GameState,
   GlobalChunk,
   IdentityPool,
@@ -74,11 +74,20 @@ function assertIdentityPool(raw: unknown): IdentityPool {
   return raw as unknown as IdentityPool;
 }
 
-function assertAvatarAssetManifest(raw: unknown): AvatarAssetManifest {
-  if (!isRecord(raw) || !isRecord(raw.entries)) {
-    throw new Error("Invalid AvatarAssetManifest payload");
+function assertCharacterAssetManifest(raw: unknown): AnyCharacterAssetManifest {
+  if (!isRecord(raw)) {
+    throw new Error("Invalid CharacterAssetManifest payload");
   }
-  return raw as unknown as AvatarAssetManifest;
+  if (raw.schemaVersion === 2) {
+    if (!Array.isArray(raw.slots) || !isRecord(raw.parts) || !isRecord(raw.canvas)) {
+      throw new Error("Invalid CharacterRigAssetManifest payload");
+    }
+    return raw as unknown as AnyCharacterAssetManifest;
+  }
+  if (!isRecord(raw.entries)) {
+    throw new Error("Invalid CharacterAssetManifest payload");
+  }
+  return raw as unknown as AnyCharacterAssetManifest;
 }
 
 export interface FetchResponse {
@@ -144,7 +153,7 @@ export class ChunkLoader {
   private manifest: WorldManifest | null = null;
   private globalChunk: GlobalChunk | null = null;
   private identityPool: IdentityPool | null = null;
-  private avatarPack: AvatarAssetManifest | null = null;
+  private characterPack: AnyCharacterAssetManifest | null = null;
   private currentLocale = "";
   private readonly storyletChunks = new Map<string, StoryletChunk>();
   private readonly localeChunks = new Map<string, Map<string, LocaleChunk>>();
@@ -256,16 +265,17 @@ export class ChunkLoader {
           })
       : Promise.resolve(null);
 
-    const avatarPackPromise: Promise<AvatarAssetManifest | null> = manifest.avatarPack?.path
-      ? this.fetchJsonWithRetry(this.buildUrl(manifest.avatarPack.path))
-          .then((raw) => assertAvatarAssetManifest(raw))
+    const characterPackPromise: Promise<AnyCharacterAssetManifest | null> = manifest.characterPack
+      ?.path
+      ? this.fetchJsonWithRetry(this.buildUrl(manifest.characterPack.path))
+          .then((raw) => assertCharacterAssetManifest(raw))
           .catch((err) => {
             const globalConsole = (
               globalThis as { console?: { error?: (...args: unknown[]) => void } }
             ).console;
             globalConsole?.error?.("[zerostory]", {
-              assetKind: "avatar-pack",
-              path: manifest.avatarPack?.path,
+              assetKind: "character-pack",
+              path: manifest.characterPack?.path,
               err,
             });
             return null;
@@ -278,7 +288,7 @@ export class ChunkLoader {
       rawGlobalLocale,
       rawInitialLocale,
       loadedIdentityPool,
-      loadedAvatarPack,
+      loadedCharacterPack,
     ] = await Promise.all([
       this.fetchJsonWithRetry(this.buildUrl("chunks/global.json")),
       this.fetchJsonWithRetry(this.buildUrl(`chunks/${manifest.initialChunkId}.json`)),
@@ -287,7 +297,7 @@ export class ChunkLoader {
         this.buildUrl(`locales/${chosenLocale}/${manifest.initialChunkId}.json`),
       ),
       identityPoolPromise,
-      avatarPackPromise,
+      characterPackPromise,
     ]);
 
     const globalChunk = assertGlobalChunk(rawGlobal);
@@ -297,7 +307,7 @@ export class ChunkLoader {
 
     this.globalChunk = globalChunk;
     this.identityPool = loadedIdentityPool;
-    this.avatarPack = loadedAvatarPack;
+    this.characterPack = loadedCharacterPack;
     this.currentLocale = chosenLocale;
     this.storyletChunks.set(initialChunk.chunkId, initialChunk);
 
@@ -513,8 +523,8 @@ export class ChunkLoader {
     return this.identityPool;
   }
 
-  getAvatarPack(): AvatarAssetManifest | null {
-    return this.avatarPack;
+  getCharacterPack(): AnyCharacterAssetManifest | null {
+    return this.characterPack;
   }
 
   tryTranslate(key: string, state?: GameState, persona?: ResolvedPersonaView): string | undefined {

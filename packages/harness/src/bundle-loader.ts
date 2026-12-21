@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  AnyCharacterAssetManifest,
   GlobalChunk,
   IdentityPool,
   LocaleChunk,
@@ -47,5 +48,13 @@ export function loadWorldBundleFromDir(distDir: string): WorldBundleData {
     }
   }
 
-  return { manifest, globalChunk, chunks, locales, identityPool };
+  let characterPack: AnyCharacterAssetManifest | undefined;
+  if (manifest.characterPack?.path) {
+    const charPath = join(distDir, manifest.characterPack.path);
+    if (existsSync(charPath)) {
+      characterPack = JSON.parse(readFileSync(charPath, "utf8")) as AnyCharacterAssetManifest;
+    }
+  }
+
+  return { manifest, globalChunk, chunks, locales, identityPool, characterPack };
 }

@@ -1,6 +1,6 @@
 export * from "./exporter.ts";
 export * from "./fs-security.ts";
-export * from "./generators/dicebear-avatars.ts";
+export * from "./generators/dicebear-characters.ts";
 export * from "./generators/identity-pool.ts";
 export * from "./generators/sfx-synth.ts";
 export * from "./i18n-diff.ts";

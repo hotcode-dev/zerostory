@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AudioConfigSchema } from "./audio.ts";
-import { AvatarConfigSchema } from "./avatar.ts";
+import { CharacterConfigSchema } from "./character.ts";
 import { IdentityConfigSchema } from "./identity.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
 import { SceneMediaConfigSchema } from "./scene.ts";
@@ -123,7 +123,7 @@ export const WorldSourceConfigSchema = z
     media: SceneMediaConfigSchema.optional(),
     audio: AudioConfigSchema.optional(),
     qa: WorldQaConfigSchema.optional(),
-    avatar: AvatarConfigSchema.optional(),
+    character: CharacterConfigSchema.optional(),
     identity: IdentityConfigSchema.optional(),
     authorNotes: z.string().optional(),
   })

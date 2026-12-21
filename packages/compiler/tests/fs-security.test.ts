@@ -71,15 +71,15 @@ describe("fs-security", () => {
 
   test("confinePackRoot and confinePackEntry enforce containment", () => {
     const worldDir = makeTemp();
-    const packDir = join(worldDir, "assets", "avatars");
+    const packDir = join(worldDir, "assets", "characters");
     mkdirSync(packDir, { recursive: true });
     writeFileSync(join(packDir, "pack.json"), "{}");
     writeFileSync(join(packDir, "default.svg"), "<svg/>");
 
     const { realPackRoot, realManifestFile } = confinePackRoot(
-      "assets/avatars",
+      "assets/characters",
       worldDir,
-      "avatarPack",
+      "characterPack",
     );
     expect(realManifestFile.endsWith("pack.json")).toBe(true);
     expect(confinePackEntry("default.svg", realPackRoot, "default").endsWith("default.svg")).toBe(

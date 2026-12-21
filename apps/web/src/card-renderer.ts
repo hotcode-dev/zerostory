@@ -1,17 +1,23 @@
 import type { ResultCardPayload } from "@zerostory/engine";
 
-export interface AvatarCardSource {
+export interface CharacterCardLayer {
   url: string;
   pixelated: boolean;
+  x?: number;
+  y?: number;
+  canvasWidth?: number;
+  canvasHeight?: number;
 }
+
+export type CharacterCardSource = CharacterCardLayer | CharacterCardLayer[];
 
 const CARD_WIDTH = 1080;
 const CARD_HEIGHT = 1920;
 const SCENE_STAGE_HEIGHT = 1080;
 const DIVIDER_HEIGHT = 4;
-const AVATAR_SIZE = 168;
-const AVATAR_X = 848;
-const AVATAR_Y = 996;
+const CHARACTER_SIZE = 168;
+const CHARACTER_X = 848;
+const CHARACTER_Y = 996;
 const DEFAULT_SURFACE_HEX = "#0B132B";
 const MAX_SURFACE_LUMINANCE = 0.12;
 const FONT_STACK =
@@ -187,26 +193,35 @@ async function drawSceneStage(
   }
 }
 
-async function drawAvatarSlot(
-  ctx: CanvasRenderingContext2D,
-  source: AvatarCardSource,
-  borderColor: string,
-  surfaceColor: string,
-): Promise<void> {
-  const res = await fetch(source.url);
+async function loadImageFromUrl(
+  url: string,
+): Promise<{ img: HTMLImageElement; objectUrl: string }> {
+  const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} loading avatar asset ${source.url}`);
+    throw new Error(`HTTP ${res.status} loading character asset ${url}`);
   }
   const blob = await res.blob();
   const objectUrl = URL.createObjectURL(blob);
-  try {
-    const img = new Image();
-    img.src = objectUrl;
-    await img.decode();
+  const img = new Image();
+  img.src = objectUrl;
+  await img.decode();
+  return { img, objectUrl };
+}
 
-    const cx = AVATAR_X + AVATAR_SIZE / 2;
-    const cy = AVATAR_Y + AVATAR_SIZE / 2;
-    const r = AVATAR_SIZE / 2;
+async function drawCharacterSlot(
+  ctx: CanvasRenderingContext2D,
+  source: CharacterCardSource,
+  borderColor: string,
+  surfaceColor: string,
+): Promise<void> {
+  const layers = Array.isArray(source) ? source : [source];
+  if (layers.length === 0) return;
+
+  const loaded = await Promise.all(layers.map((layer) => loadImageFromUrl(layer.url)));
+  try {
+    const cx = CHARACTER_X + CHARACTER_SIZE / 2;
+    const cy = CHARACTER_Y + CHARACTER_SIZE / 2;
+    const r = CHARACTER_SIZE / 2;
 
     ctx.save();
     ctx.beginPath();
@@ -216,8 +231,17 @@ async function drawAvatarSlot(
     ctx.fill();
     ctx.clip();
 
-    ctx.imageSmoothingEnabled = !source.pixelated;
-    ctx.drawImage(img, AVATAR_X, AVATAR_Y, AVATAR_SIZE, AVATAR_SIZE);
+    for (let i = 0; i < layers.length; i++) {
+      const layer = layers[i];
+      const item = loaded[i];
+      if (!layer || !item) continue;
+      ctx.imageSmoothingEnabled = !layer.pixelated;
+      const scaleX = layer.canvasWidth ? CHARACTER_SIZE / layer.canvasWidth : 1;
+      const scaleY = layer.canvasHeight ? CHARACTER_SIZE / layer.canvasHeight : 1;
+      const dx = CHARACTER_X + (layer.x ?? 0) * scaleX;
+      const dy = CHARACTER_Y + (layer.y ?? 0) * scaleY;
+      ctx.drawImage(item.img, dx, dy, CHARACTER_SIZE, CHARACTER_SIZE);
+    }
     ctx.restore();
 
     ctx.save();
@@ -228,13 +252,15 @@ async function drawAvatarSlot(
     ctx.stroke();
     ctx.restore();
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    for (const item of loaded) {
+      URL.revokeObjectURL(item.objectUrl);
+    }
   }
 }
 
 export async function renderResultCardPng(
   payload: ResultCardPayload,
-  avatarSource?: AvatarCardSource,
+  characterSource?: CharacterCardSource,
 ): Promise<File> {
   const canvas = document.createElement("canvas");
   canvas.width = CARD_WIDTH;
@@ -266,11 +292,15 @@ export async function renderResultCardPng(
   ctx.fillStyle = accentColor;
   ctx.fillRect(0, SCENE_STAGE_HEIGHT, CARD_WIDTH, DIVIDER_HEIGHT);
 
-  if (avatarSource) {
+  if (characterSource) {
     try {
-      await drawAvatarSlot(ctx, avatarSource, accentColor, surfaceColor);
+      await drawCharacterSlot(ctx, characterSource, accentColor, surfaceColor);
     } catch (err) {
-      console.error("[zerostory]", { assetKind: "card-avatar", endingId: payload.endingId, err });
+      console.error("[zerostory]", {
+        assetKind: "card-character",
+        endingId: payload.endingId,
+        err,
+      });
     }
   }
 
@@ -303,7 +333,7 @@ export async function renderResultCardPng(
   // Persona header row
   let cursorY = SCENE_STAGE_HEIGHT + 148;
   if (payload.persona) {
-    const idMaxW = avatarSource ? topRowMaxWidth : contentWidth;
+    const idMaxW = characterSource ? topRowMaxWidth : contentWidth;
     const baseY = SCENE_STAGE_HEIGHT + 108 + 20;
     let idX = padX;
     ctx.fillStyle = fgColor;

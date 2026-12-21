@@ -9,7 +9,7 @@ import {
   type WorldSourceConfig,
 } from "@zerostory/schema";
 import { confinePath, writeFileAtomic } from "../fs-security.ts";
-import { OptionalDependencyError } from "./dicebear-avatars.ts";
+import { OptionalDependencyError } from "./dicebear-characters.ts";
 
 export const MAX_IDENTITY_POOL_GZIP_BYTES = 25 * 1024;
 const NAMES_PER_COUNTRY = 12;

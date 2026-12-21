@@ -499,7 +499,9 @@ export function loadWorldSource(
     defaultSceneAspect: { width: sceneAspect.width, height: sceneAspect.height },
     chunks: chunkEntries,
     assets: mediaRes.assets,
-    ...(mediaRes.avatarManifest ? { avatarPack: { path: "assets/avatars/pack.json" } } : {}),
+    ...(mediaRes.characterManifest
+      ? { characterPack: { path: "assets/characters/pack.json" } }
+      : {}),
     ...(identityPool ? { identityPool: { path: "assets/identity-pool.json" } } : {}),
   };
 
@@ -544,12 +546,13 @@ export function loadWorldSource(
     })),
     globalStorylets,
     ...(world.palette ? { palette: world.palette } : {}),
-    ...(world.avatar
+    ...(world.character
       ? {
-          avatar: {
-            moodRules: world.avatar.moodRules,
-            ...(world.avatar.ageStages ? { ageStages: world.avatar.ageStages } : {}),
-            defaultMood: world.avatar.defaultMood,
+          character: {
+            moodRules: world.character.moodRules,
+            ...(world.character.ageStages ? { ageStages: world.character.ageStages } : {}),
+            defaultMood: world.character.defaultMood,
+            ...(world.character.rules ? { rules: world.character.rules } : {}),
           },
         }
       : {}),

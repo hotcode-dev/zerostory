@@ -3,12 +3,11 @@ import {
   type SessionView,
   createGameSession,
   getSaveKey,
-  resolveAvatarAssetPath,
 } from "@zerostory/engine";
-import type { AvatarAssetManifest, AvatarResolvedState } from "@zerostory/schema";
+import type { AnyCharacterAssetManifest, ResolvedCharacterLayer } from "@zerostory/schema";
 import { createAudioPlayer } from "./audio-player.ts";
 import {
-  type AvatarCardSource,
+  type CharacterCardLayer,
   normalizeCardSurface,
   renderResultCardPng,
   shareResultCard,
@@ -133,7 +132,7 @@ async function boot(): Promise<void> {
   const { session } = created;
   const loader = session.getLoader();
   const manifest = loader.getManifest();
-  const avatarPack: AvatarAssetManifest | null = loader.getAvatarPack();
+  const characterPack: AnyCharacterAssetManifest | null = loader.getCharacterPack();
   const saveKey = getSaveKey(manifest.slug ?? manifest.worldHash);
   const savedRaw = storage.getItem(saveKey);
   if (savedRaw) {
@@ -149,35 +148,59 @@ async function boot(): Promise<void> {
   let renderedCardFile: File | null = null;
   let renderedCardUrl: string | null = null;
   let renderedCardKey: string | null = null;
-  let avatarFailed = false;
+  let characterFailed = false;
 
   const ui = (key: string) => session.translateUi(key);
   const audio = createAudioPlayer(storage);
   const randomSeed = () => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
 
-  function resolveAvatarEntry(state: AvatarResolvedState): AvatarCardSource | undefined {
-    if (!avatarPack || avatarFailed) return undefined;
-    const rel = resolveAvatarAssetPath(state, avatarPack);
-    if (!rel) return undefined;
-    const entry = Object.values(avatarPack.entries).find((e) => e.path === rel);
-    const cleanRel = rel.replace(/^\/+/, "");
-    return {
-      url: `${packBase}/${cleanRel}?v=${encodeURIComponent(manifest.worldHash)}`,
-      pixelated: Boolean(entry?.pixelated),
-    };
+  function toCardLayers(layers?: ResolvedCharacterLayer[]): CharacterCardLayer[] | undefined {
+    if (!characterPack || characterFailed || !layers || layers.length === 0) return undefined;
+    const canvasW = characterPack.schemaVersion === 2 ? characterPack.canvas.width : undefined;
+    const canvasH = characterPack.schemaVersion === 2 ? characterPack.canvas.height : undefined;
+    return layers.map((layer) => ({
+      url: `${packBase}/${layer.path.replace(/^\/+/, "")}?v=${encodeURIComponent(manifest.worldHash)}`,
+      pixelated: layer.pixelated,
+      x: layer.x,
+      y: layer.y,
+      canvasWidth: canvasW,
+      canvasHeight: canvasH,
+    }));
   }
 
-  function buildAvatarImg(state: AvatarResolvedState): HTMLImageElement | null {
-    const src = resolveAvatarEntry(state);
-    if (!src) return null;
-    const img = createEl("img", src.pixelated ? "avatar-img pixelated" : "avatar-img");
-    img.src = src.url;
-    img.alt = "";
-    img.addEventListener("error", () => {
-      avatarFailed = true;
-      img.hidden = true;
-    });
-    return img;
+  function buildCharacterRigEl(layers?: ResolvedCharacterLayer[]): HTMLElement | null {
+    const cardLayers = toCardLayers(layers);
+    if (!cardLayers || cardLayers.length === 0) return null;
+    if (cardLayers.length === 1 && cardLayers[0]?.x === 0 && cardLayers[0]?.y === 0) {
+      const only = cardLayers[0];
+      const img = createEl("img", only.pixelated ? "avatar-img pixelated" : "avatar-img");
+      img.src = only.url;
+      img.alt = "";
+      img.addEventListener("error", () => {
+        characterFailed = true;
+        img.hidden = true;
+      });
+      return img;
+    }
+    const rig = createEl("div", "character-rig");
+    for (const layer of cardLayers) {
+      const img = createEl(
+        "img",
+        layer.pixelated ? "character-layer pixelated" : "character-layer",
+      );
+      img.src = layer.url;
+      img.alt = "";
+      if (layer.x || layer.y) {
+        const px = layer.canvasWidth ? (layer.x ?? 0) / layer.canvasWidth : 0;
+        const py = layer.canvasHeight ? (layer.y ?? 0) / layer.canvasHeight : 0;
+        img.style.transform = `translate(${px * 100}%, ${py * 100}%)`;
+      }
+      img.addEventListener("error", () => {
+        img.hidden = true;
+      });
+      rig.appendChild(img);
+    }
+    return rig;
   }
 
   function clearCardCache(): void {
@@ -195,10 +218,8 @@ async function boot(): Promise<void> {
     const key = `${payload.endingId}:${payload.locale}`;
     if (renderedCardKey === key && renderedCardFile) return;
     try {
-      const avatarSource = payload.avatarState
-        ? resolveAvatarEntry(payload.avatarState)
-        : undefined;
-      const file = await renderResultCardPng(payload, avatarSource);
+      const characterSource = toCardLayers(payload.characterLayers);
+      const file = await renderResultCardPng(payload, characterSource);
       clearCardCache();
       renderedCardFile = file;
       renderedCardKey = key;
@@ -340,11 +361,16 @@ async function boot(): Promise<void> {
     stageTop.appendChild(charBtn);
     stage.appendChild(stageTop);
 
-    if (avatarPack && view.avatarState && !avatarFailed) {
+    if (
+      characterPack &&
+      view.characterLayers &&
+      view.characterLayers.length > 0 &&
+      !characterFailed
+    ) {
       const badge = createEl("div", "avatar-badge avatar-badge-static");
-      const avatarImg = buildAvatarImg(view.avatarState);
-      if (avatarImg) {
-        badge.appendChild(avatarImg);
+      const rigEl = buildCharacterRigEl(view.characterLayers);
+      if (rigEl) {
+        badge.appendChild(rigEl);
         stage.appendChild(badge);
       }
     }
@@ -437,7 +463,7 @@ async function boot(): Promise<void> {
 
     const hero = createEl("div", "dossier-hero");
     const portrait = createEl("div", "dossier-portrait");
-    const img = view.avatarState ? buildAvatarImg(view.avatarState) : null;
+    const img = buildCharacterRigEl(view.characterLayers);
     portrait.appendChild(img ?? createIconSvg(ICON_USER, "dossier-monogram"));
     hero.appendChild(portrait);
 
@@ -449,9 +475,11 @@ async function boot(): Promise<void> {
     const tags = createEl("div", "dossier-tags");
     if (view.persona?.badge)
       tags.appendChild(createEl("span", "dossier-tag accent", view.persona.badge));
-    if (view.avatarState) {
-      tags.appendChild(createEl("span", "dossier-tag", ui(`ui.age.${view.avatarState.ageStage}`)));
-      tags.appendChild(createEl("span", "dossier-tag", ui(`ui.mood.${view.avatarState.mood}`)));
+    if (view.characterState) {
+      tags.appendChild(
+        createEl("span", "dossier-tag", ui(`ui.age.${view.characterState.ageStage}`)),
+      );
+      tags.appendChild(createEl("span", "dossier-tag", ui(`ui.mood.${view.characterState.mood}`)));
     }
     if (tags.childElementCount > 0) idCol.appendChild(tags);
     hero.appendChild(idCol);

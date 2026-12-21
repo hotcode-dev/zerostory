@@ -1,5 +1,5 @@
 export * from "./audio.ts";
-export * from "./avatar.ts";
+export * from "./character.ts";
 export * from "./events.ts";
 export * from "./identity.ts";
 export * from "./predicate.ts";

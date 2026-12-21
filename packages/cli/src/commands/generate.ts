@@ -1,5 +1,5 @@
 import {
-  generateDicebearAvatars,
+  generateDicebearCharacters,
   generateIdentityPool,
   generateSfxAssets,
   loadWorldSource,
@@ -20,12 +20,12 @@ export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> 
   const target = positionals[0];
   const worldDir = resolveWorldDir(positionals[1]);
 
-  if (target !== "avatars" && target !== "identity" && target !== "sfx") {
+  if (target !== "characters" && target !== "identity" && target !== "sfx") {
     return emitUsageOrRuntimeError(
       "generate",
       worldDir,
       new Error(
-        `Unknown generate target "${target ?? ""}". Expected "avatars", "identity", or "sfx".`,
+        `Unknown generate target "${target ?? ""}". Expected "characters", "identity", or "sfx".`,
       ),
       json,
     );
@@ -33,10 +33,10 @@ export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> 
 
   try {
     const loaded = loadWorldSource(worldDir, { skipMedia: true });
-    if (target === "avatars") {
-      const res = await generateDicebearAvatars(worldDir, loaded.world);
+    if (target === "characters") {
+      const res = await generateDicebearCharacters(worldDir, loaded.world);
       return emitEnvelope({
-        command: "generate avatars",
+        command: "generate characters",
         worldDir,
         diagnostics: [],
         data: res,

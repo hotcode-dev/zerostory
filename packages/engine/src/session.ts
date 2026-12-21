@@ -2,15 +2,16 @@ import type {
   ActionRouter,
   AssetManifestEntry,
   AudioAssetManifestEntry,
-  AvatarResolvedState,
+  CharacterResolvedState,
   Ending,
   GameState,
   GlobalChunk,
   PlayerInput,
+  ResolvedCharacterLayer,
   ResolvedPersonaView,
   Storylet,
 } from "@zerostory/schema";
-import { resolveAvatarState } from "./avatar-resolver.ts";
+import { resolveCharacterRig, resolveCharacterState } from "./character-resolver.ts";
 import { ChunkLoader, type Fetcher, createFetchFetcher } from "./chunk-loader.ts";
 import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
 import {
@@ -105,7 +106,8 @@ export interface ResultCardPayload {
   phaseLabel: string;
   milestonesHeading: string;
   locale: string;
-  avatarState?: AvatarResolvedState;
+  characterState?: CharacterResolvedState;
+  characterLayers?: ResolvedCharacterLayer[];
   persona?: ResolvedPersonaView;
 }
 
@@ -133,7 +135,8 @@ export interface SessionView {
   isGameOver: boolean;
   hasAudioAssets: boolean;
   resultCardPayload: ResultCardPayload | null;
-  avatarState?: AvatarResolvedState;
+  characterState?: CharacterResolvedState;
+  characterLayers?: ResolvedCharacterLayer[];
   persona?: ResolvedPersonaView;
 }
 
@@ -432,9 +435,14 @@ export class GameSession {
     const topMilestoneKeys = selectTopMilestones(state.milestones, 3);
     const stats = this.buildStatViews(state);
     const locale = this.loader.getLocale();
-    const avatarState = globalChunk.avatar
-      ? resolveAvatarState(state, globalChunk.avatar, ending.category)
+    const charPack = this.loader.getCharacterPack();
+    const characterState = globalChunk.character
+      ? resolveCharacterState(state, globalChunk.character, ending.category)
       : undefined;
+    const characterLayers =
+      globalChunk.character && charPack
+        ? resolveCharacterRig(state, globalChunk.character, charPack, ending.category)
+        : undefined;
     const persona = this.resolvePersona(state, locale);
 
     return {
@@ -458,7 +466,8 @@ export class GameSession {
       phaseLabel: this.formatPhaseLabel(state, globalChunk),
       milestonesHeading: this.getMilestonesHeading(state),
       locale,
-      avatarState,
+      characterState,
+      characterLayers,
       persona,
     };
   }
@@ -585,9 +594,14 @@ export class GameSession {
       };
     }
 
-    const avatarState = globalChunk.avatar
-      ? resolveAvatarState(state, globalChunk.avatar, this.currentEnding?.category)
+    const charPack = this.loader.getCharacterPack();
+    const characterState = globalChunk.character
+      ? resolveCharacterState(state, globalChunk.character, this.currentEnding?.category)
       : undefined;
+    const characterLayers =
+      globalChunk.character && charPack
+        ? resolveCharacterRig(state, globalChunk.character, charPack, this.currentEnding?.category)
+        : undefined;
 
     return {
       state,
@@ -615,7 +629,8 @@ export class GameSession {
       isGameOver: this.currentEnding !== null,
       hasAudioAssets,
       resultCardPayload: this.getResultCardPayload(),
-      avatarState,
+      characterState,
+      characterLayers,
       persona,
     };
   }

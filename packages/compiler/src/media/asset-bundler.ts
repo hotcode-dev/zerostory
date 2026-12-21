@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import {
+  type AnyCharacterAssetManifest,
+  AnyCharacterPackManifestSchema,
   type AssetManifestEntry,
-  type AvatarAssetEntry,
-  type AvatarAssetManifest,
-  type AvatarFormat,
-  AvatarPackManifestSchema,
+  type CharacterAssetEntry,
+  type CharacterFormat,
+  type CharacterRigAssetPart,
+  type CharacterRigAssetRef,
   type HarnessDiagnostic,
   type SceneMediaConfig,
   SceneMediaConfigSchema,
@@ -21,7 +23,7 @@ import {
 } from "./image-probe.ts";
 import { sanitizeSvg } from "./svg-sanitizer.ts";
 
-const IMAGE_EXTS: Record<string, AvatarFormat> = {
+const IMAGE_EXTS: Record<string, CharacterFormat> = {
   ".svg": "svg",
   ".webp": "webp",
   ".png": "png",
@@ -38,7 +40,7 @@ const AUDIO_EXTS: Record<string, ProbedAudioFormat> = {
 export interface BundledAssetsResult {
   assets: Record<string, AssetManifestEntry>;
   files: Map<string, Buffer>;
-  avatarManifest?: AvatarAssetManifest;
+  characterManifest?: AnyCharacterAssetManifest;
   diagnostics: HarnessDiagnostic[];
 }
 
@@ -227,76 +229,41 @@ export function bundleWorldAssets(
     }
   }
 
-  // 3. Static avatar pack in assets/avatars/ (or world.avatar.packPath)
-  let avatarManifest: AvatarAssetManifest | undefined;
-  const avatarRelDir = world.avatar?.packPath ?? "assets/avatars";
-  const avatarAbsDir = join(worldDir, avatarRelDir);
-  if (existsSync(avatarAbsDir)) {
+  // 3. Static character pack in assets/characters/ (or world.character.packPath)
+  let characterManifest: AnyCharacterAssetManifest | undefined;
+  const charRelDir = world.character?.packPath ?? "assets/characters";
+  const charAbsDir = join(worldDir, charRelDir);
+  if (existsSync(charAbsDir)) {
     try {
-      const safeAvatarRoot = confinePath(worldDir, avatarRelDir, "avatar pack");
-      const packJsonPath = join(safeAvatarRoot, "pack.json");
-      let sourceEntries: Record<
-        string,
-        {
-          path: string;
-          format?: AvatarFormat;
-          width?: number;
-          height?: number;
-          pixelated?: boolean;
-        }
-      > = {};
-      let rootFormat: AvatarFormat | undefined;
-      let rootPixelated = false;
+      const safeCharRoot = confinePath(worldDir, charRelDir, "character pack");
+      const packJsonPath = join(safeCharRoot, "pack.json");
 
-      if (existsSync(packJsonPath)) {
-        const safePackJson = confinePath(safeAvatarRoot, "pack.json", "avatar pack.json");
-        const parsed = AvatarPackManifestSchema.parse(
-          JSON.parse(readFileSync(safePackJson, "utf8")),
-        );
-        sourceEntries = parsed.entries;
-        rootFormat = parsed.format;
-        rootPixelated = parsed.pixelated ?? false;
-      } else {
-        // Synthesize single "default" entry if default.<ext> exists
-        for (const fileName of readdirSync(safeAvatarRoot).sort()) {
-          const ext = extname(fileName).toLowerCase();
-          const fmt = IMAGE_EXTS[ext];
-          if (fmt && stemOf(fileName) === "default") {
-            sourceEntries = { default: { path: fileName, format: fmt } };
-            break;
-          }
-        }
-      }
-
-      const compiledEntries: Record<string, AvatarAssetEntry> = {};
-      for (const [key, entry] of Object.entries(sourceEntries)) {
-        const absFile = confinePackEntry(entry.path, safeAvatarRoot, key);
-        const ext = extname(entry.path).toLowerCase();
-        const format = entry.format ?? rootFormat ?? IMAGE_EXTS[ext];
-        if (!format) {
-          throw new Error(`Cannot infer image format for avatar entry "${key}" (${entry.path}).`);
-        }
-
+      const bundleSinglePart = (
+        relPath: string,
+        label: string,
+        fmt: CharacterFormat,
+        pixelated: boolean,
+      ): CharacterRigAssetRef => {
+        const absFile = confinePackEntry(relPath, safeCharRoot, label);
         const rawBuf = readFileSync(absFile);
         let outBuf: Buffer;
         let width: number;
         let height: number;
-
-        if (format === "svg") {
+        if (fmt === "svg") {
           const sanitized = sanitizeSvg(rawBuf.toString("utf8"), {
             maxBytes: media.maxSvgBytes,
             maxElements: media.maxSvgElements,
           });
           if (!sanitized.ok) {
-            throw new Error(`Avatar "${key}" failed SVG sanitization: ${sanitized.reason}`);
+            throw new Error(`Character "${label}" failed SVG sanitization: ${sanitized.reason}`);
           }
           for (const warn of sanitized.warnings) {
             diagnostics.push({
               severity: "warning",
               tier: 1,
               code: warn.code,
-              entityId: `avatar:${key}`,
-              file: `${avatarRelDir}/${entry.path}`,
+              entityId: `character:${label}`,
+              file: `${charRelDir}/${relPath}`,
               message: warn.message,
             });
           }
@@ -304,7 +271,7 @@ export function bundleWorldAssets(
           width = sanitized.width;
           height = sanitized.height;
         } else {
-          const probed = probeImageBuffer(rawBuf, format as ProbedImageFormat, {
+          const probed = probeImageBuffer(rawBuf, fmt as ProbedImageFormat, {
             maxBytes: media.maxRasterBytes,
             maxDimension: media.maxImageDimension,
             maxPixels: media.maxImagePixels,
@@ -313,37 +280,118 @@ export function bundleWorldAssets(
           width = probed.width;
           height = probed.height;
         }
-
-        const outPath = `assets/avatars/${entry.path.replace(/^[/\\]+/, "")}`;
-        compiledEntries[key] = {
+        const outPath = `assets/characters/${relPath.replace(/^[/\\]+/, "")}`;
+        files.set(outPath, outBuf);
+        return {
           path: outPath,
-          format,
+          format: fmt,
           width,
           height,
-          pixelated: entry.pixelated ?? rootPixelated,
+          pixelated,
           bytes: outBuf.byteLength,
           sha256: sha256Hex(outBuf),
         };
-        files.set(outPath, outBuf);
-      }
+      };
 
-      if (Object.keys(compiledEntries).length > 0) {
-        avatarManifest = { entries: compiledEntries };
-        files.set(
-          "assets/avatars/pack.json",
-          Buffer.from(JSON.stringify(avatarManifest, null, 2), "utf8"),
+      if (existsSync(packJsonPath)) {
+        const safePackJson = confinePath(safeCharRoot, "pack.json", "character pack.json");
+        const parsed = AnyCharacterPackManifestSchema.parse(
+          JSON.parse(readFileSync(safePackJson, "utf8")),
         );
+
+        if (parsed.schemaVersion === 2) {
+          const compiledParts: Record<string, CharacterRigAssetPart[]> = {};
+          for (const [slotId, partList] of Object.entries(parsed.parts)) {
+            compiledParts[slotId] = partList.map((part) => {
+              const asset = bundleSinglePart(
+                part.path,
+                `${slotId}/${part.id}`,
+                parsed.format,
+                parsed.pixelated,
+              );
+              const compiledVariants: Record<string, CharacterRigAssetRef> = {};
+              if (part.variants) {
+                for (const [varId, varPath] of Object.entries(part.variants)) {
+                  compiledVariants[varId] = bundleSinglePart(
+                    varPath,
+                    `${slotId}/${part.id}:${varId}`,
+                    parsed.format,
+                    parsed.pixelated,
+                  );
+                }
+              }
+              return {
+                id: part.id,
+                asset,
+                ...(part.variants ? { variants: compiledVariants } : {}),
+                ...(part.anchors ? { anchors: part.anchors } : {}),
+              };
+            });
+          }
+          characterManifest = {
+            schemaVersion: 2,
+            canvas: parsed.canvas,
+            pixelated: parsed.pixelated,
+            slots: parsed.slots,
+            parts: compiledParts,
+          };
+          files.set(
+            "assets/characters/pack.json",
+            Buffer.from(JSON.stringify(characterManifest, null, 2), "utf8"),
+          );
+        } else {
+          const rootFormat = parsed.format;
+          const rootPixelated = parsed.pixelated ?? false;
+          const compiledEntries: Record<string, CharacterAssetEntry> = {};
+          for (const [key, entry] of Object.entries(parsed.entries)) {
+            const ext = extname(entry.path).toLowerCase();
+            const format = entry.format ?? rootFormat ?? IMAGE_EXTS[ext];
+            if (!format) {
+              throw new Error(
+                `Cannot infer image format for character entry "${key}" (${entry.path}).`,
+              );
+            }
+            compiledEntries[key] = bundleSinglePart(
+              entry.path,
+              key,
+              format,
+              entry.pixelated ?? rootPixelated,
+            );
+          }
+          if (Object.keys(compiledEntries).length > 0) {
+            characterManifest = { entries: compiledEntries };
+            files.set(
+              "assets/characters/pack.json",
+              Buffer.from(JSON.stringify(characterManifest, null, 2), "utf8"),
+            );
+          }
+        }
+      } else {
+        // Synthesize single "default" entry if default.<ext> exists
+        for (const fileName of readdirSync(safeCharRoot).sort()) {
+          const ext = extname(fileName).toLowerCase();
+          const fmt = IMAGE_EXTS[ext];
+          if (fmt && stemOf(fileName) === "default") {
+            const ref = bundleSinglePart(fileName, "default", fmt, false);
+            characterManifest = { entries: { default: ref } };
+            files.set(
+              "assets/characters/pack.json",
+              Buffer.from(JSON.stringify(characterManifest, null, 2), "utf8"),
+            );
+            break;
+          }
+        }
       }
     } catch (err) {
       diagnostics.push({
         severity: "error",
         tier: 1,
-        code: "INVALID_AVATAR_PACK",
-        file: avatarRelDir,
+        code: "INVALID_CHARACTER_PACK",
+        file: charRelDir,
         message: err instanceof Error ? err.message : String(err),
       });
     }
   }
 
-  return { assets, files, avatarManifest, diagnostics };
+  return { assets, files, characterManifest, diagnostics };
 }

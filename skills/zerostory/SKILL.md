@@ -18,7 +18,7 @@ my-world/
   .zerostory-i18n/<lang>.lock.json # Per-locale SHA-256 baseline for stale-key detection
   identity-pool.json              # Optional persona pool (generated or hand-edited)
   assets/scenes/<bgTag>.<ext>     # 1:1 scene art (.svg, .png, .webp, .jpeg)
-  assets/avatars/pack.json        # Avatar manifest + static images
+  assets/characters/pack.json     # Character manifest + static images / rig parts
   assets/audio/<audioTag>.<ext>   # Audio assets (.mp3, .ogg, .wav) for BGM/SFX
 ```
 
@@ -77,12 +77,12 @@ my-world/
 ## Media & Optional Generators
 
 - **Default scene aspect ratio is `1:1`** (`tolerance: 0.05`). Square art matches PixelLab and standard AI image generators and fits the `1080x1920` result card's `1080x1080` square stage without cropping.
-- Set `"pixelated": true` in `media` or avatar entries for crisp pixel art (`image-rendering: pixelated`).
+- Set `"pixelated": true` in `media` or character entries for crisp pixel art (`image-rendering: pixelated`).
 - **Audio (`audioTag` & `sfxTag`):** Supply real `.mp3`, `.ogg`, or `.wav` assets under `assets/audio/<tag>.<ext>` (for production worlds, generated with dedicated sound tools such as ElevenLabs or sound libraries, parallel to PixelLab for images). Set `audioTag` on storylets/endings for scene BGM (persists across silent storylets; fades out on endings without `audioTag`) and `sfxTag` on actions/storylets/endings for one-shot SFX. Override looping per track via `audio.tracks.<tag>.loop` in `world.json`.
 - SVGs are strictly sanitized (no `<script>`, `<foreignObject>`, event handlers, `<!DOCTYPE>`, external URLs, or inline `style`). Raster images are header-probed for bounds.
-- Optional deterministic generators (placeholder/mock/test assets; `avatars`/`identity` require `optionalDependencies` installed, `sfx` is zero-dependency):
+- Optional deterministic generators (placeholder/mock/test assets; `characters`/`identity` require `optionalDependencies` installed, `sfx` is zero-dependency):
   ```sh
-  zerostory generate avatars [worldDir] --json
+  zerostory generate characters [worldDir] --json
   zerostory generate identity [worldDir] --json
   zerostory generate sfx [worldDir] --json                                   # Uses world.json audio.generator
   zerostory generate sfx [worldDir] --preset storm --tag storm_bg --json     # Mock/test single .wav track

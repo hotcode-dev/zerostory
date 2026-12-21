@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GlobalAvatarConfigSchema } from "./avatar.ts";
+import { GlobalCharacterConfigSchema } from "./character.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
 
 export const SCHEMA_VERSION = 3;
@@ -96,7 +96,7 @@ export const GlobalChunkSchema = z.object({
   archetypes: z.array(ArchetypeRuleSchema),
   globalStorylets: z.array(StoryletSchema),
   palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
-  avatar: GlobalAvatarConfigSchema.optional(),
+  character: GlobalCharacterConfigSchema.optional(),
 });
 export type GlobalChunk = z.infer<typeof GlobalChunkSchema>;
 
@@ -165,7 +165,7 @@ export const WorldManifestSchema = z.object({
   defaultSceneAspect: DefaultSceneAspectSchema.default({ width: 1, height: 1 }),
   chunks: z.record(z.string(), ChunkManifestEntrySchema),
   assets: z.record(z.string(), AssetManifestEntrySchema),
-  avatarPack: PathRefSchema.optional(),
+  characterPack: PathRefSchema.optional(),
   identityPool: PathRefSchema.optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifestSchema>;

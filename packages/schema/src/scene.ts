@@ -1,5 +1,5 @@
 import { z } from "zod";
-export { AssetPackLicenseSchema, type AssetPackLicense } from "./avatar.ts";
+export { AssetPackLicenseSchema, type AssetPackLicense } from "./character.ts";
 
 export const SceneAspectSchema = z.object({
   width: z.number().positive(),
