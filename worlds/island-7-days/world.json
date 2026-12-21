@@ -2,9 +2,11 @@
   "sourceSchemaVersion": 1,
   "slug": "island-7-days",
   "defaultLocale": "en",
-  "locales": ["en", "th"],
+  "locales": [
+    "en",
+    "th"
+  ],
   "title": "7-Day Deserted Island Survival",
-  "authorNotes": "Dogfood 150-storylet world authored via skills/zerostory/SKILL.md to stress-test validation latency, bridgeBrief diagnostics, and i18n parity.",
   "allowFreeText": false,
   "uiLabels": {
     "ui.phase_label": "Day",
@@ -37,27 +39,39 @@
   "chunks": [
     {
       "id": "day_1",
-      "prefetchNext": ["day_2"]
+      "prefetchNext": [
+        "day_2"
+      ]
     },
     {
       "id": "day_2",
-      "prefetchNext": ["day_3"]
+      "prefetchNext": [
+        "day_3"
+      ]
     },
     {
       "id": "day_3",
-      "prefetchNext": ["day_4"]
+      "prefetchNext": [
+        "day_4"
+      ]
     },
     {
       "id": "day_4",
-      "prefetchNext": ["day_5"]
+      "prefetchNext": [
+        "day_5"
+      ]
     },
     {
       "id": "day_5",
-      "prefetchNext": ["day_6"]
+      "prefetchNext": [
+        "day_6"
+      ]
     },
     {
       "id": "day_6",
-      "prefetchNext": ["day_7"]
+      "prefetchNext": [
+        "day_7"
+      ]
     },
     {
       "id": "day_7",
@@ -116,9 +130,7 @@
       "title": "Signal Seen",
       "epilogue": "A passing vessel spots your smoke plume over the cliff ridge and turns steadily toward the cove.",
       "category": "rescue",
-      "priority": 1,
-      "bgTag": "cliff_ridge",
-      "archetypeId": "beacon_keeper",
+      "secret": false,
       "condition": {
         "op": "and",
         "predicates": [
@@ -142,16 +154,17 @@
             "value": 30
           }
         ]
-      }
+      },
+      "priority": 1,
+      "bgTag": "cliff_ridge",
+      "archetypeId": "beacon_keeper"
     },
     {
       "id": "ending_radio_miracle",
       "title": "Channel Sixteen Answer",
       "epilogue": "Your salvaged marine transceiver crackles alive through the static and a patrol boat answers before dusk.",
       "category": "rescue",
-      "priority": 2,
-      "bgTag": "beach_day",
-      "archetypeId": "tinkerer",
+      "secret": false,
       "condition": {
         "op": "and",
         "predicates": [
@@ -167,16 +180,17 @@
             "value": 25
           }
         ]
-      }
+      },
+      "priority": 2,
+      "bgTag": "beach_day",
+      "archetypeId": "tinkerer"
     },
     {
       "id": "ending_lost",
       "title": "Lost on the Reef",
       "epilogue": "The tide swallows the last footprints along the spit as the island falls silent.",
       "category": "death",
-      "priority": 10,
-      "bgTag": "rocky_cove",
-      "archetypeId": "survivor",
+      "secret": false,
       "condition": {
         "op": "or",
         "predicates": [
@@ -195,21 +209,25 @@
             "value": 0
           }
         ]
-      }
+      },
+      "priority": 10,
+      "bgTag": "rocky_cove",
+      "archetypeId": "survivor"
     },
     {
       "id": "ending_wait_out",
       "title": "Another Quiet Tide",
       "epilogue": "You outlast the seventh night with enough water to endure, watching the empty horizon for tomorrow.",
       "category": "secret",
-      "priority": 20,
-      "bgTag": "camp_dusk",
-      "archetypeId": "survivor",
+      "secret": false,
       "condition": {
         "op": "cmp_phase",
         "cmp": "gte",
         "value": 8
-      }
+      },
+      "priority": 20,
+      "bgTag": "camp_dusk",
+      "archetypeId": "survivor"
     }
   ],
   "fallbackEndingId": "ending_wait_out",
@@ -241,107 +259,206 @@
       "priority": 10
     }
   ],
-  "palette": ["#0F2C3F", "#1E88A8", "#40916C", "#E8C99B", "#FF9F1C", "#5D576B"],
+  "palette": [
+    "#0F2C3F",
+    "#1E88A8",
+    "#40916C",
+    "#E8C99B",
+    "#FF9F1C",
+    "#5D576B"
+  ],
   "media": {
     "sceneAspect": {
       "width": 1,
       "height": 1,
       "tolerance": 0.05
     },
-    "pixelated": false
+    "pixelated": false,
+    "maxSvgBytes": 32768,
+    "maxSvgElements": 300,
+    "maxRasterBytes": 524288,
+    "maxImageDimension": 4096,
+    "maxImagePixels": 16777216,
+    "maxAudioBytes": 5242880
   },
   "qa": {
-    "winRateBand": [0.15, 0.85],
+    "winRateBand": [
+      0.15,
+      0.85
+    ],
     "maxEndingShare": 0.85,
-    "i18nProfile": "generic",
+    "i18nProfile": "mobile-compact",
     "dedupThreshold": 0.78
   },
   "character": {
-    "packPath": "assets/characters",
-    "defaultMood": "neutral",
     "moodRules": [
       {
         "mood": "distressed",
         "priority": 10,
-        "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 35 }
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "health",
+          "cmp": "lte",
+          "value": 35
+        }
       },
       {
         "mood": "stressed",
         "priority": 5,
-        "condition": { "op": "cmp", "target": "stat", "id": "water", "cmp": "lte", "value": 45 }
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "water",
+          "cmp": "lte",
+          "value": 45
+        }
       },
       {
         "mood": "happy",
         "priority": 2,
-        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 45 }
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "signal",
+          "cmp": "gte",
+          "value": 45
+        }
       }
     ],
     "ageStages": [
-      { "stage": "young", "minPhase": 1 },
-      { "stage": "adult", "minPhase": 3 },
-      { "stage": "elder", "minPhase": 6 }
+      {
+        "stage": "young",
+        "minPhase": 1
+      },
+      {
+        "stage": "adult",
+        "minPhase": 3
+      },
+      {
+        "stage": "elder",
+        "minPhase": 6
+      }
     ],
+    "defaultMood": "neutral",
+    "packPath": "assets/characters",
     "rules": [
       {
         "slot": "headwear",
-        "part": "bandana",
-        "priority": 10,
         "condition": {
           "op": "or",
           "predicates": [
-            { "op": "cmp_phase", "cmp": "gte", "value": 3 },
-            { "op": "cmp", "target": "axis", "id": "cautious_bold", "cmp": "gte", "value": 2 }
+            {
+              "op": "cmp_phase",
+              "cmp": "gte",
+              "value": 3
+            },
+            {
+              "op": "cmp",
+              "target": "axis",
+              "id": "cautious_bold",
+              "cmp": "gte",
+              "value": 2
+            }
           ]
-        }
+        },
+        "priority": 10,
+        "part": "bandana"
       },
       {
         "slot": "gear",
-        "part": "signal_flare",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "signal",
+          "cmp": "gte",
+          "value": 35
+        },
         "priority": 10,
-        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 35 }
+        "part": "signal_flare"
       },
       {
         "slot": "gear",
-        "part": "salvaged_radio",
+        "condition": {
+          "op": "has_flag",
+          "flag": "radio_fixed"
+        },
         "priority": 20,
-        "condition": { "op": "has_flag", "flag": "radio_fixed" }
+        "part": "salvaged_radio"
       },
       {
         "slot": "eyes",
-        "variant": "hopeful",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "signal",
+          "cmp": "gte",
+          "value": 45
+        },
         "priority": 10,
-        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 45 }
+        "variant": "hopeful"
       },
       {
         "slot": "eyes",
-        "variant": "weary",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "water",
+          "cmp": "lte",
+          "value": 45
+        },
         "priority": 20,
-        "condition": { "op": "cmp", "target": "stat", "id": "water", "cmp": "lte", "value": 45 }
+        "variant": "weary"
       },
       {
         "slot": "eyes",
-        "variant": "strained",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "health",
+          "cmp": "lte",
+          "value": 35
+        },
         "priority": 30,
-        "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 35 }
+        "variant": "strained"
       },
       {
         "slot": "status_fx",
-        "part": "bandage",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "health",
+          "cmp": "lte",
+          "value": 55
+        },
         "priority": 10,
-        "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 55 }
+        "part": "bandage"
       },
       {
         "slot": "status_fx",
-        "part": "dehydration",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "water",
+          "cmp": "lte",
+          "value": 40
+        },
         "priority": 15,
-        "condition": { "op": "cmp", "target": "stat", "id": "water", "cmp": "lte", "value": 40 }
+        "part": "dehydration"
       },
       {
         "slot": "status_fx",
-        "part": "smoke_plume",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "signal",
+          "cmp": "gte",
+          "value": 55
+        },
         "priority": 20,
-        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 55 }
+        "part": "smoke_plume"
       }
     ]
-  }
+  },
+  "authorNotes": "Dogfood 150-storylet world authored via skills/zerostory/SKILL.md to stress-test validation latency, bridgeBrief diagnostics, and i18n parity."
 }
