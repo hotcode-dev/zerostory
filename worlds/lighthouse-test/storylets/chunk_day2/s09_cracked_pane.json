@@ -1,0 +1,33 @@
+{
+  "id": "s09_cracked_pane",
+  "bgTag": "lantern_room",
+  "isBeatCheckpoint": false,
+  "priority": 4,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Hairline Fracture Above",
+  "body": "A gull strikes the storm glazing on the leeward quadrant. Webbed frost lines spread across the thick plate inches from the arc lamp.",
+  "actions": [
+    {
+      "id": "brace_timber",
+      "label": "Wedge oak storm board",
+      "outcomeText": "The cracked glass stops flexing, though half the westward arc dims.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": -22 },
+        { "op": "stat_delta", "stat": "sanity", "delta": 6 }
+      ]
+    },
+    {
+      "id": "shield_arc_only",
+      "label": "Hold lantern guard clear",
+      "outcomeText": "Cold spray bites your face, yet the full sweeping beam burns untouched.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": 10 },
+        { "op": "stat_delta", "stat": "sanity", "delta": -22 }
+      ]
+    }
+  ]
+}

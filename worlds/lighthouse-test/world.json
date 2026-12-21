@@ -1,0 +1,152 @@
+{
+  "sourceSchemaVersion": 1,
+  "slug": "lighthouse-test",
+  "defaultLocale": "en",
+  "locales": ["en", "th"],
+  "title": "2-Night Storm Lighthouse",
+  "authorNotes": "Deterministic reference world: keep the beacon lit across a two-night cyclone until dawn breaks.",
+  "allowFreeText": false,
+  "uiLabels": {
+    "ui.phase_label": "Night",
+    "ui.turn_label": "Hour",
+    "ui.key_milestones": "Log Milestones",
+    "ui.default_archetype": "Storm Watchman",
+    "ui.free_text_disabled": "Choose one of the watch actions below.",
+    "ui.invalid_action": "That action is unavailable right now.",
+    "ui.character_btn": "Keeper",
+    "ui.retry_btn": "Retry",
+    "ui.share_btn": "Save Card",
+    "ui.play_again_btn": "Play Again",
+    "ui.dossier_heading": "Keeper Dossier",
+    "ui.empty_notes": "No milestones logged yet.",
+    "ui.nav_story": "Story",
+    "ui.nav_character": "Keeper",
+    "ui.mood.neutral": "Steady",
+    "ui.mood.happy": "Hopeful",
+    "ui.mood.stressed": "Tense",
+    "ui.mood.distressed": "Shaken",
+    "ui.mood.triumphant": "Triumphant",
+    "ui.mood.dead": "Lost",
+    "ui.age.young": "Young",
+    "ui.age.adult": "Veteran",
+    "ui.age.elder": "Seasoned"
+  },
+  "chunkStrategy": "by_day",
+  "ticksPerPhase": 3,
+  "maxPhase": 2,
+  "chunks": [
+    { "id": "chunk_day1", "prefetchNext": ["chunk_day2"] },
+    { "id": "chunk_day2", "prefetchNext": false }
+  ],
+  "stats": [
+    { "id": "lantern", "label": "Lantern", "initial": 70, "min": 0, "max": 100 },
+    { "id": "sanity", "label": "Sanity", "initial": 75, "min": 0, "max": 100 }
+  ],
+  "axes": [{ "id": "resolve", "label": "Resolve", "initial": 0, "min": -10, "max": 10 }],
+  "milestones": [
+    { "id": "first_watch", "label": "Held the First Watch" },
+    { "id": "storm_held", "label": "Braced the Eye Wall" }
+  ],
+  "endings": [
+    {
+      "id": "ending_beacon_lit",
+      "title": "Beacon Against the Dawn",
+      "epilogue": "As the cyclone breaks, your steady beam guides the Coast Guard cutter clear of the reef. Keeper {{persona.name}} from {{persona.city}} signs the dawn log.",
+      "category": "rescue",
+      "priority": 1,
+      "bgTag": "lantern_room",
+      "archetypeId": "steady_keeper",
+      "condition": {
+        "op": "and",
+        "predicates": [
+          { "op": "cmp_phase", "cmp": "gte", "value": 3 },
+          { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 55 },
+          { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "gte", "value": 40 }
+        ]
+      }
+    },
+    {
+      "id": "ending_dark_watch",
+      "title": "Blackout in the Squall",
+      "epilogue": "The lens goes cold and the horn falls silent. Somewhere past the white foam, {{persona.name}} listens to the breaker roar in total dark.",
+      "category": "death",
+      "priority": 2,
+      "bgTag": "rocky_base",
+      "archetypeId": "watchman",
+      "condition": {
+        "op": "or",
+        "predicates": [
+          { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 20 },
+          { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 20 }
+        ]
+      }
+    },
+    {
+      "id": "ending_lost_at_sea",
+      "title": "Lost in the Sea Mist",
+      "epilogue": "Morning arrives gray and dim. The glass stayed intact, yet the beam drifted too faint to reach the channel before {{persona.name}} ran out of oil.",
+      "category": "death",
+      "priority": 10,
+      "bgTag": "rocky_base",
+      "archetypeId": "watchman",
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 3 }
+    }
+  ],
+  "fallbackEndingId": "ending_lost_at_sea",
+  "archetypes": [
+    {
+      "id": "steady_keeper",
+      "title": "Steady Keeper",
+      "priority": 1,
+      "condition": { "op": "cmp", "target": "axis", "id": "resolve", "cmp": "gte", "value": 2 }
+    },
+    {
+      "id": "watchman",
+      "title": "Storm Watchman",
+      "priority": 10
+    }
+  ],
+  "palette": ["#0B132B", "#1C2541", "#3A506B", "#5BC0BE", "#F4A261", "#E76F51"],
+  "media": {
+    "sceneAspect": { "width": 1, "height": 1, "tolerance": 0.05 },
+    "pixelated": false
+  },
+  "qa": {
+    "winRateBand": [0.15, 0.85],
+    "maxEndingShare": 0.85,
+    "i18nProfile": "generic",
+    "dedupThreshold": 0.78
+  },
+  "avatar": {
+    "generator": {
+      "kind": "dicebear",
+      "styleId": "open-peeps",
+      "seed": "lighthouse-keeper",
+      "variants": 1
+    },
+    "defaultMood": "neutral",
+    "moodRules": [
+      {
+        "mood": "distressed",
+        "priority": 10,
+        "condition": { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 25 }
+      },
+      {
+        "mood": "stressed",
+        "priority": 5,
+        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 45 }
+      },
+      {
+        "mood": "happy",
+        "priority": 2,
+        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 75 }
+      }
+    ],
+    "ageStages": [{ "stage": "adult", "minPhase": 1 }]
+  },
+  "identity": {
+    "weighting": "population",
+    "countries": ["TH", "JP", "GB", "US", "NL", "SE"],
+    "enableProseTokens": true
+  }
+}

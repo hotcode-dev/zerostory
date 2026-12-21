@@ -1,5 +1,6 @@
 import type {
   AvatarAgeStage,
+  AvatarAssetManifest,
   AvatarMood,
   AvatarResolvedState,
   EndingCategory,
@@ -21,6 +22,29 @@ export function resolveAvatarState(
   const mood = resolveAvatarMood(state, config, endingCategory);
   const ageStage = resolveAvatarAgeStage(state, config);
   return { seed, mood, ageStage };
+}
+
+export function resolveAvatarAssetPath(
+  avatarState: AvatarResolvedState,
+  manifest: AvatarAssetManifest,
+  variantIndex?: number,
+): string | null {
+  const entries = manifest.entries;
+  const candidates: string[] = [];
+  if (variantIndex !== undefined) {
+    candidates.push(`v${variantIndex}_${avatarState.ageStage}_${avatarState.mood}`);
+    candidates.push(`v${variantIndex}_${avatarState.mood}`);
+  }
+  candidates.push(`${avatarState.ageStage}_${avatarState.mood}`);
+  candidates.push(avatarState.ageStage);
+  candidates.push(avatarState.mood);
+  candidates.push("default");
+
+  for (const key of candidates) {
+    const entry = entries[key];
+    if (entry) return entry.path;
+  }
+  return null;
 }
 
 function resolveAvatarMood(

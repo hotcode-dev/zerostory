@@ -1,0 +1,31 @@
+{
+  "name": "@zerostory/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "zerostory": "./dist/cli.js"
+  },
+  "engines": {
+    "bun": ">=1.2"
+  },
+  "files": ["dist", "assets"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && bun -e 'import { readFileSync, writeFileSync, chmodSync } from \"node:fs\"; const p = \"dist/cli.js\"; let s = readFileSync(p, \"utf8\"); if (!s.startsWith(\"#!/usr/bin/env bun\")) s = \"#!/usr/bin/env bun\\n\" + s; writeFileSync(p, s); chmodSync(p, 0o755);'",
+    "prepack": "bun run scripts/stage-assets.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@zerostory/compiler": "workspace:*",
+    "@zerostory/engine": "workspace:*",
+    "@zerostory/harness": "workspace:*",
+    "@zerostory/schema": "workspace:*",
+    "@zerostory/studio": "workspace:*",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "typescript": "^5.8.0"
+  }
+}

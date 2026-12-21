@@ -1,0 +1,33 @@
+{
+  "id": "s05_tea_kettle",
+  "bgTag": "lighthouse_interior",
+  "isBeatCheckpoint": false,
+  "priority": 2,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Tin Kettle on the Stove",
+  "body": "The wind screams around the masonry flue like an animal. Beneath the noise, a warm tin cup offers five quiet minutes to steady your hands.",
+  "actions": [
+    {
+      "id": "brew_ginger",
+      "label": "Rest with hot tea",
+      "outcomeText": "Warmth slows your pulse until the tower feels anchored again.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "sanity", "delta": 12 },
+        { "op": "stat_delta", "stat": "lantern", "delta": -8 }
+      ]
+    },
+    {
+      "id": "skip_break",
+      "label": "Climb straight back up",
+      "outcomeText": "You catch a drifting wick before soot clouds the inner reflector.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": 8 },
+        { "op": "stat_delta", "stat": "sanity", "delta": -12 }
+      ]
+    }
+  ]
+}

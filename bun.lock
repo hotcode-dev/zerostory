@@ -15,7 +15,7 @@
       "name": "@zerostory/studio",
       "version": "0.1.0",
       "dependencies": {
-        "@zerostory/forge": "workspace:*",
+        "@zerostory/compiler": "workspace:*",
         "@zerostory/harness": "workspace:*",
         "@zerostory/schema": "workspace:*",
         "fflate": "^0.8.2",
@@ -24,8 +24,10 @@
         "@sveltejs/adapter-static": "^3.0.8",
         "@sveltejs/kit": "^2.20.0",
         "@sveltejs/vite-plugin-svelte": "^5.0.3",
+        "@types/bun": "^1.2.0",
         "svelte": "^5.25.0",
         "svelte-check": "^4.1.6",
+        "typescript": "^5.8.0",
         "vite": "^6.2.0",
       },
     },
@@ -33,22 +35,62 @@
       "name": "@zerostory/web",
       "version": "0.1.0",
       "dependencies": {
-        "@dicebear/core": "^9.2.2",
-        "@dicebear/notionists": "^9.2.2",
-        "@dicebear/open-peeps": "^9.2.2",
         "@zerostory/engine": "workspace:*",
         "@zerostory/schema": "workspace:*",
       },
       "devDependencies": {
+        "@zerostory/compiler": "workspace:*",
         "playwright": "^1.51.0",
+      },
+    },
+    "packages/cli": {
+      "name": "@zerostory/cli",
+      "version": "0.1.0",
+      "bin": {
+        "zerostory": "./dist/cli.js",
+      },
+      "dependencies": {
+        "@zerostory/compiler": "workspace:*",
+        "@zerostory/engine": "workspace:*",
+        "@zerostory/harness": "workspace:*",
+        "@zerostory/schema": "workspace:*",
+        "@zerostory/studio": "workspace:*",
+        "zod": "^4.0.0",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.2.0",
+        "typescript": "^5.8.0",
+      },
+    },
+    "packages/compiler": {
+      "name": "@zerostory/compiler",
+      "version": "0.1.0",
+      "dependencies": {
+        "@zerostory/engine": "workspace:*",
+        "@zerostory/harness": "workspace:*",
+        "@zerostory/schema": "workspace:*",
+        "fast-xml-parser": "^4.5.0",
+        "zod": "^4.0.0",
+      },
+      "optionalDependencies": {
+        "@dicebear/core": "9.2.2",
+        "@dicebear/notionists": "9.2.2",
+        "@dicebear/open-peeps": "9.2.2",
+        "@faker-js/faker": "^10.6.0",
       },
     },
     "packages/engine": {
       "name": "@zerostory/engine",
       "version": "0.1.0",
-      "dependencies": {
+      "devDependencies": {
         "@zerostory/schema": "workspace:*",
       },
+      "peerDependencies": {
+        "@zerostory/schema": "^0.1.0",
+      },
+      "optionalPeers": [
+        "@zerostory/schema",
+      ],
     },
     "packages/forge": {
       "name": "@zerostory/forge",
@@ -68,7 +110,6 @@
       "dependencies": {
         "@zerostory/engine": "workspace:*",
         "@zerostory/schema": "workspace:*",
-        "playwright": "^1.51.0",
       },
     },
     "packages/schema": {
@@ -98,11 +139,11 @@
 
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@1.9.4", "", { "os": "win32", "cpu": "x64" }, "sha512-8Y5wMhVIPaWe6jw2H+KlEm4wP/f7EW3810ZLmDlrEEy5KvBsb9ECEfu/kMWD484ijfQ8+nIi0giMgu9g1UAuuA=="],
 
-    "@dicebear/core": ["@dicebear/core@9.4.3", "", { "dependencies": { "@types/json-schema": "^7.0.15" } }, "sha512-9ITrQI57k3p5hKuU8HZJ1d0kPdrmTKEJDOdlKQ8CpaChbtmnD1R+dtWmNz5IesYThXM8F64pJ0ZvJ2rsY8Hciw=="],
+    "@dicebear/core": ["@dicebear/core@9.2.2", "", { "dependencies": { "@types/json-schema": "^7.0.11" } }, "sha512-ROhgHG249dPtcXgBHcqPEsDeAPRPRD/9d+tZCjLYyueO+cXDlIA8dUlxpwIVcOuZFvCyW6RJtqo8BhNAi16pIQ=="],
 
-    "@dicebear/notionists": ["@dicebear/notionists@9.4.3", "", { "peerDependencies": { "@dicebear/core": "^9.0.0" } }, "sha512-O3qRZ2PIWDeqNKXr/p3S1AI2ODqu7HoRWdfRa9kUdklRgWxt7oMx2EyahAqKk7Fqhe+IXqJkwfKV5Ev5b4SgzQ=="],
+    "@dicebear/notionists": ["@dicebear/notionists@9.2.2", "", { "peerDependencies": { "@dicebear/core": "^9.0.0" } }, "sha512-Z9orRaHoj7Y9Ap4wEu8XOrFACsG1KbbBQUPV1R50uh6AHwsyNrm4cS84ICoGLvxgLNHHOae3YCjd8aMu2z19zg=="],
 
-    "@dicebear/open-peeps": ["@dicebear/open-peeps@9.4.3", "", { "peerDependencies": { "@dicebear/core": "^9.0.0" } }, "sha512-jv2hZPQ25/r+aFm0bf7omEUMFUy1JoSMr2luGdTnSBmefaIFD9vjCOxIyBjvY9f5SBTqwVgqhED/lJyo+n2NKQ=="],
+    "@dicebear/open-peeps": ["@dicebear/open-peeps@9.2.2", "", { "peerDependencies": { "@dicebear/core": "^9.0.0" } }, "sha512-6PeQDHYyjvKrGSl/gP+RE5dSYAQGKpcGnM65HorgyTIugZK7STo0W4hvEycedupZ3MCCEH8x/XyiChKM2sHXog=="],
 
     "@esbuild/aix-ppc64": ["@esbuild/aix-ppc64@0.25.12", "", { "os": "aix", "cpu": "ppc64" }, "sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA=="],
 
@@ -245,6 +286,10 @@
     "@types/json-schema": ["@types/json-schema@7.0.15", "", {}, "sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA=="],
 
     "@types/node": ["@types/node@26.6.12", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],
+
+    "@zerostory/cli": ["@zerostory/cli@workspace:packages/cli"],
+
+    "@zerostory/compiler": ["@zerostory/compiler@workspace:packages/compiler"],
 
     "@zerostory/engine": ["@zerostory/engine@workspace:packages/engine"],
 

@@ -11,10 +11,11 @@ import {
   type Storylet,
   type StoryletChunk,
   StoryletChunkSchema,
-  type WorldBible,
   type WorldManifest,
   WorldManifestSchema,
 } from "@zerostory/schema";
+
+export type SourceProvenanceMap = Map<string, { file: string; pointer?: string }>;
 
 export interface ProducerConsumerEntry {
   producers: string[];
@@ -40,6 +41,30 @@ export interface StaticValidationResult {
   producerConsumerMap: ProducerConsumerMap;
   thinChunks: string[];
   unreachableSecretEndingIds: string[];
+}
+
+export type InspectEntityKind =
+  | "storylet"
+  | "ending"
+  | "flag"
+  | "item"
+  | "bgTag"
+  | "audioTag"
+  | "stat"
+  | "axis"
+  | "archetype"
+  | "milestone";
+
+export interface InspectEntityResult {
+  ok: boolean;
+  id: string;
+  kind?: InspectEntityKind;
+  candidates?: InspectEntityKind[];
+  producers: string[];
+  consumers: string[];
+  file?: string;
+  pointer?: string;
+  message?: string;
 }
 
 export function collectPredicateRefs(predicate: Predicate): {
@@ -135,6 +160,7 @@ export function validateEndingBounds(
   endings: ReadonlyArray<Ending>,
   statDefs: ReadonlyArray<{ id: string; min: number; max: number }>,
   axisDefs: ReadonlyArray<{ id: string; min: number; max: number }>,
+  provenance?: SourceProvenanceMap,
 ): HarnessDiagnostic[] {
   const diagnostics: HarnessDiagnostic[] = [];
   const statMap = new Map(statDefs.map((s) => [s.id, s]));
@@ -142,6 +168,7 @@ export function validateEndingBounds(
   const seenTriggers = new Map<string, string>();
 
   for (const ending of endings) {
+    const prov = provenance?.get(`ending:${ending.id}`);
     const triggerKey = JSON.stringify(ending.trigger);
     const prev = seenTriggers.get(triggerKey);
     if (prev !== undefined) {
@@ -149,7 +176,11 @@ export function validateEndingBounds(
         severity: "error",
         tier: 2,
         code: "DUPLICATE_ENDING_TRIGGER",
+        entityId: ending.id,
+        file: prov?.file,
+        pointer: prov?.pointer,
         message: `Ending "${ending.id}" has an identical trigger to "${prev}".`,
+        hint: `Differentiate ending condition for "${ending.id}".`,
       });
     } else {
       seenTriggers.set(triggerKey, ending.id);
@@ -163,6 +194,9 @@ export function validateEndingBounds(
           severity: "error",
           tier: 2,
           code: "UNKNOWN_ENDING_REF",
+          entityId: ending.id,
+          file: prov?.file,
+          pointer: prov?.pointer,
           message: `Ending "${ending.id}" references unknown ${cmp.target} "${cmp.id}".`,
         });
       } else if (cmp.value < def.min || cmp.value > def.max) {
@@ -170,6 +204,9 @@ export function validateEndingBounds(
           severity: "error",
           tier: 2,
           code: "ENDING_THRESHOLD_OUT_OF_BOUNDS",
+          entityId: ending.id,
+          file: prov?.file,
+          pointer: prov?.pointer,
           message: `Ending "${ending.id}" compares ${cmp.target} "${cmp.id}" to ${cmp.value}, outside [${def.min}, ${def.max}].`,
         });
       }
@@ -200,164 +237,6 @@ export function predicateRequiresItem(predicate: Predicate | undefined, item: st
   }
 }
 
-export function validateStoryletAgainstBible(
-  storylet: Storylet,
-  bible: Pick<WorldBible, "stats" | "axes" | "flags" | "items" | "bgTags">,
-): HarnessDiagnostic[] {
-  const diagnostics: HarnessDiagnostic[] = [];
-  const statSet = new Set(bible.stats);
-  const axisSet = new Set(bible.axes);
-  const flagSet = new Set(bible.flags);
-  const itemSet = new Set(bible.items);
-  const bgTagSet = new Set(bible.bgTags.map((b) => b.id));
-
-  if (!bgTagSet.has(storylet.bgTag)) {
-    diagnostics.push({
-      severity: "error",
-      tier: 2,
-      code: "UNKNOWN_BG_TAG",
-      storyletId: storylet.id,
-      chunkId: storylet.chunkId,
-      message: `Storylet "${storylet.id}" references unknown bgTag "${storylet.bgTag}".`,
-    });
-  }
-
-  const hasUnconditional = storylet.actions.some((a) => a.condition === undefined);
-  if (!hasUnconditional) {
-    diagnostics.push({
-      severity: "error",
-      tier: 2,
-      code: "NO_UNCONDITIONAL_ACTION",
-      storyletId: storylet.id,
-      chunkId: storylet.chunkId,
-      message: `Storylet "${storylet.id}" must have at least one unconditional action.`,
-    });
-  }
-
-  const checkPredicate = (pred: Predicate): void => {
-    const refs = collectPredicateRefs(pred);
-    for (const s of refs.stats) {
-      if (!statSet.has(s)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_STAT",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Storylet "${storylet.id}" references unknown stat "${s}".`,
-        });
-      }
-    }
-    for (const a of refs.axes) {
-      if (!axisSet.has(a)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_AXIS",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Storylet "${storylet.id}" references unknown axis "${a}".`,
-        });
-      }
-    }
-    for (const f of refs.flags) {
-      if (!flagSet.has(f)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_FLAG",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Storylet "${storylet.id}" references unknown flag "${f}".`,
-        });
-      }
-    }
-    for (const item of refs.items) {
-      if (!itemSet.has(item)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_ITEM",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Storylet "${storylet.id}" references unknown item "${item}".`,
-        });
-      }
-    }
-  };
-
-  if (storylet.condition) checkPredicate(storylet.condition);
-  for (const action of storylet.actions) {
-    if (action.condition) checkPredicate(action.condition);
-    const eRefs = collectEffectRefs(action.effects);
-    for (const s of eRefs.stats) {
-      if (!statSet.has(s)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_STAT",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Action "${action.id}" references unknown stat "${s}".`,
-        });
-      }
-    }
-    for (const a of eRefs.axes) {
-      if (!axisSet.has(a)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_AXIS",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Action "${action.id}" references unknown axis "${a}".`,
-        });
-      }
-    }
-    for (const f of [...eRefs.setFlags, ...eRefs.clearFlags]) {
-      if (!flagSet.has(f)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_FLAG",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Action "${action.id}" references unknown flag "${f}".`,
-        });
-      }
-    }
-    for (const item of [...eRefs.addItems, ...eRefs.removeItems]) {
-      if (!itemSet.has(item)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "UNKNOWN_ITEM",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Action "${action.id}" references unknown item "${item}".`,
-        });
-      }
-    }
-    for (const item of eRefs.removeItems) {
-      if (
-        !predicateRequiresItem(storylet.condition, item) &&
-        !predicateRequiresItem(action.condition, item)
-      ) {
-        diagnostics.push({
-          severity: "error",
-          tier: 1,
-          code: "REMOVE_ITEM_WITHOUT_OWNERSHIP",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          message: `Action "${action.id}" removes item "${item}" without a guaranteed has_item("${item}") prerequisite.`,
-        });
-      }
-    }
-  }
-
-  return diagnostics;
-}
-
 function addEntry(
   record: Record<string, ProducerConsumerEntry>,
   key: string,
@@ -374,21 +253,35 @@ function addEntry(
   }
 }
 
+function attachProv(
+  diag: HarnessDiagnostic,
+  key: string,
+  provenance?: SourceProvenanceMap,
+): HarnessDiagnostic {
+  const prov = provenance?.get(key);
+  if (!prov) return diag;
+  return {
+    ...diag,
+    ...(prov.file ? { file: prov.file } : {}),
+    ...(prov.pointer ? { pointer: prov.pointer } : {}),
+  };
+}
+
 export function validateWorldStatic(
   bundle: WorldBundleData,
-  options?: { minStoryletsPerChunk?: number },
+  options?: { minStoryletsPerChunk?: number; provenance?: SourceProvenanceMap },
 ): StaticValidationResult {
   const minStoryletsPerChunk = options?.minStoryletsPerChunk ?? 5;
+  const provenance = options?.provenance;
   const diagnostics: HarnessDiagnostic[] = [];
   const producerConsumerMap: ProducerConsumerMap = { flags: {}, items: {} };
   const thinChunks: string[] = [];
 
-  // 1. Zod schema checks
   const manifestRes = WorldManifestSchema.safeParse(bundle.manifest);
   if (!manifestRes.success) {
     diagnostics.push({
       severity: "error",
-      tier: 3,
+      tier: 1,
       code: "INVALID_MANIFEST_SCHEMA",
       message: manifestRes.error.message,
     });
@@ -397,7 +290,7 @@ export function validateWorldStatic(
   if (!globalRes.success) {
     diagnostics.push({
       severity: "error",
-      tier: 3,
+      tier: 1,
       code: "INVALID_GLOBAL_SCHEMA",
       message: globalRes.error.message,
     });
@@ -408,7 +301,7 @@ export function validateWorldStatic(
     if (!res.success) {
       diagnostics.push({
         severity: "error",
-        tier: 2,
+        tier: 1,
         code: "INVALID_CHUNK_SCHEMA",
         chunkId,
         message: res.error.message,
@@ -432,7 +325,7 @@ export function validateWorldStatic(
       if (!res.success) {
         diagnostics.push({
           severity: "error",
-          tier: 2,
+          tier: 1,
           code: "INVALID_LOCALE_SCHEMA",
           locale,
           chunkId: chunkKey,
@@ -444,9 +337,17 @@ export function validateWorldStatic(
 
   const statIds = new Set(bundle.globalChunk.stats.map((s) => s.id));
   const axisIds = new Set(bundle.globalChunk.axes.map((a) => a.id));
-  const bgTags = new Set(Object.keys(bundle.manifest.assets));
+  const imageTags = new Set(
+    Object.entries(bundle.manifest.assets)
+      .filter(([, a]) => a.kind === "image")
+      .map(([tag]) => tag),
+  );
+  const audioTags = new Set(
+    Object.entries(bundle.manifest.assets)
+      .filter(([, a]) => a.kind === "audio")
+      .map(([tag]) => tag),
+  );
 
-  // Merge default locale keys for lookup
   const defaultLocMap = bundle.locales[bundle.manifest.defaultLocale] ?? {};
   const defaultKeys = new Set<string>();
   for (const locChunk of Object.values(defaultLocMap)) {
@@ -455,42 +356,79 @@ export function validateWorldStatic(
     }
   }
 
-  // 2. Ending bounds & duplicate trigger check
   diagnostics.push(
     ...validateEndingBounds(
       bundle.globalChunk.endings,
       bundle.globalChunk.stats,
       bundle.globalChunk.axes,
+      provenance,
     ),
   );
 
-  // Check ending references and register ending consumers
   for (const ending of bundle.globalChunk.endings) {
-    if (!bgTags.has(ending.bgTag)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "UNKNOWN_BG_TAG",
-        message: `Ending "${ending.id}" references unknown bgTag "${ending.bgTag}".`,
-      });
+    if (!imageTags.has(ending.bgTag)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_BG_TAG",
+            entityId: ending.id,
+            message: `Ending "${ending.id}" references unknown image bgTag "${ending.bgTag}".`,
+            hint: `Add assets/scenes/${ending.bgTag}.{svg,webp,png,jpeg} or update bgTag.`,
+          },
+          `ending:${ending.id}`,
+          provenance,
+        ),
+      );
+    }
+    if (ending.audioTag && !audioTags.has(ending.audioTag)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_AUDIO_TAG",
+            entityId: ending.id,
+            message: `Ending "${ending.id}" references unknown audioTag "${ending.audioTag}".`,
+            hint: `Add assets/audio/${ending.audioTag}.{mp3,ogg,wav} or remove audioTag.`,
+          },
+          `ending:${ending.id}`,
+          provenance,
+        ),
+      );
     }
     if (!defaultKeys.has(ending.titleKey)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "MISSING_LOCALE_KEY",
-        locale: bundle.manifest.defaultLocale,
-        message: `Missing locale key "${ending.titleKey}" for ending "${ending.id}".`,
-      });
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "MISSING_LOCALE_KEY",
+            entityId: ending.id,
+            locale: bundle.manifest.defaultLocale,
+            message: `Missing locale key "${ending.titleKey}" for ending "${ending.id}".`,
+          },
+          `ending:${ending.id}`,
+          provenance,
+        ),
+      );
     }
     if (!defaultKeys.has(ending.epilogueKey)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "MISSING_LOCALE_KEY",
-        locale: bundle.manifest.defaultLocale,
-        message: `Missing locale key "${ending.epilogueKey}" for ending "${ending.id}".`,
-      });
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "MISSING_LOCALE_KEY",
+            entityId: ending.id,
+            locale: bundle.manifest.defaultLocale,
+            message: `Missing locale key "${ending.epilogueKey}" for ending "${ending.id}".`,
+          },
+          `ending:${ending.id}`,
+          provenance,
+        ),
+      );
     }
     const refs = collectPredicateRefs(ending.trigger);
     for (const flag of refs.flags) {
@@ -501,174 +439,272 @@ export function validateWorldStatic(
     }
   }
 
-  // 3. Storylet checks + Producer/Consumer graph construction
   const allStorylets: Storylet[] = [
     ...bundle.globalChunk.globalStorylets,
     ...Object.values(bundle.chunks).flatMap((c) => c.storylets),
   ];
 
   for (const storylet of allStorylets) {
-    if (!bgTags.has(storylet.bgTag)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "UNKNOWN_BG_TAG",
-        storyletId: storylet.id,
-        chunkId: storylet.chunkId,
-        message: `Storylet "${storylet.id}" references unknown bgTag "${storylet.bgTag}".`,
-      });
+    const pKey = `storylet:${storylet.id}`;
+    if (!imageTags.has(storylet.bgTag)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_BG_TAG",
+            storyletId: storylet.id,
+            entityId: storylet.id,
+            chunkId: storylet.chunkId,
+            message: `Storylet "${storylet.id}" references unknown image bgTag "${storylet.bgTag}".`,
+            hint: `Add assets/scenes/${storylet.bgTag}.{svg,webp,png,jpeg} or update bgTag.`,
+          },
+          pKey,
+          provenance,
+        ),
+      );
+    }
+    if (storylet.audioTag && !audioTags.has(storylet.audioTag)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_AUDIO_TAG",
+            storyletId: storylet.id,
+            entityId: storylet.id,
+            chunkId: storylet.chunkId,
+            message: `Storylet "${storylet.id}" references unknown audioTag "${storylet.audioTag}".`,
+            hint: `Add assets/audio/${storylet.audioTag}.{mp3,ogg,wav} or remove audioTag.`,
+          },
+          pKey,
+          provenance,
+        ),
+      );
     }
 
     if (!defaultKeys.has(storylet.titleKey)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "MISSING_LOCALE_KEY",
-        storyletId: storylet.id,
-        chunkId: storylet.chunkId,
-        locale: bundle.manifest.defaultLocale,
-        message: `Missing locale key "${storylet.titleKey}".`,
-      });
-    }
-    if (!defaultKeys.has(storylet.bodyKey)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "MISSING_LOCALE_KEY",
-        storyletId: storylet.id,
-        chunkId: storylet.chunkId,
-        locale: bundle.manifest.defaultLocale,
-        message: `Missing locale key "${storylet.bodyKey}".`,
-      });
-    }
-
-    const hasUnconditional = storylet.actions.some((a) => a.condition === undefined);
-    if (!hasUnconditional) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "NO_UNCONDITIONAL_ACTION",
-        storyletId: storylet.id,
-        chunkId: storylet.chunkId,
-        message: `Storylet "${storylet.id}" has no unconditional action.`,
-      });
-    }
-
-    if (storylet.condition) {
-      const refs = collectPredicateRefs(storylet.condition);
-      for (const s of refs.stats) {
-        if (!statIds.has(s)) {
-          diagnostics.push({
-            severity: "error",
-            tier: 2,
-            code: "UNKNOWN_STAT",
-            storyletId: storylet.id,
-            chunkId: storylet.chunkId,
-            message: `Storylet "${storylet.id}" references unknown stat "${s}".`,
-          });
-        }
-      }
-      for (const a of refs.axes) {
-        if (!axisIds.has(a)) {
-          diagnostics.push({
-            severity: "error",
-            tier: 2,
-            code: "UNKNOWN_AXIS",
-            storyletId: storylet.id,
-            chunkId: storylet.chunkId,
-            message: `Storylet "${storylet.id}" references unknown axis "${a}".`,
-          });
-        }
-      }
-      for (const f of refs.flags) {
-        addEntry(producerConsumerMap.flags, f, "consumers", storylet.id);
-      }
-      for (const item of refs.items) {
-        addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
-      }
-    }
-
-    for (const action of storylet.actions) {
-      if (!defaultKeys.has(action.labelKey)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "MISSING_LOCALE_KEY",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          locale: bundle.manifest.defaultLocale,
-          message: `Missing locale key "${action.labelKey}".`,
-        });
-      }
-      if (!defaultKeys.has(action.outcomeTextKey)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "MISSING_LOCALE_KEY",
-          storyletId: storylet.id,
-          chunkId: storylet.chunkId,
-          locale: bundle.manifest.defaultLocale,
-          message: `Missing locale key "${action.outcomeTextKey}".`,
-        });
-      }
-      if (action.condition) {
-        const refs = collectPredicateRefs(action.condition);
-        for (const f of refs.flags) {
-          addEntry(producerConsumerMap.flags, f, "consumers", storylet.id);
-        }
-        for (const item of refs.items) {
-          addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
-        }
-      }
-
-      const eRefs = collectEffectRefs(action.effects);
-      for (const s of eRefs.stats) {
-        if (!statIds.has(s)) {
-          diagnostics.push({
-            severity: "error",
-            tier: 2,
-            code: "UNKNOWN_STAT",
-            storyletId: storylet.id,
-            chunkId: storylet.chunkId,
-            message: `Action "${action.id}" references unknown stat "${s}".`,
-          });
-        }
-      }
-      for (const a of eRefs.axes) {
-        if (!axisIds.has(a)) {
-          diagnostics.push({
-            severity: "error",
-            tier: 2,
-            code: "UNKNOWN_AXIS",
-            storyletId: storylet.id,
-            chunkId: storylet.chunkId,
-            message: `Action "${action.id}" references unknown axis "${a}".`,
-          });
-        }
-      }
-      for (const f of eRefs.setFlags) {
-        addEntry(producerConsumerMap.flags, f, "producers", storylet.id);
-      }
-      for (const item of eRefs.addItems) {
-        addEntry(producerConsumerMap.items, item, "producers", storylet.id);
-      }
-      for (const m of eRefs.milestones) {
-        if (!defaultKeys.has(m)) {
-          diagnostics.push({
+      diagnostics.push(
+        attachProv(
+          {
             severity: "error",
             tier: 2,
             code: "MISSING_LOCALE_KEY",
             storyletId: storylet.id,
             chunkId: storylet.chunkId,
             locale: bundle.manifest.defaultLocale,
-            message: `Missing locale key "${m}" for milestone.`,
-          });
+            message: `Missing locale key "${storylet.titleKey}".`,
+          },
+          pKey,
+          provenance,
+        ),
+      );
+    }
+    if (!defaultKeys.has(storylet.bodyKey)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "MISSING_LOCALE_KEY",
+            storyletId: storylet.id,
+            chunkId: storylet.chunkId,
+            locale: bundle.manifest.defaultLocale,
+            message: `Missing locale key "${storylet.bodyKey}".`,
+          },
+          pKey,
+          provenance,
+        ),
+      );
+    }
+
+    if (!storylet.actions.some((a) => a.condition === undefined)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "NO_UNCONDITIONAL_ACTION",
+            storyletId: storylet.id,
+            chunkId: storylet.chunkId,
+            message: `Storylet "${storylet.id}" has no unconditional action.`,
+            hint: "Ensure at least one action omits condition.",
+          },
+          pKey,
+          provenance,
+        ),
+      );
+    }
+
+    if (storylet.condition) {
+      const refs = collectPredicateRefs(storylet.condition);
+      for (const s of refs.stats) {
+        if (!statIds.has(s)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_STAT",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Storylet "${storylet.id}" references unknown stat "${s}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const a of refs.axes) {
+        if (!axisIds.has(a)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_AXIS",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Storylet "${storylet.id}" references unknown axis "${a}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", storylet.id);
+      for (const item of refs.items)
+        addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
+    }
+
+    for (const action of storylet.actions) {
+      if (!defaultKeys.has(action.labelKey)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "MISSING_LOCALE_KEY",
+              storyletId: storylet.id,
+              chunkId: storylet.chunkId,
+              locale: bundle.manifest.defaultLocale,
+              message: `Missing locale key "${action.labelKey}".`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      if (!defaultKeys.has(action.outcomeTextKey)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "MISSING_LOCALE_KEY",
+              storyletId: storylet.id,
+              chunkId: storylet.chunkId,
+              locale: bundle.manifest.defaultLocale,
+              message: `Missing locale key "${action.outcomeTextKey}".`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      if (action.condition) {
+        const refs = collectPredicateRefs(action.condition);
+        for (const f of refs.flags)
+          addEntry(producerConsumerMap.flags, f, "consumers", storylet.id);
+        for (const item of refs.items)
+          addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
+      }
+      const eRefs = collectEffectRefs(action.effects);
+      for (const s of eRefs.stats) {
+        if (!statIds.has(s)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_STAT",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Action "${action.id}" references unknown stat "${s}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const a of eRefs.axes) {
+        if (!axisIds.has(a)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_AXIS",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Action "${action.id}" references unknown axis "${a}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const f of eRefs.setFlags)
+        addEntry(producerConsumerMap.flags, f, "producers", storylet.id);
+      for (const item of eRefs.addItems)
+        addEntry(producerConsumerMap.items, item, "producers", storylet.id);
+      for (const item of eRefs.removeItems) {
+        if (
+          !predicateRequiresItem(storylet.condition, item) &&
+          !predicateRequiresItem(action.condition, item)
+        ) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 1,
+                code: "REMOVE_ITEM_WITHOUT_OWNERSHIP",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Action "${action.id}" removes item "${item}" without a guaranteed has_item("${item}") prerequisite.`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const m of eRefs.milestones) {
+        if (!defaultKeys.has(m)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "warning",
+                tier: 2,
+                code: "MISSING_LOCALE_KEY",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                locale: bundle.manifest.defaultLocale,
+                message: `Missing locale key "${m}" for milestone.`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
         }
       }
     }
   }
 
-  // 3b. Validate optional avatar.moodRules predicates
   if (bundle.globalChunk.avatar) {
     for (let i = 0; i < bundle.globalChunk.avatar.moodRules.length; i++) {
       const rule = bundle.globalChunk.avatar.moodRules[i];
@@ -695,23 +731,22 @@ export function validateWorldStatic(
           });
         }
       }
-      for (const f of refs.flags) {
+      for (const f of refs.flags)
         addEntry(producerConsumerMap.flags, f, "consumers", consumerLabel);
-      }
-      for (const item of refs.items) {
+      for (const item of refs.items)
         addEntry(producerConsumerMap.items, item, "consumers", consumerLabel);
-      }
     }
   }
 
-  // 4. Detect missing flag/item producers
   for (const [flag, entry] of Object.entries(producerConsumerMap.flags)) {
     if (entry.consumers.length > 0 && entry.producers.length === 0) {
       diagnostics.push({
         severity: "error",
         tier: 2,
         code: "MISSING_FLAG_PRODUCER",
+        entityId: flag,
         message: `Flag "${flag}" is consumed by [${entry.consumers.join(", ")}] but never produced.`,
+        hint: `Add a set_flag "${flag}" effect on an action.`,
       });
     }
   }
@@ -721,12 +756,13 @@ export function validateWorldStatic(
         severity: "error",
         tier: 2,
         code: "MISSING_ITEM_PRODUCER",
+        entityId: item,
         message: `Item "${item}" is consumed by [${entry.consumers.join(", ")}] but never produced.`,
+        hint: `Add an add_item "${item}" effect on an action.`,
       });
     }
   }
 
-  // 4b. Flag lifecycle guards (clear_flag without producer / clearing terminal ending flag)
   const storyletById = new Map<string, Storylet>(allStorylets.map((s) => [s.id, s]));
   const nonSecretEndingFlags = new Set<string>();
   for (const ending of bundle.globalChunk.endings) {
@@ -767,7 +803,6 @@ export function validateWorldStatic(
     }
   }
 
-  // 4c. Reflective phase-transition beat checkpoint warning
   if (bundle.globalChunk.maxPhase >= 2 && !allStorylets.some((s) => s.isBeatCheckpoint === true)) {
     diagnostics.push({
       severity: "warning",
@@ -777,7 +812,6 @@ export function validateWorldStatic(
     });
   }
 
-  // 5. Check static reachability for secret endings
   const unreachableSecretEndingIds: string[] = [];
   for (const ending of bundle.globalChunk.endings) {
     if (!ending.secret) continue;
@@ -793,12 +827,146 @@ export function validateWorldStatic(
     }
   }
 
-  const hasError = diagnostics.some((d) => d.severity === "error");
   return {
-    valid: !hasError,
+    valid: !diagnostics.some((d) => d.severity === "error"),
     diagnostics,
     producerConsumerMap,
     thinChunks,
     unreachableSecretEndingIds,
+  };
+}
+
+export function inspectEntity(
+  bundle: WorldBundleData,
+  id: string,
+  kind?: InspectEntityKind,
+  provenance?: SourceProvenanceMap,
+): InspectEntityResult {
+  const staticRes = validateWorldStatic(bundle, { provenance });
+  const allStorylets = [
+    ...bundle.globalChunk.globalStorylets,
+    ...Object.values(bundle.chunks).flatMap((c) => c.storylets),
+  ];
+
+  const matches: InspectEntityKind[] = [];
+  if (allStorylets.some((s) => s.id === id)) matches.push("storylet");
+  if (bundle.globalChunk.endings.some((e) => e.id === id)) matches.push("ending");
+  if (staticRes.producerConsumerMap.flags[id]) matches.push("flag");
+  if (staticRes.producerConsumerMap.items[id]) matches.push("item");
+  const asset = bundle.manifest.assets[id];
+  if (asset?.kind === "image") matches.push("bgTag");
+  if (asset?.kind === "audio") matches.push("audioTag");
+  if (bundle.globalChunk.stats.some((s) => s.id === id)) matches.push("stat");
+  if (bundle.globalChunk.axes.some((a) => a.id === id)) matches.push("axis");
+  if (bundle.globalChunk.archetypes.some((a) => a.id === id)) matches.push("archetype");
+  if (
+    allStorylets.some((s) =>
+      s.actions.some((a) =>
+        a.effects.some((e) => e.op === "add_milestone" && e.milestoneKey === id),
+      ),
+    )
+  ) {
+    matches.push("milestone");
+  }
+
+  const chosenKind = kind ?? (matches.length === 1 ? matches[0] : undefined);
+  if (!kind && matches.length > 1) {
+    return {
+      ok: false,
+      id,
+      candidates: matches,
+      producers: [],
+      consumers: [],
+      message: `Ambiguous ID "${id}". Specify --kind (${matches.join("|")}).`,
+    };
+  }
+  if (!chosenKind || !matches.includes(chosenKind)) {
+    return {
+      ok: false,
+      id,
+      kind,
+      candidates: matches,
+      producers: [],
+      consumers: [],
+      message: `Entity "${id}"${kind ? ` (kind=${kind})` : ""} not found.`,
+    };
+  }
+
+  const producers = new Set<string>();
+  const consumers = new Set<string>();
+  const provKey =
+    chosenKind === "bgTag" || chosenKind === "audioTag"
+      ? `asset:${id}`
+      : chosenKind === "archetype"
+        ? `arch:${id}`
+        : chosenKind === "milestone"
+          ? id
+          : `${chosenKind}:${id}`;
+
+  if (chosenKind === "flag") {
+    for (const p of staticRes.producerConsumerMap.flags[id]?.producers ?? []) producers.add(p);
+    for (const c of staticRes.producerConsumerMap.flags[id]?.consumers ?? []) consumers.add(c);
+  } else if (chosenKind === "item") {
+    for (const p of staticRes.producerConsumerMap.items[id]?.producers ?? []) producers.add(p);
+    for (const c of staticRes.producerConsumerMap.items[id]?.consumers ?? []) consumers.add(c);
+  } else if (chosenKind === "storylet") {
+    for (const [f, entry] of Object.entries(staticRes.producerConsumerMap.flags)) {
+      if (entry.producers.includes(id)) producers.add(`flag:${f}`);
+      if (entry.consumers.includes(id)) consumers.add(`flag:${f}`);
+    }
+    for (const [item, entry] of Object.entries(staticRes.producerConsumerMap.items)) {
+      if (entry.producers.includes(id)) producers.add(`item:${item}`);
+      if (entry.consumers.includes(id)) consumers.add(`item:${item}`);
+    }
+  } else if (chosenKind === "ending") {
+    const ending = bundle.globalChunk.endings.find((e) => e.id === id);
+    if (ending) {
+      const refs = collectPredicateRefs(ending.trigger);
+      for (const f of refs.flags) consumers.add(`flag:${f}`);
+      for (const item of refs.items) consumers.add(`item:${item}`);
+      for (const s of refs.stats) consumers.add(`stat:${s}`);
+      for (const a of refs.axes) consumers.add(`axis:${a}`);
+    }
+  } else if (chosenKind === "bgTag") {
+    for (const s of allStorylets) if (s.bgTag === id) consumers.add(`storylet:${s.id}`);
+    for (const e of bundle.globalChunk.endings) if (e.bgTag === id) consumers.add(`ending:${e.id}`);
+  } else if (chosenKind === "audioTag") {
+    for (const s of allStorylets) if (s.audioTag === id) consumers.add(`storylet:${s.id}`);
+    for (const e of bundle.globalChunk.endings)
+      if (e.audioTag === id) consumers.add(`ending:${e.id}`);
+  } else if (chosenKind === "stat" || chosenKind === "axis") {
+    for (const s of allStorylets) {
+      if (s.condition) {
+        const refs = collectPredicateRefs(s.condition);
+        const hit = chosenKind === "stat" ? refs.stats.includes(id) : refs.axes.includes(id);
+        if (hit) consumers.add(`storylet:${s.id}`);
+      }
+      for (const a of s.actions) {
+        const eRefs = collectEffectRefs(a.effects);
+        const hit = chosenKind === "stat" ? eRefs.stats.includes(id) : eRefs.axes.includes(id);
+        if (hit) producers.add(`storylet:${s.id}`);
+      }
+    }
+  } else if (chosenKind === "milestone") {
+    for (const s of allStorylets) {
+      if (
+        s.actions.some((a) =>
+          a.effects.some((e) => e.op === "add_milestone" && e.milestoneKey === id),
+        )
+      ) {
+        producers.add(`storylet:${s.id}`);
+      }
+    }
+  }
+
+  const prov = provenance?.get(provKey);
+  return {
+    ok: true,
+    id,
+    kind: chosenKind,
+    producers: [...producers],
+    consumers: [...consumers],
+    file: prov?.file,
+    pointer: prov?.pointer,
   };
 }

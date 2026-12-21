@@ -1,5 +1,7 @@
 import type {
   AssetManifestEntry,
+  AudioAssetManifestEntry,
+  AvatarAssetManifest,
   GameState,
   GlobalChunk,
   IdentityPool,
@@ -19,13 +21,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function assertWorldManifest(raw: unknown): WorldManifest {
   if (
     !isRecord(raw) ||
+    raw.schemaVersion !== 3 ||
     typeof raw.worldHash !== "string" ||
     typeof raw.initialChunkId !== "string" ||
     typeof raw.defaultLocale !== "string" ||
     !Array.isArray(raw.locales) ||
-    !isRecord(raw.chunks)
+    !isRecord(raw.chunks) ||
+    !isRecord(raw.assets)
   ) {
-    throw new Error("Invalid WorldManifest payload");
+    throw new Error("Invalid WorldManifest payload (expected schemaVersion 3)");
   }
   return raw as unknown as WorldManifest;
 }
@@ -33,11 +37,12 @@ function assertWorldManifest(raw: unknown): WorldManifest {
 function assertGlobalChunk(raw: unknown): GlobalChunk {
   if (
     !isRecord(raw) ||
+    raw.schemaVersion !== 3 ||
     typeof raw.worldHash !== "string" ||
     typeof raw.ticksPerPhase !== "number" ||
     !Array.isArray(raw.endings)
   ) {
-    throw new Error("Invalid GlobalChunk payload");
+    throw new Error("Invalid GlobalChunk payload (expected schemaVersion 3)");
   }
   return raw as unknown as GlobalChunk;
 }
@@ -69,6 +74,13 @@ function assertIdentityPool(raw: unknown): IdentityPool {
   return raw as unknown as IdentityPool;
 }
 
+function assertAvatarAssetManifest(raw: unknown): AvatarAssetManifest {
+  if (!isRecord(raw) || !isRecord(raw.entries)) {
+    throw new Error("Invalid AvatarAssetManifest payload");
+  }
+  return raw as unknown as AvatarAssetManifest;
+}
+
 export interface FetchResponse {
   ok: boolean;
   status: number;
@@ -77,6 +89,17 @@ export interface FetchResponse {
 }
 
 export type Fetcher = (url: string) => Promise<FetchResponse>;
+
+export function createFetchFetcher(baseUrl = "."): { fetcher: Fetcher; baseUrl: string } {
+  const globalFetch = (globalThis as { fetch?: (input: string) => Promise<FetchResponse> }).fetch;
+  if (typeof globalFetch !== "function") {
+    throw new Error("globalThis.fetch is not available; pass a custom fetcher.");
+  }
+  return {
+    baseUrl,
+    fetcher: (url: string) => globalFetch(url),
+  };
+}
 
 export interface ChunkLoaderOptions {
   fetcher: Fetcher;
@@ -121,6 +144,7 @@ export class ChunkLoader {
   private manifest: WorldManifest | null = null;
   private globalChunk: GlobalChunk | null = null;
   private identityPool: IdentityPool | null = null;
+  private avatarPack: AvatarAssetManifest | null = null;
   private currentLocale = "";
   private readonly storyletChunks = new Map<string, StoryletChunk>();
   private readonly localeChunks = new Map<string, Map<string, LocaleChunk>>();
@@ -216,8 +240,8 @@ export class ChunkLoader {
         ? preferredLocale
         : manifest.defaultLocale;
 
-    const identityPoolPromise: Promise<IdentityPool | null> = manifest.identityPoolPath
-      ? this.fetchJsonWithRetry(this.buildUrl(manifest.identityPoolPath))
+    const identityPoolPromise: Promise<IdentityPool | null> = manifest.identityPool?.path
+      ? this.fetchJsonWithRetry(this.buildUrl(manifest.identityPool.path))
           .then((raw) => assertIdentityPool(raw))
           .catch((err) => {
             const globalConsole = (
@@ -225,23 +249,46 @@ export class ChunkLoader {
             ).console;
             globalConsole?.error?.("[zerostory]", {
               assetKind: "identity-pool",
-              path: manifest.identityPoolPath,
+              path: manifest.identityPool?.path,
               err,
             });
             return null;
           })
       : Promise.resolve(null);
 
-    const [rawGlobal, rawInitialChunk, rawGlobalLocale, rawInitialLocale, loadedIdentityPool] =
-      await Promise.all([
-        this.fetchJsonWithRetry(this.buildUrl("chunks/global.json")),
-        this.fetchJsonWithRetry(this.buildUrl(`chunks/${manifest.initialChunkId}.json`)),
-        this.fetchJsonWithRetry(this.buildUrl(`locales/${chosenLocale}/global.json`)),
-        this.fetchJsonWithRetry(
-          this.buildUrl(`locales/${chosenLocale}/${manifest.initialChunkId}.json`),
-        ),
-        identityPoolPromise,
-      ]);
+    const avatarPackPromise: Promise<AvatarAssetManifest | null> = manifest.avatarPack?.path
+      ? this.fetchJsonWithRetry(this.buildUrl(manifest.avatarPack.path))
+          .then((raw) => assertAvatarAssetManifest(raw))
+          .catch((err) => {
+            const globalConsole = (
+              globalThis as { console?: { error?: (...args: unknown[]) => void } }
+            ).console;
+            globalConsole?.error?.("[zerostory]", {
+              assetKind: "avatar-pack",
+              path: manifest.avatarPack?.path,
+              err,
+            });
+            return null;
+          })
+      : Promise.resolve(null);
+
+    const [
+      rawGlobal,
+      rawInitialChunk,
+      rawGlobalLocale,
+      rawInitialLocale,
+      loadedIdentityPool,
+      loadedAvatarPack,
+    ] = await Promise.all([
+      this.fetchJsonWithRetry(this.buildUrl("chunks/global.json")),
+      this.fetchJsonWithRetry(this.buildUrl(`chunks/${manifest.initialChunkId}.json`)),
+      this.fetchJsonWithRetry(this.buildUrl(`locales/${chosenLocale}/global.json`)),
+      this.fetchJsonWithRetry(
+        this.buildUrl(`locales/${chosenLocale}/${manifest.initialChunkId}.json`),
+      ),
+      identityPoolPromise,
+      avatarPackPromise,
+    ]);
 
     const globalChunk = assertGlobalChunk(rawGlobal);
     const initialChunk = assertStoryletChunk(rawInitialChunk);
@@ -250,6 +297,7 @@ export class ChunkLoader {
 
     this.globalChunk = globalChunk;
     this.identityPool = loadedIdentityPool;
+    this.avatarPack = loadedAvatarPack;
     this.currentLocale = chosenLocale;
     this.storyletChunks.set(initialChunk.chunkId, initialChunk);
 
@@ -257,7 +305,6 @@ export class ChunkLoader {
     localeMap.set("global", globalLocale);
     localeMap.set(initialChunk.chunkId, initialLocale);
 
-    // Fire-and-forget prefetch hints for initial chunk
     this.prefetchForChunk(manifest.initialChunkId);
 
     return { manifest, globalChunk, locale: chosenLocale };
@@ -348,7 +395,7 @@ export class ChunkLoader {
     if (this.inflightPrefetches.has(key)) return;
     const manifest = this.manifest;
     const asset = manifest?.assets[bgTag];
-    if (!asset || asset.format === "webp") return;
+    if (!asset || asset.kind !== "image" || asset.format !== "svg") return;
 
     this.inflightPrefetches.add(key);
     void this.getAssetSvg(bgTag)
@@ -378,7 +425,6 @@ export class ChunkLoader {
     const keysToFetch = ["global", ...new Set([...loadedChunkIds, ...this.storyletChunks.keys()])];
     const missingKeys = keysToFetch.filter((key) => !staged.has(key));
 
-    // Fetch all missing locale files into staged map; if any fail, currentLocale is untouched
     const fetched = await Promise.all(
       missingKeys.map(async (key) => {
         const raw = await this.fetchJsonWithRetry(this.buildUrl(`locales/${lang}/${key}.json`));
@@ -401,22 +447,37 @@ export class ChunkLoader {
     }
     const manifest = this.getManifest();
     const asset = manifest.assets[bgTag];
-    const relPath = asset ? asset.path : `assets/${bgTag}.svg`;
-    const svgText = await this.fetchTextWithRetry(this.buildUrl(relPath));
+    if (!asset || asset.kind !== "image" || asset.format !== "svg") {
+      throw new Error(`Asset "${bgTag}" is not a declared SVG image asset.`);
+    }
+    const svgText = await this.fetchTextWithRetry(this.buildUrl(asset.path));
     this.svgCache.set(bgTag, svgText);
     return svgText;
   }
 
-  getAssetEntry(bgTag: string): AssetManifestEntry | undefined {
-    const manifest = this.manifest;
-    return manifest?.assets[bgTag];
+  getAssetEntry(tag: string): AssetManifestEntry | undefined {
+    return this.manifest?.assets[tag];
+  }
+
+  getAudioAsset(tag: string): AudioAssetManifestEntry | undefined {
+    const asset = this.manifest?.assets[tag];
+    if (asset && asset.kind === "audio") {
+      return asset;
+    }
+    return undefined;
+  }
+
+  resolveUrl(relativePath: string): string {
+    return this.buildUrl(relativePath);
   }
 
   getAssetUrl(bgTag: string): string {
     const manifest = this.getManifest();
     const asset = manifest.assets[bgTag];
-    const relPath = asset ? asset.path : `assets/${bgTag}.svg`;
-    return this.buildUrl(relPath);
+    if (!asset) {
+      return "";
+    }
+    return this.buildUrl(asset.path);
   }
 
   getManifest(): WorldManifest {
@@ -450,6 +511,10 @@ export class ChunkLoader {
 
   getIdentityPool(): IdentityPool | null {
     return this.identityPool;
+  }
+
+  getAvatarPack(): AvatarAssetManifest | null {
+    return this.avatarPack;
   }
 
   tryTranslate(key: string, state?: GameState, persona?: ResolvedPersonaView): string | undefined {

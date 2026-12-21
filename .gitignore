@@ -12,3 +12,6 @@ apps/studio/ui/build/
 playwright-report/
 test-results/
 worlds/*/report.html
+worlds/*/report.json
+worlds/*/dist-web/
+packages/cli/assets/

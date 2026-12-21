@@ -1,0 +1,33 @@
+{
+  "id": "s06_nightfall",
+  "bgTag": "lantern_room",
+  "isBeatCheckpoint": true,
+  "priority": 6,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Mid-Storm Inventory",
+  "body": "Midnight tolls on the wall clock. Rain hammers horizontally across the gallery rail while the glass cupola shivers with every breaker.",
+  "actions": [
+    {
+      "id": "log_readings",
+      "label": "Steady the lamp wick",
+      "outcomeText": "Sharp white light slices cleanly across the churned breakwater.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": 8 },
+        { "op": "axis_delta", "axis": "resolve", "delta": 1 }
+      ]
+    },
+    {
+      "id": "bank_reserves",
+      "label": "Throttle fuel intake",
+      "outcomeText": "The roar eases, though the shadows outside press closer to the panes.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": -12 },
+        { "op": "stat_delta", "stat": "sanity", "delta": -8 }
+      ]
+    }
+  ]
+}

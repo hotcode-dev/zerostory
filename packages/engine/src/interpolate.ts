@@ -27,6 +27,8 @@ export function interpolateText(
       if (persona) return persona.displayName;
     } else if (rawToken === "persona.city") {
       if (persona) return persona.city;
+    } else if (rawToken === "persona.job") {
+      if (persona) return persona.job;
     } else if (rawToken === "persona.country") {
       if (persona) return persona.country;
     } else if (rawToken.startsWith("stat.")) {

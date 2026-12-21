@@ -1,0 +1,187 @@
+import { z } from "zod";
+import { AvatarConfigSchema } from "./avatar.ts";
+import { IdentityConfigSchema } from "./identity.ts";
+import { EffectSchema, PredicateSchema } from "./predicate.ts";
+import { SceneMediaConfigSchema } from "./scene.ts";
+import {
+  ChunkStrategySchema,
+  EndingCategorySchema,
+  EntityIdSchema,
+  LocaleTagSchema,
+} from "./world.ts";
+
+export const SOURCE_SCHEMA_VERSION = 1;
+
+export const SourceStatSchema = z
+  .object({
+    id: EntityIdSchema,
+    label: z.string().min(1),
+    initial: z.number().finite(),
+    min: z.number().finite(),
+    max: z.number().finite(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.min > val.max) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["min"],
+        message: `Stat "${val.id}" min (${val.min}) must be <= max (${val.max}).`,
+      });
+    } else if (val.initial < val.min || val.initial > val.max) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["initial"],
+        message: `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`,
+      });
+    }
+  });
+export type SourceStat = z.infer<typeof SourceStatSchema>;
+
+export const SourceChunkConfigSchema = z.object({
+  id: EntityIdSchema.refine((id) => id !== "global", {
+    message: 'Chunk ID "global" is reserved and must not appear in world.json chunks[].',
+  }),
+  loadTrigger: PredicateSchema.optional(),
+  prefetchNext: z.union([z.boolean(), z.array(EntityIdSchema)]).optional(),
+});
+export type SourceChunkConfig = z.infer<typeof SourceChunkConfigSchema>;
+
+export const SourceEndingSchema = z.object({
+  id: EntityIdSchema,
+  title: z.string().min(1),
+  epilogue: z.string().min(1),
+  category: EndingCategorySchema,
+  secret: z.boolean().optional(),
+  condition: PredicateSchema,
+  priority: z.number().int(),
+  bgTag: EntityIdSchema,
+  audioTag: EntityIdSchema.optional(),
+  archetypeId: EntityIdSchema.optional(),
+});
+export type SourceEnding = z.infer<typeof SourceEndingSchema>;
+
+export const SourceArchetypeSchema = z.object({
+  id: EntityIdSchema,
+  title: z.string().min(1),
+  priority: z.number().int(),
+  condition: PredicateSchema.optional(),
+});
+export type SourceArchetype = z.infer<typeof SourceArchetypeSchema>;
+
+export const SourceLabelEntrySchema = z.object({
+  id: EntityIdSchema,
+  label: z.string().min(1),
+});
+export type SourceLabelEntry = z.infer<typeof SourceLabelEntrySchema>;
+
+export const I18nProfileSchema = z.enum(["generic", "mobile-compact"]);
+export type I18nProfile = z.infer<typeof I18nProfileSchema>;
+
+export const LocaleQaRuleSchema = z.object({
+  maxTitleChars: z.number().int().positive().optional(),
+  maxLabelChars: z.number().int().positive().optional(),
+  maxBodyChars: z.number().int().positive().optional(),
+  checkScriptRatio: z.boolean().optional(),
+});
+export type LocaleQaRule = z.infer<typeof LocaleQaRuleSchema>;
+
+export const WorldQaConfigSchema = z.object({
+  winRateBand: z
+    .tuple([z.number().min(0).max(1), z.number().min(0).max(1)])
+    .refine(([min, max]) => min <= max, "winRateBand min must be <= max")
+    .optional(),
+  maxEndingShare: z.number().min(0).max(1).optional(),
+  i18nProfile: I18nProfileSchema.default("generic"),
+  dedupThreshold: z.number().min(0).max(1).default(0.78),
+  localeRules: z.record(LocaleTagSchema, LocaleQaRuleSchema).optional(),
+});
+export type WorldQaConfig = z.infer<typeof WorldQaConfigSchema>;
+
+export const WorldSourceConfigSchema = z
+  .object({
+    sourceSchemaVersion: z.literal(SOURCE_SCHEMA_VERSION),
+    slug: EntityIdSchema,
+    defaultLocale: LocaleTagSchema,
+    locales: z.array(LocaleTagSchema).min(1),
+    title: z.string().min(1),
+    allowFreeText: z.boolean().default(false),
+    uiLabels: z.record(z.string().regex(/^ui\.[a-z0-9_.-]+$/), z.string().min(1)).optional(),
+    chunkStrategy: ChunkStrategySchema,
+    ticksPerPhase: z.number().int().min(1),
+    maxPhase: z.number().int().min(1),
+    chunks: z.array(SourceChunkConfigSchema).min(1),
+    stats: z.array(SourceStatSchema).min(1),
+    axes: z.array(SourceStatSchema).default([]),
+    milestones: z.array(SourceLabelEntrySchema).optional(),
+    items: z.array(SourceLabelEntrySchema).optional(),
+    endings: z.array(SourceEndingSchema).min(1),
+    fallbackEndingId: EntityIdSchema,
+    archetypes: z.array(SourceArchetypeSchema).default([]),
+    palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
+    media: SceneMediaConfigSchema.optional(),
+    qa: WorldQaConfigSchema.optional(),
+    avatar: AvatarConfigSchema.optional(),
+    identity: IdentityConfigSchema.optional(),
+    authorNotes: z.string().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.locales.includes(val.defaultLocale)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["locales"],
+        message: `locales must include defaultLocale "${val.defaultLocale}".`,
+      });
+    }
+    const uniqueLocales = new Set(val.locales);
+    if (uniqueLocales.size !== val.locales.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["locales"],
+        message: "locales must not contain duplicate entries.",
+      });
+    }
+    if (!val.endings.some((e) => e.id === val.fallbackEndingId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["fallbackEndingId"],
+        message: `fallbackEndingId "${val.fallbackEndingId}" does not match any ending ID.`,
+      });
+    }
+  });
+export type WorldSourceConfig = z.infer<typeof WorldSourceConfigSchema>;
+
+export const StoryletActionSourceSchema = z.object({
+  id: EntityIdSchema,
+  label: z.string().min(1),
+  outcomeText: z.string().min(1),
+  timeCost: z.number().int().min(0).default(1),
+  condition: PredicateSchema.optional(),
+  effects: z.array(EffectSchema).default([]),
+});
+export type StoryletActionSource = z.infer<typeof StoryletActionSourceSchema>;
+
+export const StoryletSourceSchema = z.object({
+  id: EntityIdSchema,
+  bgTag: EntityIdSchema,
+  audioTag: EntityIdSchema.optional(),
+  condition: PredicateSchema.optional(),
+  isBeatCheckpoint: z.boolean().default(false),
+  priority: z.number().int().default(0),
+  weight: z.number().positive().default(1),
+  cooldownTurns: z.number().int().min(0).default(0),
+  repeatable: z.boolean().default(false),
+  title: z.string().min(1),
+  body: z.string().min(1),
+  actions: z.array(StoryletActionSourceSchema).min(1),
+});
+export type StoryletSource = z.infer<typeof StoryletSourceSchema>;
+
+export const LocaleChunkSchema = z.record(z.string(), z.string());
+export type LocaleChunk = z.infer<typeof LocaleChunkSchema>;
+
+export const I18nLockSchema = z.object({
+  version: z.literal(1),
+  locale: LocaleTagSchema,
+  hashes: z.record(z.string(), z.string().regex(/^[0-9a-f]{64}$/)),
+});
+export type I18nLock = z.infer<typeof I18nLockSchema>;

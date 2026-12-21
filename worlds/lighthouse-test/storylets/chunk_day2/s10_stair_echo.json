@@ -1,0 +1,33 @@
+{
+  "id": "s10_stair_echo",
+  "bgTag": "lighthouse_interior",
+  "isBeatCheckpoint": false,
+  "priority": 3,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Spiral Stair Hallucination",
+  "body": "Exhaustion rings in your ears after thirty sleepless hours. Rhythmic knocking from the cellar door sounds impossibly like boots climbing iron steps.",
+  "actions": [
+    {
+      "id": "count_breaths",
+      "label": "Anchor mind by the lamp",
+      "outcomeText": "Counting slow revolutions pulls the fear back into plain wind noise.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "sanity", "delta": 15 },
+        { "op": "stat_delta", "stat": "lantern", "delta": -10 }
+      ]
+    },
+    {
+      "id": "sprint_to_cellar",
+      "label": "Check lower latch bolt",
+      "outcomeText": "Only a loose shutter bangs outside; the climb drains precious reserves.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "sanity", "delta": -16 },
+        { "op": "stat_delta", "stat": "lantern", "delta": -14 }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 2,
-  "worldHash": "mini-island-v1",
+  "schemaVersion": 3,
+  "worldHash": "mini-island3",
   "ticksPerPhase": 12,
   "maxPhase": 2,
   "stats": [

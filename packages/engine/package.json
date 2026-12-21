@@ -1,12 +1,28 @@
 {
   "name": "@zerostory/engine",
   "version": "0.1.0",
-  "private": true,
+  "license": "Apache-2.0",
   "type": "module",
+  "files": ["dist"],
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
   },
-  "dependencies": {
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@zerostory/schema": "^0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@zerostory/schema": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
     "@zerostory/schema": "workspace:*"
   }
 }

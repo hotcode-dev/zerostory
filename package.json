@@ -6,19 +6,20 @@
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
-    "typecheck": "bunx tsc --noEmit -p packages/schema/tsconfig.json && bunx tsc --noEmit -p packages/engine/tsconfig.json && bunx tsc --noEmit -p packages/harness/tsconfig.json && bunx tsc --noEmit -p packages/forge/tsconfig.json && bunx tsc --noEmit -p apps/web/tsconfig.json && bunx tsc --noEmit -p apps/web/tsconfig.build.json && bunx tsc --noEmit -p apps/studio/server/tsconfig.json && bun run --cwd apps/studio check:ui",
+    "build:packages": "bunx tsc -p packages/schema/tsconfig.build.json && bunx tsc -p packages/engine/tsconfig.build.json && bunx tsc -p packages/harness/tsconfig.build.json && bunx tsc -p packages/compiler/tsconfig.build.json && bunx tsc -p apps/studio/server/tsconfig.build.json && bun run --cwd packages/cli build",
+    "typecheck": "bunx tsc --noEmit -p packages/schema/tsconfig.json && bunx tsc --noEmit -p packages/engine/tsconfig.json && bunx tsc --noEmit -p packages/harness/tsconfig.json && bunx tsc --noEmit -p packages/compiler/tsconfig.json && bunx tsc --noEmit -p packages/cli/tsconfig.json && bunx tsc --noEmit -p apps/web/tsconfig.json && bunx tsc --noEmit -p apps/web/tsconfig.build.json && bunx tsc --noEmit -p apps/studio/server/tsconfig.json && bun run --cwd apps/studio check:ui",
     "lint": "bunx biome check .",
     "test": "bun test",
     "build:web": "bun run apps/web/build.ts",
-    "forge": "bun run packages/forge/src/cli.ts",
-    "harness": "bun run packages/harness/src/cli.ts",
-    "studio": "bun run apps/studio/server/index.ts",
-    "build:studio": "bun run --cwd apps/studio build:ui"
+    "build:studio": "bun run --cwd apps/studio build:ui",
+    "zerostory": "bun run packages/cli/src/cli.ts",
+    "harness": "bun run packages/cli/src/cli.ts simulate",
+    "studio": "bun run packages/cli/src/cli.ts studio",
+    "smoke:web": "bun run --cwd apps/web smoke"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
     "@types/bun": "^1.2.0",
-    "playwright": "^1.51.0",
     "typescript": "^5.8.0"
   }
 }

@@ -1,94 +1,21 @@
 import { z } from "zod";
+export { AssetPackLicenseSchema, type AssetPackLicense } from "./avatar.ts";
 
-export const SceneBiomeSchema = z.enum([
-  "coast",
-  "ocean",
-  "jungle",
-  "forest",
-  "mountain",
-  "desert",
-  "city",
-  "village",
-  "interior",
-  "ruins",
-  "lighthouse",
-  "storm_sea",
-]);
-export type SceneBiome = z.infer<typeof SceneBiomeSchema>;
-
-export const SceneTimeOfDaySchema = z.enum(["dawn", "day", "dusk", "night", "eclipse"]);
-export type SceneTimeOfDay = z.infer<typeof SceneTimeOfDaySchema>;
-
-export const SceneWeatherSchema = z.enum([
-  "clear",
-  "cloudy",
-  "rain",
-  "storm",
-  "fog",
-  "snow",
-  "ash",
-]);
-export type SceneWeather = z.infer<typeof SceneWeatherSchema>;
-
-export const SceneLightingSchema = z.enum(["warm", "cool", "moonlit", "harsh", "eerie"]);
-export type SceneLighting = z.infer<typeof SceneLightingSchema>;
-
-export const SceneMotifSchema = z.enum([
-  "lighthouse",
-  "wrecked_boat",
-  "campfire",
-  "cabin",
-  "shrine",
-  "tower",
-  "pine_grove",
-  "palm_grove",
-  "waves",
-  "dock",
-  "cliff_arch",
-  "lantern",
-  "ruin_pillar",
-  "skyline",
-  "moon_gate",
-  "none",
-]);
-export type SceneMotif = z.infer<typeof SceneMotifSchema>;
-
-export const SceneSpecSchema = z.object({
-  biome: SceneBiomeSchema,
-  timeOfDay: SceneTimeOfDaySchema,
-  weather: SceneWeatherSchema,
-  lighting: SceneLightingSchema,
-  motif: SceneMotifSchema,
-  accentHex: z
-    .string()
-    .regex(/^#[0-9a-fA-F]{6}$/)
-    .optional(),
+export const SceneAspectSchema = z.object({
+  width: z.number().positive(),
+  height: z.number().positive(),
+  tolerance: z.number().min(0).max(1).default(0.05),
 });
-export type SceneSpec = z.infer<typeof SceneSpecSchema>;
+export type SceneAspect = z.infer<typeof SceneAspectSchema>;
 
-export const SceneArtConfigSchema = z.object({
-  packPath: z.string().min(1).optional(),
+export const SceneMediaConfigSchema = z.object({
+  sceneAspect: SceneAspectSchema.default({ width: 1, height: 1, tolerance: 0.05 }),
+  pixelated: z.boolean().default(false),
+  maxSvgBytes: z.number().int().positive().default(32_768),
+  maxSvgElements: z.number().int().positive().default(300),
+  maxRasterBytes: z.number().int().positive().default(524_288),
+  maxImageDimension: z.number().int().positive().default(4_096),
+  maxImagePixels: z.number().int().positive().default(16_777_216),
+  maxAudioBytes: z.number().int().positive().default(5_242_880),
 });
-export type SceneArtConfig = z.infer<typeof SceneArtConfigSchema>;
-
-export const AssetPackLicenseSchema = z.enum([
-  "CC0-1.0",
-  "MIT",
-  "Apache-2.0",
-  "CC-BY-4.0",
-  "custom",
-]);
-export type AssetPackLicense = z.infer<typeof AssetPackLicenseSchema>;
-
-export const AssetPackManifestSchema = z.object({
-  schemaVersion: z.literal(1),
-  id: z.string().min(1),
-  kind: z.literal("scene"),
-  format: z.enum(["svg", "webp"]),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  pixelated: z.boolean().optional(),
-  license: AssetPackLicenseSchema,
-  entries: z.record(z.string().min(1), z.object({ path: z.string().min(1) })),
-});
-export type AssetPackManifest = z.infer<typeof AssetPackManifestSchema>;
+export type SceneMediaConfig = z.infer<typeof SceneMediaConfigSchema>;

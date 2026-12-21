@@ -1,0 +1,33 @@
+{
+  "id": "s04_basement_damp",
+  "bgTag": "generator_room",
+  "isBeatCheckpoint": false,
+  "priority": 3,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Sump Pump Hesitates",
+  "body": "Seawater seeps beneath the cellar threshold and laps toward the starter coils. The diesel engine coughs once against the damp air.",
+  "actions": [
+    {
+      "id": "bale_trench",
+      "label": "Haul buckets clear",
+      "outcomeText": "Your arms burn, yet the water drops safely below the iron skids.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "sanity", "delta": -10 },
+        { "op": "stat_delta", "stat": "lantern", "delta": 12 }
+      ]
+    },
+    {
+      "id": "raise_breaker",
+      "label": "Bypass sump relay",
+      "outcomeText": "Sparks hiss across the panel before the backup coil catches hold.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": -18 },
+        { "op": "stat_delta", "stat": "sanity", "delta": -6 }
+      ]
+    }
+  ]
+}

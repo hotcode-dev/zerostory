@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "lighthouse-test-dicebear",
+  "format": "svg",
+  "width": 168,
+  "height": 168,
+  "pixelated": false,
+  "license": "CC0-1.0",
+  "entries": {
+    "adult_neutral": {
+      "path": "adult_neutral.svg"
+    },
+    "default": {
+      "path": "adult_neutral.svg"
+    },
+    "adult_happy": {
+      "path": "adult_happy.svg"
+    },
+    "adult_stressed": {
+      "path": "adult_stressed.svg"
+    },
+    "adult_distressed": {
+      "path": "adult_distressed.svg"
+    },
+    "adult_triumphant": {
+      "path": "adult_triumphant.svg"
+    },
+    "adult_dead": {
+      "path": "adult_dead.svg"
+    }
+  }
+}

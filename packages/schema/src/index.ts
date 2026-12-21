@@ -4,5 +4,22 @@ export * from "./identity.ts";
 export * from "./predicate.ts";
 export * from "./router.ts";
 export * from "./scene.ts";
+export * from "./source.ts";
 export * from "./state.ts";
 export * from "./world.ts";
+
+import { CliJsonEnvelopeSchema, HarnessDiagnosticSchema } from "./events.ts";
+import { IdentityPoolSchema } from "./identity.ts";
+import { LocaleChunkSchema, StoryletSourceSchema, WorldSourceConfigSchema } from "./source.ts";
+import { WorldManifestSchema } from "./world.ts";
+
+export const SCHEMA_REGISTRY = {
+  world: WorldSourceConfigSchema,
+  storylet: StoryletSourceSchema,
+  locale: LocaleChunkSchema,
+  identity: IdentityPoolSchema,
+  manifest: WorldManifestSchema,
+  diagnostics: HarnessDiagnosticSchema,
+  envelope: CliJsonEnvelopeSchema,
+} as const;
+export type SchemaRegistryKey = keyof typeof SCHEMA_REGISTRY;

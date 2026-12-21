@@ -1,44 +1,33 @@
-import { timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, normalize, resolve } from "node:path";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { basename, join, resolve, sep } from "node:path";
 import {
-  type BuiltWorldSummary,
-  CheckpointStore,
-  ForgeAbortedError,
-  type ForgeStage,
-  type LlmCallLogEntry,
-  LlmClient,
-  StudioChatApplySchema,
-  type StudioChatMessage,
-  type StudioChatProgressEvent,
-  StudioChatRequestSchema,
-  inspectForgeProgress,
-  isEditableStage,
-  isForgeStage,
-  listStageArtifacts,
-  logStudioChatSession,
-  planImpact,
-  readStageArtifact,
-  readZerostoryEnv,
-  runForgePipeline,
-  runStudioChatTurn,
-  updateZerostoryEnv,
-  writeStageArtifact,
-} from "@zerostory/forge";
+  confinePath,
+  exportWorld,
+  loadWorldSource,
+  serveVirtualPreviewRequest,
+  writeFileAtomic,
+} from "@zerostory/compiler";
 import {
-  AvatarStyleIdSchema,
-  ProviderConfigSchema,
-  type StudioSettings,
-  StudioSettingsSchema,
-  type WorldRecipe,
-  WorldRecipeSchema,
+  buildCoverageReportData,
+  duplicateMatchesToDiagnostics,
+  findDuplicates,
+  generateCoverageReportHtml,
+  runMonteCarlo,
+  validateAllLocales,
+  validateWorldStatic,
+} from "@zerostory/harness";
+import {
+  type HarnessDiagnostic,
+  SCHEMA_VERSION,
+  SOURCE_SCHEMA_VERSION,
+  WorldSourceConfigSchema,
 } from "@zerostory/schema";
 import { zipSync } from "fflate";
-import type { RunEventHub } from "./ws.ts";
+import type { StudioEventHub } from "./events.ts";
 
-const SLUG_REGEX = /^[a-z0-9-]+$/;
-const SAFE_SEGMENT_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const SESSION_COOKIE_NAME = "zerostory_session";
+export const MAX_SIMULATE_RUNS = 10_000;
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -57,106 +46,84 @@ function getMimeType(filePath: string): string {
   return MIME_TYPES[filePath.slice(dot)] ?? "application/octet-stream";
 }
 
+export interface DiscoveredWorld {
+  slug: string;
+  baseSlug: string;
+  disambiguated: boolean;
+  title: string;
+  dir: string;
+  stale: boolean;
+  hasDist: boolean;
+  hasReport: boolean;
+  worldHash?: string;
+}
+
 export interface StudioContext {
   rootDir: string;
   uiBuildDir: string;
-  shellDir: string;
-  avatarsDir: string;
+  shellDir?: string;
   launchSecret: string;
-  allowedOrigins?: string[];
-  hub: RunEventHub;
-  skipPlaywrightDefault?: boolean;
-  monteCarloRunsPerStrategy?: number;
-  activeRun: { slug: string; stage: string; controller: AbortController } | null;
+  studioPort: number;
+  previewPort: number;
+  studioHost: string;
+  previewHost: string;
+  hub: StudioEventHub;
+  activeWorldOps: Set<string>;
 }
 
-function resolveApiKey(ctx: StudioContext, requestKey?: string): string | undefined {
-  const trimmed = requestKey?.trim();
-  if (trimmed) return trimmed;
-  const saved = readZerostoryEnv(ctx.rootDir).OPENAI_API_KEY?.trim();
-  if (saved) return saved;
-  return process.env.OPENAI_API_KEY || undefined;
-}
-
-function getApiKeySource(ctx: StudioContext): "saved" | "env" | "none" {
-  if (readZerostoryEnv(ctx.rootDir).OPENAI_API_KEY?.trim()) return "saved";
-  if (process.env.OPENAI_API_KEY) return "env";
-  return "none";
-}
-
-function resolveTranslationApiKey(ctx: StudioContext, requestKey?: string): string | undefined {
-  const trimmed = requestKey?.trim();
-  if (trimmed) return trimmed;
-  const saved = readZerostoryEnv(ctx.rootDir).ZEROSTORY_TRANSLATION_API_KEY?.trim();
-  if (saved) return saved;
-  return process.env.ZEROSTORY_TRANSLATION_API_KEY || resolveApiKey(ctx);
-}
-
-function getTranslationApiKeySource(ctx: StudioContext): "saved" | "env" | "none" {
-  if (readZerostoryEnv(ctx.rootDir).ZEROSTORY_TRANSLATION_API_KEY?.trim()) return "saved";
-  if (process.env.ZEROSTORY_TRANSLATION_API_KEY) return "env";
-  return "none";
-}
-
-function safeTokenEquals(a: string, b: string): boolean {
+export function safeTokenEquals(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
   return timingSafeEqual(bufA, bufB);
 }
 
-export function parseAllowedOrigins(raw: string | undefined): string[] {
-  if (!raw) return [];
-  const out: string[] = [];
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        out.push(parsed.origin);
-      }
-    } catch {
-      // Ignore malformed origin entries
-    }
-  }
-  return out;
+export function sanitizeSlugPart(raw: string): string {
+  return (
+    raw
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) || "world"
+  );
+}
+
+function sha256Quoted(buf: Buffer | string): string {
+  const hash = createHash("sha256").update(buf).digest("hex");
+  return `"${hash}"`;
+}
+
+function isStrongQuotedEtag(raw: string): boolean {
+  return /^"[^"]+"$/.test(raw.trim());
 }
 
 export function isLocalHostHeader(
-  host: string | null,
-  allowedOrigins: readonly string[] = [],
+  hostHeader: string | null,
+  expectedHost: string,
+  expectedPort: number,
 ): boolean {
-  if (!host) return false;
-  const hostLower = host.trim().toLowerCase();
-  const hostname = hostLower.split(":")[0] ?? "";
-  if (hostname === "127.0.0.1" || hostname === "localhost") {
-    return true;
-  }
-  for (const origin of allowedOrigins) {
-    try {
-      const parsed = new URL(origin);
-      if (hostLower === parsed.host.toLowerCase() || hostLower === parsed.hostname.toLowerCase()) {
-        return true;
-      }
-    } catch {
-      // Ignore malformed origin entries
-    }
-  }
+  if (!hostHeader) return false;
+  const trimmed = hostHeader.trim().toLowerCase();
+  const expected = `${expectedHost.toLowerCase()}:${expectedPort}`;
+  if (trimmed === expected) return true;
+  if (expectedHost === "127.0.0.1" && trimmed === `127.0.0.1:${expectedPort}`) return true;
   return false;
 }
 
 export function isLocalOriginHeader(
-  origin: string | null,
-  allowedOrigins: readonly string[] = [],
+  originHeader: string | null,
+  expectedHost: string,
+  expectedPort: number,
+  requireOrigin = false,
 ): boolean {
-  if (!origin) return true;
+  if (!originHeader) return !requireOrigin;
   try {
-    const parsed = new URL(origin);
-    if (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") {
-      return true;
-    }
-    return allowedOrigins.includes(parsed.origin);
+    const parsed = new URL(originHeader);
+    return (
+      parsed.protocol === "http:" &&
+      parsed.hostname.toLowerCase() === expectedHost.toLowerCase() &&
+      Number.parseInt(parsed.port || "80", 10) === expectedPort
+    );
   } catch {
     return false;
   }
@@ -166,1021 +133,695 @@ export function parseCookie(cookieHeader: string | null, name: string): string |
   if (!cookieHeader) return null;
   for (const part of cookieHeader.split(";")) {
     const [rawKey, ...rest] = part.trim().split("=");
-    if (rawKey === name) {
-      return decodeURIComponent(rest.join("="));
-    }
+    if (rawKey === name) return decodeURIComponent(rest.join("="));
   }
   return null;
 }
 
-export function isAuthenticatedRequest(
-  req: Request,
-  launchSecret: string,
-  allowedOrigins: readonly string[] = [],
-): boolean {
-  if (!isLocalHostHeader(req.headers.get("host"), allowedOrigins)) return false;
-  if (!isLocalOriginHeader(req.headers.get("origin"), allowedOrigins)) return false;
+function isAuthenticated(req: Request, ctx: StudioContext): boolean {
+  const isMutating = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
+  if (!isLocalHostHeader(req.headers.get("host"), ctx.studioHost, ctx.studioPort)) return false;
+  if (!isLocalOriginHeader(req.headers.get("origin"), ctx.studioHost, ctx.studioPort, isMutating)) {
+    return false;
+  }
   const cookie = parseCookie(req.headers.get("cookie"), SESSION_COOKIE_NAME);
   if (!cookie) return false;
-  return safeTokenEquals(cookie, launchSecret);
+  return safeTokenEquals(cookie, ctx.launchSecret);
 }
 
-function getSettingsPath(rootDir: string): string {
-  return join(rootDir, ".zerostory/settings.json");
-}
-
-function readProviderSettings(rootDir: string): StudioSettings {
-  const path = getSettingsPath(rootDir);
-  if (existsSync(path)) {
-    try {
-      return StudioSettingsSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-    } catch {
-      // Fall through to defaults
-    }
-  }
-  return StudioSettingsSchema.parse({
-    baseUrl: process.env.ZEROSTORY_BASE_URL ?? "http://127.0.0.1:8000/v1",
-    model: process.env.ZEROSTORY_MODEL ?? "qwen4-35B-A3B",
-    structuredOutputMode: "json_schema",
-    timeoutMs: 120_000,
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
   });
 }
 
-function writeProviderSettings(rootDir: string, config: StudioSettings): void {
-  const dir = join(rootDir, ".zerostory");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(getSettingsPath(rootDir), JSON.stringify(config, null, 2), "utf8");
-}
-
-function validateSlug(rawSlug: string): string | null {
-  let decoded = rawSlug;
-  try {
-    decoded = decodeURIComponent(rawSlug);
-  } catch {
-    return null;
+function buildEnvelope(
+  command: string,
+  worldDir: string,
+  diagnostics: HarnessDiagnostic[],
+  options: { worldHash?: string; data?: unknown; okOverride?: boolean } = {},
+) {
+  let errorCount = 0;
+  let warningCount = 0;
+  const countsByCode: Record<string, number> = {};
+  for (const d of diagnostics) {
+    if (d.severity === "error") errorCount++;
+    else warningCount++;
+    countsByCode[d.code] = (countsByCode[d.code] ?? 0) + 1;
   }
-  if (!SLUG_REGEX.test(decoded)) return null;
-  return decoded;
+  const ok = options.okOverride ?? errorCount === 0;
+  return {
+    ok,
+    command,
+    cliVersion: "0.1.0",
+    sourceSchemaVersion: SOURCE_SCHEMA_VERSION,
+    runtimeSchemaVersion: SCHEMA_VERSION,
+    worldDir,
+    ...(options.worldHash ? { worldHash: options.worldHash } : {}),
+    summary: {
+      errorCount,
+      warningCount,
+      countsByCode,
+      totalDiagnostics: diagnostics.length,
+      truncated: false,
+    },
+    diagnostics,
+    ...(options.data !== undefined ? { data: options.data } : {}),
+  };
 }
 
-function collectFilesForZip(
+function computeStaleness(worldDir: string): {
+  stale: boolean;
+  hasDist: boolean;
+  worldHash?: string;
+} {
+  const manifestPath = join(worldDir, "dist/manifest.json");
+  const hasDist = existsSync(manifestPath);
+  try {
+    const loaded = loadWorldSource(worldDir, { skipMedia: false });
+    if (!hasDist) return { stale: true, hasDist: false, worldHash: loaded.worldHash };
+    const built = JSON.parse(readFileSync(manifestPath, "utf8")) as { worldHash?: string };
+    return {
+      stale: built.worldHash !== loaded.worldHash,
+      hasDist: true,
+      worldHash: loaded.worldHash,
+    };
+  } catch {
+    return { stale: true, hasDist };
+  }
+}
+
+export function discoverWorlds(rootDir: string): DiscoveredWorld[] {
+  const absRoot = resolve(rootDir);
+  if (!existsSync(absRoot)) return [];
+
+  const candidateDirs: string[] = [];
+  if (existsSync(join(absRoot, "world.json"))) {
+    candidateDirs.push(absRoot);
+  } else {
+    const scanParent = (parent: string) => {
+      for (const name of readdirSync(parent).sort()) {
+        if (name.startsWith(".") || name === "node_modules") continue;
+        const full = join(parent, name);
+        try {
+          if (lstatSync(full).isSymbolicLink()) continue;
+          if (!lstatSync(full).isDirectory()) continue;
+          if (existsSync(join(full, "world.json"))) candidateDirs.push(full);
+        } catch {
+          // Skip unreadable entries
+        }
+      }
+    };
+    scanParent(absRoot);
+    const nestedWorlds = join(absRoot, "worlds");
+    if (candidateDirs.length === 0 && existsSync(nestedWorlds)) {
+      scanParent(nestedWorlds);
+    }
+  }
+
+  const raw: Array<{ baseSlug: string; title: string; dir: string }> = [];
+  for (const dir of candidateDirs) {
+    try {
+      const worldRaw = JSON.parse(readFileSync(join(dir, "world.json"), "utf8")) as {
+        slug?: string;
+        title?: string;
+      };
+      const baseSlug = sanitizeSlugPart(worldRaw.slug ?? basename(dir));
+      const title = worldRaw.title ?? baseSlug;
+      raw.push({ baseSlug, title, dir });
+    } catch {
+      const baseSlug = sanitizeSlugPart(basename(dir));
+      raw.push({ baseSlug, title: baseSlug, dir });
+    }
+  }
+
+  const slugCounts = new Map<string, number>();
+  for (const entry of raw) {
+    slugCounts.set(entry.baseSlug, (slugCounts.get(entry.baseSlug) ?? 0) + 1);
+  }
+
+  return raw.map((entry) => {
+    const isDup = (slugCounts.get(entry.baseSlug) ?? 0) > 1;
+    const slug = isDup
+      ? sanitizeSlugPart(`${entry.baseSlug}-${sanitizeSlugPart(basename(entry.dir))}`)
+      : entry.baseSlug;
+    const staleInfo = computeStaleness(entry.dir);
+    return {
+      slug,
+      baseSlug: entry.baseSlug,
+      disambiguated: isDup,
+      title: entry.title,
+      dir: entry.dir,
+      stale: staleInfo.stale,
+      hasDist: staleInfo.hasDist,
+      hasReport: existsSync(join(entry.dir, "report.html")),
+      ...(staleInfo.worldHash ? { worldHash: staleInfo.worldHash } : {}),
+    };
+  });
+}
+
+function findWorld(rootDir: string, slug: string): DiscoveredWorld | null {
+  return discoverWorlds(rootDir).find((w) => w.slug === slug) ?? null;
+}
+
+function collectSafeZipEntries(
   baseDir: string,
   currentDir: string,
   out: Record<string, Uint8Array>,
 ): void {
+  const realBase = realpathSync(resolve(baseDir));
   for (const entry of readdirSync(currentDir)) {
     const full = join(currentDir, entry);
-    const st = statSync(full);
-    if (st.isDirectory()) {
-      collectFilesForZip(baseDir, full, out);
-    } else {
-      const rel = full.slice(baseDir.length + 1).replace(/\\/g, "/");
-      out[rel] = new Uint8Array(readFileSync(full));
+    const lstat = lstatSync(full);
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Symlink rejected during zip export: ${full}`);
+    }
+    const realFull = realpathSync(full);
+    if (realFull !== realBase && !realFull.startsWith(realBase + sep)) {
+      throw new Error(`Path escape rejected during zip export: ${full}`);
+    }
+    if (lstat.isDirectory()) {
+      collectSafeZipEntries(baseDir, full, out);
+    } else if (lstat.isFile()) {
+      const rel = realFull.slice(realBase.length + 1).replace(/\\/g, "/");
+      out[rel] = new Uint8Array(readFileSync(realFull));
     }
   }
 }
 
-function listProjects(rootDir: string): Array<{
-  slug: string;
-  title: string;
-  hasDist: boolean;
-  hasReport: boolean;
-}> {
-  const worldsDir = join(rootDir, "worlds");
-  if (!existsSync(worldsDir)) return [];
-  const items: Array<{ slug: string; title: string; hasDist: boolean; hasReport: boolean }> = [];
-  for (const entry of readdirSync(worldsDir)) {
-    if (!SLUG_REGEX.test(entry)) continue;
-    const recipePath = join(worldsDir, entry, "recipe.json");
-    if (!existsSync(recipePath)) continue;
-    let title = entry;
-    try {
-      const parsed = JSON.parse(readFileSync(recipePath, "utf8")) as { title?: string };
-      if (parsed.title) title = parsed.title;
-    } catch {
-      // Keep slug as title
+function runValidationForWorld(worldDir: string) {
+  const loaded = loadWorldSource(worldDir, { skipMedia: false });
+  const diagnostics: HarnessDiagnostic[] = [...loaded.diagnostics];
+  const staticRes = validateWorldStatic(loaded.bundle, { provenance: loaded.provenance });
+  diagnostics.push(...staticRes.diagnostics);
+
+  const allStorylets = [
+    ...loaded.bundle.globalChunk.globalStorylets,
+    ...Object.values(loaded.bundle.chunks).flatMap((c) => c.storylets),
+  ];
+  const baseLoc = loaded.bundle.locales[loaded.world.defaultLocale] ?? {};
+  const chunkById = new Map<string, string>();
+  const candidates = allStorylets.map((s) => {
+    chunkById.set(s.id, s.chunkId);
+    const locChunk = s.chunkId === "global" ? baseLoc.global : baseLoc[s.chunkId];
+    return {
+      id: s.id,
+      text: `${locChunk?.[s.titleKey] ?? ""} ${locChunk?.[s.bodyKey] ?? ""}`.trim(),
+      chunkId: s.chunkId,
+    };
+  });
+  const matches = findDuplicates(
+    candidates,
+    loaded.world.qa?.dedupThreshold ?? 0.78,
+    loaded.world.defaultLocale,
+  );
+  diagnostics.push(...duplicateMatchesToDiagnostics(matches, chunkById));
+
+  const i18nRes = validateAllLocales(loaded.bundle.locales, loaded.world.defaultLocale, {
+    defaultLocale: loaded.world.defaultLocale,
+    allowPersonaProseTokens: loaded.world.identity?.enableProseTokens ?? false,
+    profile: loaded.world.qa?.i18nProfile ?? "generic",
+    localeRules: loaded.world.qa?.localeRules,
+  });
+  diagnostics.push(...i18nRes.diagnostics);
+
+  return { loaded, staticRes, diagnostics };
+}
+
+function computeHtmlCspHeader(html: string, frameAncestorOrigin: string): string {
+  const scriptHashes: string[] = [];
+  const styleHashes: string[] = [];
+  for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    const body = match[1] ?? "";
+    if (body.length > 0) {
+      scriptHashes.push(`'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`);
     }
-    items.push({
-      slug: entry,
-      title,
-      hasDist: existsSync(join(worldsDir, entry, "dist/manifest.json")),
-      hasReport: existsSync(join(worldsDir, entry, "report.html")),
+  }
+  for (const match of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+    const body = match[1] ?? "";
+    if (body.length > 0) {
+      styleHashes.push(`'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`);
+    }
+  }
+  const scriptSrc = ["'self'", ...scriptHashes].join(" ");
+  const styleSrc = ["'self'", ...styleHashes].join(" ");
+  return `frame-ancestors ${frameAncestorOrigin}; default-src 'self'; script-src ${scriptSrc}; style-src ${styleSrc}; img-src 'self' data: blob:; connect-src 'self'`;
+}
+
+export function handlePreviewHostRequest(req: Request, ctx: StudioContext): Response {
+  const url = new URL(req.url);
+  const frameAncestor = `http://${ctx.studioHost}:${ctx.studioPort}`;
+
+  const previewMatch = url.pathname.match(/^\/preview\/([^/]+)(\/.*)?$/);
+  if (previewMatch?.[1]) {
+    const slug = previewMatch[1];
+    const world = findWorld(ctx.rootDir, slug);
+    if (!world) return new Response("World Not Found", { status: 404 });
+    if (!ctx.shellDir) return new Response("Web shell directory not configured", { status: 500 });
+    const distDir = join(world.dir, "dist");
+    if (!existsSync(join(distDir, "manifest.json"))) {
+      return new Response("World dist/ not built yet", { status: 404 });
+    }
+    const csp = `frame-ancestors ${frameAncestor}; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'`;
+    return serveVirtualPreviewRequest(url.pathname, {
+      distDir,
+      shellDir: ctx.shellDir,
+      mountPrefix: `/preview/${slug}`,
+      packBaseMeta: `/preview/${slug}/__pack__`,
+      cspHeader: csp,
     });
   }
-  return items.sort((a, b) => a.slug.localeCompare(b.slug));
-}
 
-function defaultRecipeForSlug(slug: string, title?: string): WorldRecipe {
-  return WorldRecipeSchema.parse({
-    slug,
-    title: title?.trim() || slug,
-    themePrompt: "Describe your interactive survival world.",
-    locales: ["en", "th"],
-    chunkStrategy: "by_day",
-    ticksPerPhase: 24,
-    maxPhase: 7,
-    targetStorylets: 60,
-    targetEndings: 12,
-    stats: [
-      { id: "health", labelEn: "Health", initial: 80, min: 0, max: 100 },
-      { id: "hydration", labelEn: "Hydration", initial: 70, min: 0, max: 100 },
-    ],
-    axes: [{ id: "cautious_bold", labelEn: "Cautious vs Bold", initial: 0, min: -100, max: 100 }],
-    svgPalette: ["#0B132B", "#1C2541", "#5BC0BE", "#F4A261", "#E76F51", "#E9C46A"],
-    enExemplars: ["Salt crusts your lips as the surf pounds the shore."],
-    thExemplars: ["คราบเกลือเกาะริมฝีปากขณะที่คลื่นซัดเข้าฝั่งไม่หยุด"],
-  });
-}
-
-function summarizeBuiltWorld(
-  worldDir: string,
-  latestUserPrompt: string,
-): BuiltWorldSummary | undefined {
-  const distDir = join(worldDir, "dist");
-  const manifestPath = join(distDir, "manifest.json");
-  if (!existsSync(manifestPath)) return undefined;
-
-  try {
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-      locales?: string[];
-      chunks?: Record<string, unknown>;
-    };
-    const locales = Array.isArray(manifest.locales) ? manifest.locales : [];
-    const chunks = manifest.chunks ? Object.keys(manifest.chunks) : [];
-
-    let endings: string[] = [];
-    const globalPath = join(distDir, "chunks/global.json");
-    if (existsSync(globalPath)) {
-      const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as {
-        endings?: Array<{ id?: string }>;
-      };
-      endings = (globalChunk.endings ?? [])
-        .map((e) => e.id)
-        .filter((id): id is string => typeof id === "string");
+  const reportMatch = url.pathname.match(/^\/report\/([^/]+)$/);
+  if (reportMatch?.[1]) {
+    const slug = reportMatch[1];
+    const world = findWorld(ctx.rootDir, slug);
+    if (!world) return new Response("World Not Found", { status: 404 });
+    const reportPath = join(world.dir, "report.html");
+    if (!existsSync(reportPath)) return new Response("Report Not Found", { status: 404 });
+    try {
+      const safePath = confinePath(world.dir, "report.html", "report.html");
+      const html = readFileSync(safePath, "utf8");
+      const csp = computeHtmlCspHeader(html, frameAncestor);
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": csp,
+        },
+      });
+    } catch {
+      return new Response("Forbidden", { status: 403 });
     }
-
-    const keywords = latestUserPrompt
-      .toLowerCase()
-      .split(/[^a-z0-9_.\u0E00-\u0E7F-]+/)
-      .filter((w) => w.length >= 3);
-
-    const matched: BuiltWorldSummary["sampleStrings"] = [];
-    const fallback: BuiltWorldSummary["sampleStrings"] = [];
-
-    for (const locale of locales) {
-      if (!SAFE_SEGMENT_REGEX.test(locale)) continue;
-      const locDir = join(distDir, "locales", locale);
-      if (!existsSync(locDir)) continue;
-      for (const file of readdirSync(locDir)) {
-        if (!file.endsWith(".json")) continue;
-        const chunkId = file.slice(0, -5);
-        if (!SAFE_SEGMENT_REGEX.test(chunkId)) continue;
-        const entries = JSON.parse(readFileSync(join(locDir, file), "utf8")) as Record<
-          string,
-          string
-        >;
-        for (const [key, value] of Object.entries(entries)) {
-          if (typeof value !== "string") continue;
-          const haystack = `${key} ${value}`.toLowerCase();
-          if (keywords.length > 0 && keywords.some((kw) => haystack.includes(kw))) {
-            if (matched.length < 30) {
-              matched.push({ locale, chunkId, key, value });
-            }
-          } else if (fallback.length < 15) {
-            fallback.push({ locale, chunkId, key, value });
-          }
-        }
-      }
-    }
-
-    return {
-      locales,
-      chunks,
-      endings,
-      sampleStrings: [...matched, ...fallback].slice(0, 35),
-    };
-  } catch {
-    return undefined;
   }
+
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "X-Content-Type-Options": "nosniff" },
+  });
 }
 
 export async function handleStudioRequest(req: Request, ctx: StudioContext): Promise<Response> {
   const url = new URL(req.url);
 
-  if (
-    !isLocalHostHeader(req.headers.get("host"), ctx.allowedOrigins) ||
-    !isLocalOriginHeader(req.headers.get("origin"), ctx.allowedOrigins)
-  ) {
-    return Response.json({ error: "Forbidden host or origin" }, { status: 403 });
+  if (!isLocalHostHeader(req.headers.get("host"), ctx.studioHost, ctx.studioPort)) {
+    return jsonResponse({ error: "Forbidden host" }, 403);
   }
 
-  // Launch token exchange -> HttpOnly SameSite=Strict session cookie
+  // Auth exchange
   if (url.pathname === "/auth" && req.method === "GET") {
     const token = url.searchParams.get("token") ?? "";
-    if (!safeTokenEquals(token, ctx.launchSecret)) {
-      return Response.json({ error: "Invalid launch token" }, { status: 401 });
+    if (!token || !safeTokenEquals(token, ctx.launchSecret)) {
+      return new Response("Unauthorized", {
+        status: 401,
+        headers: { "Referrer-Policy": "no-referrer" },
+      });
     }
     return new Response(null, {
       status: 302,
       headers: {
         Location: "/",
+        "Referrer-Policy": "no-referrer",
         "Set-Cookie": `${SESSION_COOKIE_NAME}=${encodeURIComponent(ctx.launchSecret)}; HttpOnly; SameSite=Strict; Path=/`,
       },
     });
   }
 
-  // All API and protected iframe/export routes require valid session cookie
+  // Protected API routes
   if (url.pathname.startsWith("/api/")) {
-    if (!isAuthenticatedRequest(req, ctx.launchSecret, ctx.allowedOrigins)) {
-      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    const isMutating = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
+    if (
+      !isLocalOriginHeader(req.headers.get("origin"), ctx.studioHost, ctx.studioPort, isMutating)
+    ) {
+      return jsonResponse({ error: "Forbidden origin" }, 403);
+    }
+    if (!isAuthenticated(req, ctx)) {
+      return jsonResponse({ error: "Unauthorized" }, 401);
     }
 
-    // Prebuilt CC0 vector avatar ESM chunks for Studio live character generator
-    const avatarChunkMatch = url.pathname.match(/^\/api\/avatars\/([^/]+)\.js$/);
-    if (avatarChunkMatch && req.method === "GET") {
-      const parsedStyle = AvatarStyleIdSchema.safeParse(avatarChunkMatch[1]);
-      if (!parsedStyle.success) {
-        return Response.json({ error: "Unknown avatar styleId" }, { status: 400 });
+    if (url.pathname === "/api/projects" && req.method === "GET") {
+      return jsonResponse({ projects: discoverWorlds(ctx.rootDir) });
+    }
+
+    const match = url.pathname.match(/^\/api\/projects\/([^/]+)\/([a-z-]+)$/);
+    if (!match?.[1] || !match[2]) {
+      return jsonResponse({ error: "Not Found" }, 404);
+    }
+    const slug = match[1];
+    const action = match[2];
+    const world = findWorld(ctx.rootDir, slug);
+    if (!world) {
+      return jsonResponse({ error: `World "${slug}" not found.` }, 404);
+    }
+
+    // GET /api/projects/:slug/world
+    if (action === "world" && req.method === "GET") {
+      try {
+        const safePath = confinePath(world.dir, "world.json", "world.json");
+        const rawBytes = readFileSync(safePath);
+        const etag = sha256Quoted(rawBytes);
+        const parsed = JSON.parse(rawBytes.toString("utf8"));
+        const staleInfo = computeStaleness(world.dir);
+        return jsonResponse(
+          {
+            world: parsed,
+            etag,
+            stale: staleInfo.stale,
+            sourceHash: staleInfo.worldHash,
+            dir: world.dir,
+            disambiguated: world.disambiguated,
+          },
+          200,
+          { ETag: etag },
+        );
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
-      const chunkPath = join(ctx.avatarsDir, `${parsedStyle.data}.js`);
-      if (!existsSync(chunkPath)) {
-        return Response.json(
-          { error: "Avatar chunk not built. Run bun run build:web first." },
-          { status: 404 },
+    }
+
+    // PUT /api/projects/:slug/world
+    if (action === "world" && req.method === "PUT") {
+      const ifMatch = req.headers.get("if-match");
+      if (!ifMatch) {
+        return jsonResponse({ error: "If-Match header required." }, 428);
+      }
+      if (!isStrongQuotedEtag(ifMatch)) {
+        return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
+      }
+      let safePath: string;
+      try {
+        safePath = confinePath(world.dir, "world.json", "world.json");
+        if (lstatSync(safePath).isSymbolicLink()) {
+          return jsonResponse({ error: "Symlink rejected for world.json." }, 400);
+        }
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+
+      const currentBytes = readFileSync(safePath);
+      const currentEtag = sha256Quoted(currentBytes);
+      if (ifMatch.trim() !== currentEtag) {
+        return jsonResponse(
+          {
+            error: "Precondition failed: world.json changed on disk.",
+            etag: currentEtag,
+            world: JSON.parse(currentBytes.toString("utf8")),
+          },
+          412,
+          { ETag: currentEtag },
         );
       }
-      return new Response(Bun.file(chunkPath), {
+
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body." }, 400);
+      }
+      const parsed = WorldSourceConfigSchema.safeParse(body);
+      if (!parsed.success) {
+        return jsonResponse(
+          { error: "Schema validation failed.", issues: parsed.error.issues },
+          400,
+        );
+      }
+
+      const nextText = `${JSON.stringify(parsed.data, null, 2)}\n`;
+      writeFileAtomic(safePath, nextText);
+      const nextEtag = sha256Quoted(nextText);
+
+      let diagnostics: HarnessDiagnostic[] = [];
+      let sourceHash: string | undefined;
+      try {
+        const res = runValidationForWorld(world.dir);
+        diagnostics = res.diagnostics;
+        sourceHash = res.loaded.worldHash;
+      } catch (err) {
+        diagnostics = [
+          {
+            severity: "error",
+            tier: 1,
+            code: "CROSS_FILE_LOAD_ERROR",
+            message: err instanceof Error ? err.message : String(err),
+          },
+        ];
+      }
+
+      return jsonResponse(
+        {
+          world: parsed.data,
+          etag: nextEtag,
+          sourceHash,
+          stale: true,
+          diagnostics,
+        },
+        200,
+        { ETag: nextEtag },
+      );
+    }
+
+    // POST /api/projects/:slug/validate
+    if (action === "validate" && req.method === "POST") {
+      if (ctx.activeWorldOps.has(world.slug)) {
+        return jsonResponse({ error: "World operation already in progress." }, 409);
+      }
+      ctx.activeWorldOps.add(world.slug);
+      try {
+        const { loaded, diagnostics } = runValidationForWorld(world.dir);
+        const env = buildEnvelope("validate", world.dir, diagnostics, {
+          worldHash: loaded.worldHash,
+        });
+        ctx.hub.emit({
+          type: "validation_completed",
+          slug: world.slug,
+          ok: env.ok,
+          errorCount: env.summary.errorCount,
+          warningCount: env.summary.warningCount,
+          timestamp: Date.now(),
+        });
+        return jsonResponse(env);
+      } finally {
+        ctx.activeWorldOps.delete(world.slug);
+      }
+    }
+
+    // POST /api/projects/:slug/simulate
+    if (action === "simulate" && req.method === "POST") {
+      if (ctx.activeWorldOps.has(world.slug)) {
+        return jsonResponse({ error: "World operation already in progress." }, 409);
+      }
+      let runs = 250;
+      let seed = 1;
+      try {
+        const payload = (await req.json().catch(() => ({}))) as { runs?: number; seed?: number };
+        if (payload.runs !== undefined) runs = Number(payload.runs);
+        if (payload.seed !== undefined) seed = Number(payload.seed);
+      } catch {
+        // Use defaults
+      }
+      if (!Number.isInteger(runs) || runs < 1 || runs > MAX_SIMULATE_RUNS) {
+        return jsonResponse(
+          { error: `runs must be an integer between 1 and ${MAX_SIMULATE_RUNS}.` },
+          400,
+        );
+      }
+
+      ctx.activeWorldOps.add(world.slug);
+      try {
+        const { loaded, staticRes } = runValidationForWorld(world.dir);
+        const winBand = loaded.world.qa?.winRateBand;
+        const mc = runMonteCarlo(loaded.bundle, {
+          totalRuns: runs,
+          baseSeed: seed,
+          winRateBand: winBand ? { min: winBand[0], max: winBand[1] } : undefined,
+          maxEndingShare: loaded.world.qa?.maxEndingShare,
+          producerConsumerMap: staticRes.producerConsumerMap,
+        });
+        const reportData = buildCoverageReportData({
+          worldTitle: loaded.world.title,
+          bundle: loaded.bundle,
+          monteCarlo: mc,
+          producerConsumerMap: staticRes.producerConsumerMap,
+          diagnostics: mc.diagnostics,
+        });
+        const reportHtml = generateCoverageReportHtml({
+          worldTitle: loaded.world.title,
+          bundle: loaded.bundle,
+          monteCarlo: mc,
+          producerConsumerMap: staticRes.producerConsumerMap,
+          diagnostics: mc.diagnostics,
+        });
+        writeFileAtomic(join(world.dir, "report.json"), `${JSON.stringify(reportData, null, 2)}\n`);
+        writeFileAtomic(join(world.dir, "report.html"), reportHtml);
+
+        const env = buildEnvelope("simulate", world.dir, mc.diagnostics, {
+          worldHash: loaded.worldHash,
+          data: {
+            totalRuns: mc.totalRuns,
+            winRate: mc.winRate,
+            softLockCount: mc.softLockCount,
+            avgTurns: mc.avgTurns,
+            maxEndingShare: mc.maxEndingShare,
+            unreachableNonSecretEndings: mc.unreachableNonSecretEndings,
+            bridgeBriefs: mc.bridgeBriefs,
+          },
+        });
+        ctx.hub.emit({
+          type: "simulation_completed",
+          slug: world.slug,
+          ok: env.ok,
+          runs: mc.totalRuns,
+          winRate: mc.winRate,
+          timestamp: Date.now(),
+        });
+        return jsonResponse(env);
+      } finally {
+        ctx.activeWorldOps.delete(world.slug);
+      }
+    }
+
+    // POST /api/projects/:slug/build
+    if (action === "build" && req.method === "POST") {
+      if (ctx.activeWorldOps.has(world.slug)) {
+        return jsonResponse({ error: "Build or export already in progress." }, 409);
+      }
+      const payload = (await req.json().catch(() => ({}))) as { withWeb?: boolean };
+      ctx.activeWorldOps.add(world.slug);
+      ctx.hub.emit({ type: "build_started", slug: world.slug, timestamp: Date.now() });
+      try {
+        const { loaded, diagnostics } = runValidationForWorld(world.dir);
+        if (diagnostics.some((d) => d.severity === "error")) {
+          const env = buildEnvelope("build", world.dir, diagnostics, {
+            worldHash: loaded.worldHash,
+            okOverride: false,
+          });
+          ctx.hub.emit({
+            type: "build_completed",
+            slug: world.slug,
+            ok: false,
+            timestamp: Date.now(),
+          });
+          return jsonResponse(env);
+        }
+        const exported = exportWorld(loaded, {
+          withWebShell: Boolean(payload.withWeb),
+          shellDir: ctx.shellDir,
+        });
+        const env = buildEnvelope("build", world.dir, diagnostics, {
+          worldHash: exported.worldHash,
+          data: exported,
+        });
+        ctx.hub.emit({
+          type: "build_completed",
+          slug: world.slug,
+          ok: true,
+          worldHash: exported.worldHash,
+          timestamp: Date.now(),
+        });
+        return jsonResponse(env);
+      } finally {
+        ctx.activeWorldOps.delete(world.slug);
+      }
+    }
+
+    // GET /api/projects/:slug/events (SSE)
+    if (action === "events" && req.method === "GET") {
+      const stream = ctx.hub.subscribe(world.slug, world.dir);
+      return new Response(stream, {
+        status: 200,
         headers: {
-          "Content-Type": "application/javascript; charset=utf-8",
-          "Cache-Control": "no-store",
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+          "X-Content-Type-Options": "nosniff",
         },
       });
     }
 
-    // Settings
-    if (url.pathname === "/api/settings") {
-      if (req.method === "GET") {
-        const apiKeySource = getApiKeySource(ctx);
-        const translationApiKeySource = getTranslationApiKeySource(ctx);
-        return Response.json({
-          config: readProviderSettings(ctx.rootDir),
-          hasApiKey: apiKeySource !== "none",
-          apiKeySource,
-          hasTranslationApiKey: translationApiKeySource !== "none",
-          translationApiKeySource,
-        });
+    // GET /api/projects/:slug/export?target=pack|web
+    if (action === "export" && req.method === "GET") {
+      if (ctx.activeWorldOps.has(world.slug)) {
+        return jsonResponse({ error: "Build or export already in progress." }, 409);
       }
-      if (req.method === "PUT") {
-        const body = (await req.json()) as Record<string, unknown>;
-        const { apiKey, clearApiKey, translationApiKey, clearTranslationApiKey, ...configFields } =
-          body;
-        const parsed = StudioSettingsSchema.safeParse(configFields);
-        if (!parsed.success) {
-          return Response.json({ error: parsed.error.message }, { status: 400 });
-        }
-        writeProviderSettings(ctx.rootDir, parsed.data);
-
-        const envUpdates: Record<string, string | null | undefined> = {};
-        if (clearApiKey === true) {
-          envUpdates.OPENAI_API_KEY = null;
-        } else if (typeof apiKey === "string" && apiKey.trim().length > 0) {
-          envUpdates.OPENAI_API_KEY = apiKey.trim();
-        }
-        if (clearTranslationApiKey === true) {
-          envUpdates.ZEROSTORY_TRANSLATION_API_KEY = null;
-        } else if (typeof translationApiKey === "string" && translationApiKey.trim().length > 0) {
-          envUpdates.ZEROSTORY_TRANSLATION_API_KEY = translationApiKey.trim();
-        }
-        updateZerostoryEnv(ctx.rootDir, envUpdates);
-
-        const apiKeySource = getApiKeySource(ctx);
-        const translationApiKeySource = getTranslationApiKeySource(ctx);
-        return Response.json({
-          config: parsed.data,
-          hasApiKey: apiKeySource !== "none",
-          apiKeySource,
-          hasTranslationApiKey: translationApiKeySource !== "none",
-          translationApiKeySource,
-        });
+      const target = url.searchParams.get("target") ?? "pack";
+      if (target !== "pack" && target !== "web") {
+        return jsonResponse({ error: 'Invalid target; expected "pack" or "web".' }, 400);
       }
-    }
-
-    // Provider model discovery (fast /models fetch without completion call)
-    if (url.pathname === "/api/provider/models" && req.method === "POST") {
-      const saved = readProviderSettings(ctx.rootDir);
-      let baseUrl = saved.baseUrl;
-      let timeoutMs = Math.min(saved.timeoutMs, 15_000);
-      let requestApiKey: string | undefined;
-
-      const rawBody = await req.text().catch(() => "");
-      if (rawBody.trim().length > 0) {
-        let parsedJson: unknown;
-        try {
-          parsedJson = JSON.parse(rawBody);
-        } catch {
-          return Response.json({ models: [], error: "Invalid JSON body" }, { status: 400 });
-        }
-        if (typeof parsedJson === "object" && parsedJson !== null) {
-          const obj = parsedJson as Record<string, unknown>;
-          if (typeof obj.baseUrl === "string" && obj.baseUrl.trim().length > 0) {
-            try {
-              new URL(obj.baseUrl.trim());
-              baseUrl = obj.baseUrl.trim();
-            } catch {
-              return Response.json({ models: [], error: "Invalid Base URL" }, { status: 400 });
-            }
-          }
-          if (typeof obj.apiKey === "string") {
-            requestApiKey = obj.apiKey;
-          }
-          if (typeof obj.timeoutMs === "number" && obj.timeoutMs > 0) {
-            timeoutMs = Math.min(obj.timeoutMs, 15_000);
-          }
-        }
+      if (target === "web" && !ctx.shellDir) {
+        return jsonResponse({ error: "Web shell directory not configured." }, 500);
       }
-
+      const distDir = join(world.dir, target === "web" ? "dist-web" : "dist");
+      if (!existsSync(distDir)) {
+        return jsonResponse({ error: `${target} build not found. Run build first.` }, 404);
+      }
+      ctx.activeWorldOps.add(world.slug);
       try {
-        const client = new LlmClient({
-          config: { ...saved, baseUrl, timeoutMs },
-          apiKey: resolveApiKey(ctx, requestApiKey),
-        });
-        const models = await client.listModels();
-        return Response.json({ models });
-      } catch (err) {
-        return Response.json(
-          { models: [], error: err instanceof Error ? err.message : String(err) },
-          { status: 502 },
-        );
-      }
-    }
-
-    // Provider connection test
-    if (url.pathname === "/api/provider/test" && req.method === "POST") {
-      let config = readProviderSettings(ctx.rootDir);
-      let requestApiKey: string | undefined;
-      let useTranslationKey = false;
-      const rawBody = await req.text().catch(() => "");
-      if (rawBody.trim().length > 0) {
-        let parsedJson: unknown;
-        try {
-          parsedJson = JSON.parse(rawBody);
-        } catch {
-          return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
-        }
-        if (typeof parsedJson === "object" && parsedJson !== null) {
-          const {
-            apiKey,
-            useTranslationKey: useTrKey,
-            ...configFields
-          } = parsedJson as Record<string, unknown>;
-          if (typeof apiKey === "string") {
-            requestApiKey = apiKey;
-          }
-          if (useTrKey === true) {
-            useTranslationKey = true;
-          }
-          const parsed = ProviderConfigSchema.safeParse(configFields);
-          if (!parsed.success) {
-            return Response.json({ ok: false, error: parsed.error.message }, { status: 400 });
-          }
-          config = parsed.data;
-        }
-      }
-      try {
-        const resolvedKey = useTranslationKey
-          ? resolveTranslationApiKey(ctx, requestApiKey)
-          : resolveApiKey(ctx, requestApiKey);
-        const client = new LlmClient({ config, apiKey: resolvedKey });
-        const result = await client.testConnection();
-        return Response.json(result);
-      } catch (err) {
-        return Response.json(
-          { ok: false, error: err instanceof Error ? err.message : String(err) },
-          { status: 502 },
-        );
-      }
-    }
-
-    // Projects list & create
-    if (url.pathname === "/api/projects") {
-      if (req.method === "GET") {
-        return Response.json({ projects: listProjects(ctx.rootDir) });
-      }
-      if (req.method === "POST") {
-        const body = (await req.json()) as { slug?: string; title?: string; recipe?: unknown };
-        const slug = validateSlug(body.slug ?? "");
-        if (!slug) {
-          return Response.json(
-            { error: "Invalid slug (must match ^[a-z0-9-]+$)" },
-            { status: 400 },
-          );
-        }
-        const worldDir = join(ctx.rootDir, "worlds", slug);
-        const recipePath = join(worldDir, "recipe.json");
-        if (existsSync(recipePath)) {
-          return Response.json({ error: `Project "${slug}" already exists` }, { status: 409 });
-        }
-        const recipe = body.recipe
-          ? WorldRecipeSchema.parse(body.recipe)
-          : defaultRecipeForSlug(slug, body.title);
-        mkdirSync(worldDir, { recursive: true });
-        writeFileSync(recipePath, JSON.stringify(recipe, null, 2), "utf8");
-        return Response.json({ slug, recipe }, { status: 201 });
-      }
-    }
-
-    // Project sub-routes: /api/projects/:slug/...
-    const projectMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/(.+)$/);
-    if (projectMatch) {
-      const slug = validateSlug(projectMatch[1] ?? "");
-      const subPath = projectMatch[2] ?? "";
-      if (!slug) {
-        return Response.json({ error: "Invalid project slug" }, { status: 400 });
-      }
-
-      const worldDir = join(ctx.rootDir, "worlds", slug);
-      const recipePath = join(worldDir, "recipe.json");
-
-      if (subPath === "recipe") {
-        if (req.method === "GET") {
-          if (!existsSync(recipePath)) {
-            return Response.json({ error: "Recipe not found" }, { status: 404 });
-          }
-          return Response.json(JSON.parse(readFileSync(recipePath, "utf8")));
-        }
-        if (req.method === "PUT") {
-          const body = await req.json();
-          const parsed = WorldRecipeSchema.safeParse(body);
-          if (!parsed.success) {
-            return Response.json({ error: parsed.error.message }, { status: 400 });
-          }
-          if (parsed.data.slug !== slug) {
-            return Response.json({ error: "Recipe slug must match URL slug" }, { status: 400 });
-          }
-          mkdirSync(worldDir, { recursive: true });
-          writeFileSync(recipePath, JSON.stringify(parsed.data, null, 2), "utf8");
-          return Response.json(parsed.data);
-        }
-      }
-
-      if (subPath === "stages" && req.method === "GET") {
-        if (!existsSync(recipePath)) {
-          return Response.json({ error: "Recipe not found" }, { status: 404 });
-        }
-        const cacheRoot = join(ctx.rootDir, ".zerostory-cache");
-        return Response.json({ stages: listStageArtifacts(slug, cacheRoot) });
-      }
-
-      const stageMatch = subPath.match(/^stages\/([^/]+)$/);
-      if (stageMatch) {
-        if (!existsSync(recipePath)) {
-          return Response.json({ error: "Recipe not found" }, { status: 404 });
-        }
-        const stageName = stageMatch[1] ?? "";
-        if (!isEditableStage(stageName)) {
-          return Response.json(
-            {
-              error: `Stage "${stageName}" is not directly editable. Use stage1, stage2, stage3, or stage5.`,
-            },
-            { status: 400 },
-          );
-        }
-        const itemKey = url.searchParams.get("item") ?? undefined;
-        const cacheRoot = join(ctx.rootDir, ".zerostory-cache");
-
-        if (req.method === "GET") {
-          const artifact = readStageArtifact(slug, stageName, itemKey, cacheRoot);
-          if (!artifact) {
-            return Response.json(
-              {
-                error: `No cached artifact found for ${stageName}${itemKey ? ` (${itemKey})` : ""}`,
-              },
-              { status: 404 },
-            );
-          }
-          return Response.json({
-            stage: stageName,
-            itemKey: itemKey ?? null,
-            data: artifact.data,
-            isOverride: artifact.isOverride,
-          });
-        }
-
-        if (req.method === "PUT") {
-          const rawBody = await req.json().catch(() => null);
-          if (rawBody === null || typeof rawBody !== "object") {
-            return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
-          }
-          try {
-            const saved = writeStageArtifact(slug, stageName, rawBody, itemKey, cacheRoot);
-            return Response.json({
-              ok: true,
-              stage: stageName,
-              itemKey: itemKey ?? null,
-              data: saved,
-              isOverride: true,
-            });
-          } catch (err) {
-            return Response.json(
-              { error: err instanceof Error ? err.message : String(err) },
-              { status: 400 },
-            );
-          }
-        }
-      }
-
-      if (subPath === "plan" && req.method === "GET") {
-        if (!existsSync(recipePath)) {
-          return Response.json({ error: "Recipe not found" }, { status: 404 });
-        }
-        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
-        const cacheRoot = join(ctx.rootDir, ".zerostory-cache");
-        const store = new CheckpointStore(slug, cacheRoot);
-        const plan = planImpact(recipe, store.readSnapshot());
-        return Response.json(plan);
-      }
-
-      if (subPath === "runs/status" && req.method === "GET") {
-        if (!existsSync(recipePath)) {
-          return Response.json({ error: "Recipe not found" }, { status: 404 });
-        }
-        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
-        const settings = readProviderSettings(ctx.rootDir);
-        const progress = inspectForgeProgress({
-          recipe,
-          modelId: settings.model,
-          translationModelId: settings.translationProvider?.model,
-          cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
-          worldDir,
-        });
-        const active = ctx.activeRun?.slug === slug;
-        return Response.json({
-          active,
-          activeStage: active ? (ctx.activeRun?.stage ?? "starting") : null,
-          progress,
-        });
-      }
-
-      if (subPath === "runs" && req.method === "POST") {
-        if (!existsSync(recipePath)) {
-          return Response.json({ error: "Recipe not found" }, { status: 404 });
-        }
-        if (ctx.activeRun) {
-          return Response.json(
-            { error: `Run already active for "${ctx.activeRun.slug}"` },
-            { status: 409 },
-          );
-        }
-        const body = (await req.json().catch(() => ({}))) as {
-          cleanCache?: boolean;
-          preserveCheckpoints?: boolean;
-          stages?: string[];
-          stageRunFilter?: {
-            missing?: boolean;
-            error?: boolean;
-            changed?: boolean;
-            all?: boolean;
-          };
-          skipPlaywright?: boolean;
-          skipTranslation?: boolean;
-        };
-        let validatedStages: ForgeStage[] | undefined;
-        if (Array.isArray(body.stages) && body.stages.length > 0) {
-          validatedStages = [];
-          for (const s of body.stages) {
-            if (typeof s !== "string" || !isForgeStage(s)) {
-              return Response.json(
-                { error: `Invalid stage "${String(s)}". Expected stage1..stage6.` },
-                { status: 400 },
-              );
-            }
-            validatedStages.push(s);
-          }
-        }
-        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
-        const settings = readProviderSettings(ctx.rootDir);
-        const { translationProvider, ...primaryProvider } = settings;
-        const controller = new AbortController();
-        let currentStage = "starting";
-        ctx.activeRun = { slug, stage: currentStage, controller };
-        ctx.hub.clearHistory();
-
-        void runForgePipeline({
-          recipe,
-          provider: primaryProvider,
-          apiKey: resolveApiKey(ctx),
-          translationProvider,
-          translationApiKey: resolveTranslationApiKey(ctx),
-          skipTranslation: Boolean(body.skipTranslation),
-          worldDir,
-          cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
-          logsRoot: join(ctx.rootDir, ".zerostory/logs"),
-          logSource: "studio",
-          shellDir: ctx.shellDir,
-          avatarsDir: ctx.avatarsDir,
-          cleanCache: Boolean(body.cleanCache),
-          preserveCheckpoints: Boolean(body.preserveCheckpoints),
-          stages: validatedStages,
-          ...(body.stageRunFilter
-            ? {
-                stageRunFilter: {
-                  missing: Boolean(body.stageRunFilter.missing),
-                  error: Boolean(body.stageRunFilter.error),
-                  changed: Boolean(body.stageRunFilter.changed),
-                  all: Boolean(body.stageRunFilter.all),
-                },
-              }
-            : {}),
-          skipPlaywright: body.skipPlaywright ?? ctx.skipPlaywrightDefault ?? false,
-          monteCarloRunsPerStrategy: ctx.monteCarloRunsPerStrategy ?? 200,
-          signal: controller.signal,
-          onEvent: (ev) => {
-            if (ev.type === "stage_start") {
-              currentStage = ev.stage;
-              if (ctx.activeRun?.controller === controller) {
-                ctx.activeRun.stage = ev.stage;
-              }
-            }
-            ctx.hub.broadcast(ev);
-          },
-        })
-          .catch((err) => {
-            if (err instanceof ForgeAbortedError || controller.signal.aborted) {
-              ctx.hub.broadcast({
-                type: "stopped",
-                stage: err instanceof ForgeAbortedError ? err.stage : currentStage,
-                timestamp: Date.now(),
-              });
-              return;
-            }
-            ctx.hub.broadcast({
-              type: "diagnostic",
-              diagnostic: {
-                severity: "error",
-                tier: 3,
-                code: "PIPELINE_FAILED",
-                message: err instanceof Error ? err.message : String(err),
-              },
-            });
-          })
-          .finally(() => {
-            if (ctx.activeRun?.controller === controller) {
-              ctx.activeRun = null;
-            }
-          });
-
-        return Response.json({ started: true, slug }, { status: 202 });
-      }
-
-      if (subPath === "runs/active" && req.method === "DELETE") {
-        if (!ctx.activeRun || ctx.activeRun.slug !== slug) {
-          return Response.json({ stopped: false, cancelled: false }, { status: 404 });
-        }
-        ctx.activeRun.controller.abort();
-        ctx.activeRun = null;
-        return Response.json({ stopped: true, cancelled: true });
-      }
-
-      if (subPath === "chat" && req.method === "POST") {
-        if (!existsSync(recipePath)) {
-          return Response.json({ error: "Recipe not found" }, { status: 404 });
-        }
-        const rawBody = await req.json().catch(() => null);
-        const parsedReq = StudioChatRequestSchema.safeParse(rawBody);
-        if (!parsedReq.success) {
-          return Response.json({ error: parsedReq.error.message }, { status: 400 });
-        }
-
-        const recipe = WorldRecipeSchema.parse(JSON.parse(readFileSync(recipePath, "utf8")));
-        const provider = readProviderSettings(ctx.rootDir);
-        const progress = inspectForgeProgress({
-          recipe,
-          modelId: provider.model,
-          cacheRoot: join(ctx.rootDir, ".zerostory-cache"),
-          worldDir,
-        });
-        const checkpointSummary = progress.hasCheckpoint
-          ? `Stage 1 done, ${progress.stage2Done}/${progress.stage2Total} storylets, ${progress.stage3Done}/${progress.stage3Total} scenes, ${progress.stage5Done}/${progress.stage5Total} translations (next: ${progress.nextStage})`
-          : "No checkpoints yet";
-        const latestUser =
-          [...parsedReq.data.messages].reverse().find((m) => m.role === "user")?.content ?? "";
-
-        const chatStart = performance.now();
-        const chatLlmCalls: LlmCallLogEntry[] = [];
-        const wantsStream =
-          (req.headers.get("accept") ?? "").includes("text/event-stream") ||
-          url.searchParams.get("stream") === "1";
-
-        const chatContext = {
-          recipe,
-          diagnostics: ctx.hub.getRecentDiagnostics(),
-          checkpointSummary,
-          builtWorldSummary: summarizeBuiltWorld(worldDir, latestUser),
-        };
-
-        if (wantsStream) {
-          const encoder = new TextEncoder();
-          const abortController = new AbortController();
-          const onReqAbort = () => abortController.abort();
-          req.signal.addEventListener("abort", onReqAbort, { once: true });
-
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              let closed = false;
-              let lastSentAt = 0;
-              let lastPhase: StudioChatProgressEvent["phase"] = "thinking";
-              let lastProgress: StudioChatProgressEvent = {
-                phase: "thinking",
-                statusText: "Connecting to model...",
-                wipText: "",
-                completionTokens: 0,
-                tokensPerSec: 0,
-                elapsedMs: 0,
-              };
-
-              const sendEvent = (event: string, data: unknown): void => {
-                if (closed) return;
-                try {
-                  controller.enqueue(
-                    encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
-                  );
-                } catch {
-                  closed = true;
-                }
-              };
-
-              const finish = (): void => {
-                if (closed) return;
-                closed = true;
-                clearInterval(heartbeat);
-                req.signal.removeEventListener("abort", onReqAbort);
-                try {
-                  controller.close();
-                } catch {
-                  // Ignore already-closed stream
-                }
-              };
-
-              sendEvent("progress", lastProgress);
-              lastSentAt = performance.now();
-
-              const heartbeat = setInterval(() => {
-                if (closed) return;
-                const now = performance.now();
-                if (now - lastSentAt >= 900) {
-                  lastSentAt = now;
-                  sendEvent("progress", {
-                    ...lastProgress,
-                    elapsedMs: Math.max(1, now - chatStart),
-                  });
-                }
-              }, 1000);
-
-              const llm = new LlmClient({
-                config: provider,
-                apiKey: resolveApiKey(ctx),
-                signal: abortController.signal,
-                sessionLabel: "chat",
-                onCallLog: (entry) => chatLlmCalls.push(entry),
-              });
-
-              void runStudioChatTurn({
-                llm,
-                context: chatContext,
-                messages: parsedReq.data.messages as StudioChatMessage[],
-                onProgress: (ev) => {
-                  const now = performance.now();
-                  const enriched: StudioChatProgressEvent = {
-                    ...ev,
-                    elapsedMs: Math.max(ev.elapsedMs, now - chatStart),
-                  };
-                  lastProgress = enriched;
-                  if (ev.phase !== lastPhase || now - lastSentAt >= 60) {
-                    lastPhase = ev.phase;
-                    lastSentAt = now;
-                    sendEvent("progress", enriched);
-                  }
-                },
-              })
-                .then((result) => {
-                  logStudioChatSession({
-                    logsRoot: join(ctx.rootDir, ".zerostory/logs"),
-                    slug,
-                    provider,
-                    messages: parsedReq.data.messages,
-                    response: result,
-                    llmCalls: chatLlmCalls,
-                    durationMs: performance.now() - chatStart,
-                  });
-                  sendEvent("done", result);
-                  finish();
-                })
-                .catch((err) => {
-                  if (!abortController.signal.aborted) {
-                    logStudioChatSession({
-                      logsRoot: join(ctx.rootDir, ".zerostory/logs"),
-                      slug,
-                      provider,
-                      messages: parsedReq.data.messages,
-                      llmCalls: chatLlmCalls,
-                      error: err,
-                      durationMs: performance.now() - chatStart,
-                    });
-                    sendEvent("error", {
-                      error: err instanceof Error ? err.message : String(err),
-                    });
-                  }
-                  finish();
-                });
-            },
-            cancel() {
-              abortController.abort();
-              req.signal.removeEventListener("abort", onReqAbort);
-            },
-          });
-
-          return new Response(stream, {
-            headers: {
-              "Content-Type": "text/event-stream; charset=utf-8",
-              "Cache-Control": "no-cache, no-transform",
-              Connection: "keep-alive",
-            },
-          });
-        }
-
-        try {
-          const llm = new LlmClient({
-            config: provider,
-            apiKey: resolveApiKey(ctx),
-            signal: req.signal,
-            sessionLabel: "chat",
-            onCallLog: (entry) => chatLlmCalls.push(entry),
-          });
-          const result = await runStudioChatTurn({
-            llm,
-            context: chatContext,
-            messages: parsedReq.data.messages as StudioChatMessage[],
-          });
-          logStudioChatSession({
-            logsRoot: join(ctx.rootDir, ".zerostory/logs"),
-            slug,
-            provider,
-            messages: parsedReq.data.messages,
-            response: result,
-            llmCalls: chatLlmCalls,
-            durationMs: performance.now() - chatStart,
-          });
-          return Response.json(result);
-        } catch (err) {
-          logStudioChatSession({
-            logsRoot: join(ctx.rootDir, ".zerostory/logs"),
-            slug,
-            provider,
-            messages: parsedReq.data.messages,
-            llmCalls: chatLlmCalls,
-            error: err,
-            durationMs: performance.now() - chatStart,
-          });
-          return Response.json(
-            { error: err instanceof Error ? err.message : String(err) },
-            { status: 502 },
-          );
-        }
-      }
-
-      if (subPath === "chat/apply" && req.method === "POST") {
-        if (!existsSync(recipePath)) {
-          return Response.json({ error: "Recipe not found" }, { status: 404 });
-        }
-        const rawBody = await req.json().catch(() => null);
-        const parsedApply = StudioChatApplySchema.safeParse(rawBody);
-        if (!parsedApply.success) {
-          return Response.json({ error: parsedApply.error.message }, { status: 400 });
-        }
-
-        let recipeUpdated = false;
-        if (parsedApply.data.recipe) {
-          if (parsedApply.data.recipe.slug !== slug) {
-            return Response.json({ error: "Recipe slug must match URL slug" }, { status: 400 });
-          }
-          mkdirSync(worldDir, { recursive: true });
-          writeFileSync(recipePath, JSON.stringify(parsedApply.data.recipe, null, 2), "utf8");
-          recipeUpdated = true;
-        }
-
-        let localeEditsApplied = 0;
-        if (parsedApply.data.localeEdits && parsedApply.data.localeEdits.length > 0) {
-          const grouped = new Map<string, Array<{ key: string; value: string }>>();
-          for (const edit of parsedApply.data.localeEdits) {
-            if (!SAFE_SEGMENT_REGEX.test(edit.locale) || !SAFE_SEGMENT_REGEX.test(edit.chunkId)) {
-              return Response.json(
-                { error: `Invalid locale or chunkId: ${edit.locale}/${edit.chunkId}` },
-                { status: 400 },
-              );
-            }
-            const locPath = join(worldDir, "dist", "locales", edit.locale, `${edit.chunkId}.json`);
-            if (!existsSync(locPath)) {
-              return Response.json(
-                { error: `Locale file not found: ${edit.locale}/${edit.chunkId}.json` },
-                { status: 404 },
-              );
-            }
-            const list = grouped.get(locPath) ?? [];
-            list.push({ key: edit.key, value: edit.value });
-            grouped.set(locPath, list);
-          }
-
-          for (const [locPath, edits] of grouped.entries()) {
-            const current = JSON.parse(readFileSync(locPath, "utf8")) as Record<string, string>;
-            for (const edit of edits) {
-              current[edit.key] = edit.value;
-              localeEditsApplied++;
-            }
-            writeFileSync(locPath, JSON.stringify(current, null, 2), "utf8");
-          }
-        }
-
-        return Response.json({ applied: true, recipeUpdated, localeEditsApplied });
-      }
-
-      if (subPath === "report" && req.method === "GET") {
-        const reportPath = join(worldDir, "report.html");
-        if (!existsSync(reportPath)) {
-          return new Response("Report not found. Run a build first.", { status: 404 });
-        }
-        return new Response(Bun.file(reportPath), {
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        });
-      }
-
-      if (subPath.startsWith("preview/") && req.method === "GET") {
-        const distDir = resolve(worldDir, "dist");
-        const rel = subPath.slice("preview/".length) || "index.html";
-        // Serve the live web shell so preview reflects the latest `bun run build:web`
-        // without re-exporting the world (dist/ holds an export-time snapshot).
-        if (rel === "app.js" || rel === "app.css") {
-          const liveShell = join(ctx.shellDir, rel);
-          if (existsSync(liveShell)) {
-            return new Response(Bun.file(liveShell), {
-              headers: { "Content-Type": getMimeType(liveShell), "Cache-Control": "no-store" },
-            });
-          }
-        }
-        const target = resolve(distDir, normalize(rel).replace(/^(\.\.[/\\])+/, ""));
-        if (!target.startsWith(distDir) || !existsSync(target)) {
-          return new Response("Preview asset not found", { status: 404 });
-        }
-        return new Response(Bun.file(target), {
-          headers: { "Content-Type": getMimeType(target) },
-        });
-      }
-
-      if (subPath === "export" && req.method === "GET") {
-        const distDir = join(worldDir, "dist");
-        if (!existsSync(join(distDir, "manifest.json"))) {
-          return Response.json({ error: "No built dist/ bundle to export" }, { status: 404 });
-        }
         const files: Record<string, Uint8Array> = {};
-        collectFilesForZip(distDir, distDir, files);
+        collectSafeZipEntries(distDir, distDir, files);
         const zipped = zipSync(files, { level: 6 });
-        return new Response(zipped, {
+        return new Response(zipped as BodyInit, {
+          status: 200,
           headers: {
             "Content-Type": "application/zip",
-            "Content-Disposition": `attachment; filename="${slug}.zip"`,
+            "Content-Disposition": `attachment; filename="${world.slug}-${target}.zip"`,
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+      } finally {
+        ctx.activeWorldOps.delete(world.slug);
+      }
+    }
+
+    // GET /api/projects/:slug/preview-url
+    if (action === "preview-url" && req.method === "GET") {
+      const origin = `http://${ctx.previewHost}:${ctx.previewPort}`;
+      return jsonResponse({
+        previewUrl: `${origin}/preview/${world.slug}/`,
+        reportUrl: `${origin}/report/${world.slug}`,
+        manifestUrl: `${origin}/preview/${world.slug}/__pack__/manifest.json`,
+      });
+    }
+
+    return jsonResponse({ error: "Not Found" }, 404);
+  }
+
+  // Static SvelteKit UI files
+  if (existsSync(ctx.uiBuildDir)) {
+    const reqPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+    const candidate = resolve(ctx.uiBuildDir, reqPath);
+    if (candidate.startsWith(resolve(ctx.uiBuildDir) + sep) && existsSync(candidate)) {
+      const st = lstatSync(candidate);
+      if (st.isFile() && !st.isSymbolicLink()) {
+        return new Response(readFileSync(candidate), {
+          headers: {
+            "Content-Type": getMimeType(candidate),
+            "X-Content-Type-Options": "nosniff",
           },
         });
       }
     }
-
-    return Response.json({ error: "Not found" }, { status: 404 });
+    const spaFallback = join(ctx.uiBuildDir, "index.html");
+    if (existsSync(spaFallback)) {
+      return new Response(readFileSync(spaFallback), {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
   }
 
-  // Static SvelteKit SPA assets (require authenticated session)
-  if (!isAuthenticatedRequest(req, ctx.launchSecret, ctx.allowedOrigins)) {
-    return new Response(
-      "Unauthorized. Open ZeroStory Studio using the launch URL printed in your terminal.",
-      { status: 401, headers: { "Content-Type": "text/plain; charset=utf-8" } },
-    );
-  }
+  return new Response("Studio UI build not found. Run bun run build:studio.", { status: 404 });
+}
 
-  const relAsset = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
-  const assetPath = resolve(ctx.uiBuildDir, normalize(relAsset).replace(/^(\.\.[/\\])+/, ""));
-  if (
-    assetPath.startsWith(ctx.uiBuildDir) &&
-    existsSync(assetPath) &&
-    statSync(assetPath).isFile()
-  ) {
-    return new Response(Bun.file(assetPath), {
-      headers: { "Content-Type": getMimeType(assetPath) },
-    });
-  }
-
-  const fallbackIndex = join(ctx.uiBuildDir, "index.html");
-  if (existsSync(fallbackIndex)) {
-    return new Response(Bun.file(fallbackIndex), {
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    });
-  }
-
-  return new Response("Studio UI not built. Run `bun run build:studio`.", { status: 404 });
+export function generateLaunchSecret(): string {
+  return randomBytes(24).toString("hex");
 }

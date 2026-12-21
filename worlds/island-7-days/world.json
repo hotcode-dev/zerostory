@@ -1,0 +1,58 @@
+{
+  "sourceSchemaVersion": 1,
+  "slug": "island-7-days",
+  "defaultLocale": "en",
+  "locales": ["en", "th"],
+  "title": "7-Day Deserted Island Survival",
+  "authorNotes": "Starter world.json awaiting external-agent authoring via skills/zerostory/SKILL.md.",
+  "allowFreeText": false,
+  "chunkStrategy": "by_day",
+  "ticksPerPhase": 4,
+  "maxPhase": 7,
+  "chunks": [
+    { "id": "day_1" },
+    { "id": "day_2" },
+    { "id": "day_3" },
+    { "id": "day_4" },
+    { "id": "day_5" },
+    { "id": "day_6" },
+    { "id": "day_7" }
+  ],
+  "stats": [
+    { "id": "health", "label": "Health", "initial": 85, "min": 0, "max": 100 },
+    { "id": "water", "label": "Water", "initial": 80, "min": 0, "max": 100 }
+  ],
+  "axes": [
+    { "id": "cautious_bold", "label": "Cautious vs Bold", "initial": 0, "min": -100, "max": 100 }
+  ],
+  "endings": [
+    {
+      "id": "ending_rescue",
+      "title": "Signal Seen",
+      "epilogue": "A passing vessel spots your signal fire and turns toward the cove.",
+      "category": "rescue",
+      "priority": 1,
+      "bgTag": "beach_day",
+      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 8 }
+    },
+    {
+      "id": "ending_lost",
+      "title": "Lost on the Reef",
+      "epilogue": "The island claims another quiet tide.",
+      "category": "death",
+      "priority": 10,
+      "bgTag": "beach_day",
+      "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 0 }
+    }
+  ],
+  "fallbackEndingId": "ending_lost",
+  "archetypes": [{ "id": "survivor", "title": "Island Survivor", "priority": 1 }],
+  "media": {
+    "sceneAspect": { "width": 1, "height": 1, "tolerance": 0.05 }
+  },
+  "qa": {
+    "winRateBand": [0.2, 0.8],
+    "i18nProfile": "generic",
+    "dedupThreshold": 0.78
+  }
+}

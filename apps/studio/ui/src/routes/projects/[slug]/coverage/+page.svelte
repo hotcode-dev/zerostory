@@ -1,5 +1,6 @@
 <script lang="ts">
 import { page } from "$app/state";
+import { studioApi } from "$lib/api";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
@@ -7,60 +8,78 @@ import { workspace } from "$lib/stores/workspace.svelte";
 const slug = $derived(page.params.slug ?? "");
 const project = $derived(workspace.findProject(slug));
 let reloadKey = $state(0);
-let forceShowFrame = $state(false);
+let reportUrl = $state("");
+let simulating = $state(false);
+let errorMsg = $state("");
 
-const showEmptyState = $derived(!forceShowFrame && Boolean(project) && !project?.hasReport);
+async function loadUrl(): Promise<void> {
+  if (!slug) return;
+  try {
+    const res = await studioApi.getPreviewUrls(slug);
+    reportUrl = res.reportUrl;
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : String(err);
+  }
+}
+
+async function runSimulate(): Promise<void> {
+  simulating = true;
+  errorMsg = "";
+  try {
+    await studioApi.simulate(slug, 250, 1);
+    await workspace.refreshProjects();
+    reloadKey++;
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : String(err);
+  } finally {
+    simulating = false;
+  }
+}
+
+$effect(() => {
+  void slug;
+  void loadUrl();
+});
 </script>
 
 <WorldMeridian
   {slug}
   activeStage="coverage"
-  subtitle="Read-only Phase/Beat Matrix &amp; Coverage Heatmap (worlds/{slug}/report.html)"
+  subtitle="Cookie-free CSP-hashed coverage heatmap (report.html)"
 >
   {#snippet actions()}
+    <button type="button" class="btn" disabled={simulating} onclick={runSimulate}>
+      {simulating ? "Simulating..." : "Run Simulate (250)"}
+    </button>
     <button type="button" class="btn" onclick={() => reloadKey++}>
       <Icon name="refresh" size={14} />
-      <span>Reload Report</span>
+      <span>Reload</span>
     </button>
-    <a
-      class="btn"
-      href="/api/projects/{slug}/report"
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      <Icon name="external" size={14} />
-      <span>Open Standalone</span>
-    </a>
+    {#if reportUrl}
+      <a class="btn" href={reportUrl} target="_blank" rel="noopener noreferrer">
+        <Icon name="external" size={14} />
+        <span>Open Standalone</span>
+      </a>
+    {/if}
   {/snippet}
 </WorldMeridian>
 
 <div class="page">
-  {#if showEmptyState}
+  {#if errorMsg}
+    <div class="banner banner-danger" role="alert"><span>{errorMsg}</span></div>
+  {/if}
+  {#if !project?.hasReport}
     <section class="panel empty-panel">
       <Icon name="coverage" size={30} />
       <h2>No coverage report generated yet</h2>
-      <p>
-        Run the Forge &amp; Harness pipeline for <code class="mono">{slug}</code> to generate the
-        Phase/Beat Matrix, Monte Carlo ending distribution, and 1-hop Flag/Item inspector.
-      </p>
-      <div class="empty-actions">
-        <a class="btn btn-primary" href="/projects/{slug}/run">
-          <Icon name="play" size={14} />
-          <span>Go to Forge Run</span>
-        </a>
-        <button type="button" class="btn" onclick={() => (forceShowFrame = true)}>
-          <span>Load Report Anyway</span>
-        </button>
-      </div>
+      <p>Run a simulation to generate <code class="mono">report.html</code> and <code class="mono">report.json</code>.</p>
+      <button type="button" class="btn btn-primary" disabled={simulating} onclick={runSimulate}>Run Simulate (250)</button>
+      <code class="mono cli-cmd">zerostory simulate "{project?.dir ?? slug}" --runs 1000 --report --json</code>
     </section>
-  {:else}
+  {:else if reportUrl}
     <div class="frame-shell">
       {#key `${slug}-${reloadKey}`}
-        <iframe
-          class="report-frame"
-          title="Phase/Beat Matrix and Coverage Heatmap"
-          src="/api/projects/{slug}/report"
-        ></iframe>
+        <iframe class="report-frame" title="Coverage Heatmap" src="{reportUrl}?r={reloadKey}"></iframe>
       {/key}
     </div>
   {/if}
@@ -72,8 +91,8 @@ const showEmptyState = $derived(!forceShowFrame && Boolean(project) && !project?
     flex: 1;
     display: flex;
     flex-direction: column;
+    gap: 12px;
   }
-
   .empty-panel {
     max-width: 560px;
     margin: 36px auto;
@@ -82,51 +101,25 @@ const showEmptyState = $derived(!forceShowFrame && Boolean(project) && !project?
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
+  }
+  .cli-cmd {
+    font-size: 12px;
     color: var(--ink-muted);
   }
-
-  .empty-panel h2 {
-    font-size: 1.15rem;
-    color: var(--ink-primary);
-  }
-
-  .empty-panel p {
-    margin: 0;
-    font-size: 13.5px;
-    max-width: 48ch;
-  }
-
-  .empty-actions {
-    display: flex;
-    gap: 10px;
-    margin-top: 8px;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-
   .frame-shell {
     flex: 1;
     min-height: calc(100vh - 200px);
     border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--border-default);
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-sm);
     display: flex;
   }
-
   .report-frame {
     width: 100%;
     height: 100%;
     min-height: calc(100vh - 200px);
     border: none;
     background: #0b132b;
-  }
-
-  @media (max-width: 720px) {
-    .page {
-      padding: 16px;
-    }
   }
 </style>

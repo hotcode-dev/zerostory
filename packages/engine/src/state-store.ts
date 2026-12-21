@@ -6,11 +6,29 @@ import type {
   WorldManifest,
 } from "@zerostory/schema";
 
+export type HydrationStatus = "fresh" | "restored" | "reset_world_changed" | "invalid";
+
+export interface StateStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
 export interface StateDiffEntry {
   op: Effect["op"];
   target: string;
   before?: number | boolean;
   after?: number | boolean;
+}
+
+export interface TurnDelta {
+  stats: Record<string, number>;
+  axes: Record<string, number>;
+  addedFlags: string[];
+  removedFlags: string[];
+  addedItems: string[];
+  removedItems: string[];
+  addedMilestones: string[];
+  phaseAdvanced: boolean;
 }
 
 export interface ApplyEffectsResult {
@@ -21,7 +39,10 @@ export interface ApplyEffectsResult {
 export interface DeserializeResult {
   state: GameState;
   wasReset: boolean;
+  hydrationStatus: HydrationStatus;
 }
+
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function clamp(value: number, min: number, max: number): number {
   if (value < min) return min;
@@ -29,8 +50,75 @@ function clamp(value: number, min: number, max: number): number {
   return value;
 }
 
-export function getSaveKey(worldHash: string): string {
-  return `zerostory:save:${worldHash}`;
+export function getSaveKey(slugOrWorldId: string): string {
+  return `zerostory:save:${slugOrWorldId}`;
+}
+
+export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDelta {
+  const delta: TurnDelta = {
+    stats: {},
+    axes: {},
+    addedFlags: [],
+    removedFlags: [],
+    addedItems: [],
+    removedItems: [],
+    addedMilestones: [],
+    phaseAdvanced: false,
+  };
+
+  for (const entry of diffLog) {
+    switch (entry.op) {
+      case "stat_delta": {
+        if (typeof entry.before === "number" && typeof entry.after === "number") {
+          delta.stats[entry.target] =
+            (delta.stats[entry.target] ?? 0) + (entry.after - entry.before);
+        }
+        break;
+      }
+      case "axis_delta": {
+        if (typeof entry.before === "number" && typeof entry.after === "number") {
+          delta.axes[entry.target] = (delta.axes[entry.target] ?? 0) + (entry.after - entry.before);
+        }
+        break;
+      }
+      case "set_flag": {
+        if (entry.before === false && entry.after === true) {
+          delta.addedFlags.push(entry.target);
+        }
+        break;
+      }
+      case "clear_flag": {
+        if (entry.before === true && entry.after === false) {
+          delta.removedFlags.push(entry.target);
+        }
+        break;
+      }
+      case "add_item": {
+        if (entry.before === false && entry.after === true) {
+          delta.addedItems.push(entry.target);
+        }
+        break;
+      }
+      case "remove_item": {
+        if (entry.before === true && entry.after === false) {
+          delta.removedItems.push(entry.target);
+        }
+        break;
+      }
+      case "add_milestone": {
+        if (entry.before === false && entry.after === true) {
+          delta.addedMilestones.push(entry.target);
+        }
+        break;
+      }
+      case "advance_phase": {
+        delta.phaseAdvanced = true;
+        break;
+      }
+    }
+  }
+
+  return delta;
 }
 
 export function createInitialState(
@@ -171,6 +259,8 @@ export function applyEffects(
     const before = nextPhase;
     nextPhase += phaseDelta;
     diffLog.push({ op: "advance_phase", target: "phase", before, after: nextPhase });
+  } else if (nextPhase > state.phase) {
+    diffLog.push({ op: "advance_phase", target: "phase", before: state.phase, after: nextPhase });
   }
 
   const nextState: GameState = {
@@ -194,8 +284,20 @@ export function serializeState(state: GameState): string {
   return JSON.stringify(state);
 }
 
+function hasUnsafeOwnKey(obj: object): boolean {
+  for (const key of Object.getOwnPropertyNames(obj)) {
+    if (UNSAFE_KEYS.has(key)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  return !hasUnsafeOwnKey(value);
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -204,7 +306,14 @@ function isStringArray(value: unknown): value is string[] {
 
 function isNumberRecord(value: unknown): value is Record<string, number> {
   if (!isRecord(value)) return false;
-  return Object.values(value).every((v) => typeof v === "number" && Number.isFinite(v));
+  for (const key of Object.keys(value)) {
+    if (UNSAFE_KEYS.has(key)) return false;
+    const v = value[key];
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isNonNegativeInt(value: unknown): value is number {
@@ -261,10 +370,11 @@ export function deserializeState(
   manifest: WorldManifest,
   fallbackSeed = 1,
 ): DeserializeResult {
-  if (!raw) {
+  if (raw === null || raw === undefined || raw === "") {
     return {
       state: createInitialState(globalChunk, manifest, fallbackSeed),
       wasReset: false,
+      hydrationStatus: "fresh",
     };
   }
 
@@ -274,6 +384,7 @@ export function deserializeState(
       return {
         state: createInitialState(globalChunk, manifest, fallbackSeed),
         wasReset: true,
+        hydrationStatus: "invalid",
       };
     }
 
@@ -284,17 +395,20 @@ export function deserializeState(
       return {
         state: createInitialState(globalChunk, manifest, fallbackSeed),
         wasReset: true,
+        hydrationStatus: "reset_world_changed",
       };
     }
 
     return {
       state: parsedJson,
       wasReset: false,
+      hydrationStatus: "restored",
     };
   } catch {
     return {
       state: createInitialState(globalChunk, manifest, fallbackSeed),
       wasReset: true,
+      hydrationStatus: "invalid",
     };
   }
 }

@@ -1,13 +1,26 @@
-import type { HarnessDiagnostic, LocaleChunk } from "@zerostory/schema";
+import type { HarnessDiagnostic, I18nProfile, LocaleChunk, LocaleQaRule } from "@zerostory/schema";
 
 const TOKEN_REGEX = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 const THAI_CHAR_REGEX = /[\u0E00-\u0E7F]/g;
-const ALLOWED_PERSONA_TOKENS = new Set(["persona.name", "persona.city", "persona.country"]);
+export const ALLOWED_PERSONA_TOKENS: ReadonlySet<string> = new Set([
+  "persona.name",
+  "persona.city",
+  "persona.job",
+  "persona.country",
+]);
 
 export interface I18nQaResult {
   passed: boolean;
   diagnostics: HarnessDiagnostic[];
   failedKeys: string[];
+}
+
+export interface I18nQaOptions {
+  defaultLocale?: string;
+  allowPersonaProseTokens?: boolean;
+  profile?: I18nProfile;
+  localeRules?: Record<string, LocaleQaRule>;
+  latinAllowlist?: ReadonlySet<string>;
 }
 
 function extractTokens(text: string): string[] {
@@ -32,6 +45,7 @@ export function validatePersonaProseTokens(
     const personaTokens = extractTokens(val).filter((t) => t.startsWith("persona."));
     if (personaTokens.length === 0) continue;
 
+    const allowedSlot = key.endsWith(".body") || key.endsWith(".epilogue");
     for (const token of personaTokens) {
       if (!ALLOWED_PERSONA_TOKENS.has(token)) {
         failedKeySet.add(key);
@@ -41,9 +55,18 @@ export function validatePersonaProseTokens(
           code: "I18N_PERSONA_TOKEN_UNKNOWN",
           locale,
           chunkId,
-          message: `Unsupported persona token "{{${token}}}" in key "${key}" (allowed: persona.name, persona.city, persona.country).`,
+          message: `Unsupported persona token "{{${token}}}" in key "${key}" (allowed: persona.name, persona.city, persona.job, persona.country).`,
         });
-      } else if (!allowPersonaProseTokens || !key.endsWith(".body")) {
+      } else if (!allowPersonaProseTokens) {
+        diagnostics.push({
+          severity: "warning",
+          tier: 2,
+          code: "I18N_PERSONA_TOKEN_DISABLED",
+          locale,
+          chunkId,
+          message: `Persona token "{{${token}}}" in "${key}" will not be substituted while identity.enableProseTokens is false.`,
+        });
+      } else if (!allowedSlot) {
         failedKeySet.add(key);
         diagnostics.push({
           severity: "error",
@@ -51,16 +74,14 @@ export function validatePersonaProseTokens(
           code: "I18N_PERSONA_TOKEN_DISALLOWED_SLOT",
           locale,
           chunkId,
-          message: allowPersonaProseTokens
-            ? `Persona token "{{${token}}}" is only allowed in storylet body (*.body) prose, not "${key}".`
-            : `Persona token "{{${token}}}" in "${key}" is disallowed when identity.enableProseTokens is false.`,
+          message: `Persona token "{{${token}}}" is only allowed in *.body or *.epilogue prose, not "${key}".`,
         });
       }
     }
   }
 
   return {
-    passed: diagnostics.length === 0,
+    passed: diagnostics.every((d) => d.severity !== "error"),
     diagnostics,
     failedKeys: [...failedKeySet],
   };
@@ -74,7 +95,8 @@ function isShortLabelKey(key: string): boolean {
     key.startsWith("axis.") ||
     key.startsWith("arch.") ||
     key.startsWith("ui.") ||
-    key.startsWith("m.")
+    key.startsWith("m.") ||
+    key.startsWith("item.")
   );
 }
 
@@ -94,10 +116,28 @@ export function computeStrippedThaiRatio(text: string): {
   };
 }
 
-function getCharBudget(key: string, locale: string): number | null {
-  if (key.endsWith(".title")) return 60;
-  if (key.endsWith(".label")) return 48;
-  if (key.endsWith(".body")) return locale === "th" ? 360 : 320;
+const NON_LATIN_DENSE_PREFIXES = new Set(["zh", "ja", "ko"]);
+
+function getCharBudget(
+  key: string,
+  locale: string,
+  profile: I18nProfile,
+  rule?: LocaleQaRule,
+): number | null {
+  if (key.endsWith(".title")) {
+    return rule?.maxTitleChars ?? (profile === "mobile-compact" ? 60 : null);
+  }
+  if (key.endsWith(".label")) {
+    return rule?.maxLabelChars ?? (profile === "mobile-compact" ? 48 : null);
+  }
+  if (key.endsWith(".body")) {
+    if (rule?.maxBodyChars !== undefined) return rule.maxBodyChars;
+    if (profile !== "mobile-compact") return null;
+    const baseLang = locale.toLowerCase().split(/[-_]/)[0] ?? "";
+    if (baseLang === "th") return 360;
+    if (NON_LATIN_DENSE_PREFIXES.has(baseLang)) return 320;
+    return 360;
+  }
   return null;
 }
 
@@ -125,13 +165,19 @@ function findLeakedLatinTokens(text: string, allowlist: ReadonlySet<string>): st
 }
 
 export function validateLocalePair(
-  sourceEn: LocaleChunk,
+  sourceChunk: LocaleChunk,
   targetChunk: LocaleChunk,
   targetLocale: string,
   chunkId?: string,
-  allowPersonaProseTokens = false,
-  latinAllowlist: ReadonlySet<string> = DEFAULT_THAI_LATIN_ALLOWLIST,
+  options: I18nQaOptions = {},
 ): I18nQaResult {
+  const profile = options.profile ?? "generic";
+  const rule = options.localeRules?.[targetLocale];
+  const allowPersonaProseTokens = options.allowPersonaProseTokens ?? false;
+  const latinAllowlist = options.latinAllowlist ?? DEFAULT_THAI_LATIN_ALLOWLIST;
+  const checkThaiScript =
+    targetLocale === "th" && (profile === "mobile-compact" || rule?.checkScriptRatio === true);
+
   const diagnostics: HarnessDiagnostic[] = [];
   const failedKeySet = new Set<string>();
 
@@ -144,10 +190,9 @@ export function validateLocalePair(
   diagnostics.push(...targetPersonaCheck.diagnostics);
   for (const k of targetPersonaCheck.failedKeys) failedKeySet.add(k);
 
-  const sourceKeys = Object.keys(sourceEn);
+  const sourceKeys = Object.keys(sourceChunk);
   const targetKeys = new Set(Object.keys(targetChunk));
 
-  // 1. Key parity
   for (const key of sourceKeys) {
     if (!targetKeys.has(key)) {
       failedKeySet.add(key);
@@ -162,7 +207,7 @@ export function validateLocalePair(
     }
   }
   for (const key of targetKeys) {
-    if (sourceEn[key] === undefined) {
+    if (sourceChunk[key] === undefined) {
       failedKeySet.add(key);
       diagnostics.push({
         severity: "error",
@@ -175,16 +220,27 @@ export function validateLocalePair(
     }
   }
 
-  // 2. Per-key placeholder parity, Thai ratio, and character budgets
   for (const key of sourceKeys) {
-    const enVal = sourceEn[key];
+    const srcVal = sourceChunk[key];
     const tgtVal = targetChunk[key];
-    if (enVal === undefined || tgtVal === undefined) continue;
+    if (srcVal === undefined || tgtVal === undefined) continue;
 
-    // Check EN budget too if validating same locale
-    const enTokens = extractTokens(enVal);
+    if (tgtVal.trim().length === 0) {
+      failedKeySet.add(key);
+      diagnostics.push({
+        severity: "error",
+        tier: 2,
+        code: "I18N_EMPTY_VALUE",
+        locale: targetLocale,
+        chunkId,
+        message: `Empty translation value for "${key}" in locale "${targetLocale}".`,
+      });
+      continue;
+    }
+
+    const srcTokens = extractTokens(srcVal);
     const tgtTokens = extractTokens(tgtVal);
-    if (enTokens.join("|") !== tgtTokens.join("|")) {
+    if (srcTokens.join("|") !== tgtTokens.join("|")) {
       failedKeySet.add(key);
       diagnostics.push({
         severity: "error",
@@ -192,11 +248,11 @@ export function validateLocalePair(
         code: "I18N_TOKEN_MISMATCH",
         locale: targetLocale,
         chunkId,
-        message: `Placeholder mismatch for "${key}": expected [${enTokens.join(", ")}], got [${tgtTokens.join(", ")}].`,
+        message: `Placeholder mismatch for "${key}": expected [${srcTokens.join(", ")}], got [${tgtTokens.join(", ")}].`,
       });
     }
 
-    const budget = getCharBudget(key, targetLocale);
+    const budget = getCharBudget(key, targetLocale, profile, rule);
     const charLen = Array.from(tgtVal).length;
     if (budget !== null && charLen > budget) {
       failedKeySet.add(key);
@@ -210,7 +266,7 @@ export function validateLocalePair(
       });
     }
 
-    if (targetLocale === "th") {
+    if (checkThaiScript) {
       const { thaiCount, ratio } = computeStrippedThaiRatio(tgtVal);
       if (isShortLabelKey(key)) {
         if (thaiCount < 1) {
@@ -254,7 +310,7 @@ export function validateLocalePair(
   }
 
   return {
-    passed: diagnostics.length === 0,
+    passed: diagnostics.every((d) => d.severity !== "error"),
     diagnostics,
     failedKeys: [...failedKeySet],
   };
@@ -262,20 +318,23 @@ export function validateLocalePair(
 
 export function validateAllLocales(
   locales: Record<string, Record<string, LocaleChunk>>,
-  defaultLocale = "en",
-  allowPersonaProseTokens = false,
-  latinAllowlist: ReadonlySet<string> = DEFAULT_THAI_LATIN_ALLOWLIST,
+  defaultLocale: string,
+  options: I18nQaOptions = {},
 ): I18nQaResult {
+  const profile = options.profile ?? "generic";
+  const allowPersonaProseTokens = options.allowPersonaProseTokens ?? false;
+  const baseRule = options.localeRules?.[defaultLocale];
   const diagnostics: HarnessDiagnostic[] = [];
   const failedKeys = new Set<string>();
   const baseChunks = locales[defaultLocale];
+
   if (!baseChunks) {
     return {
       passed: false,
       diagnostics: [
         {
           severity: "error",
-          tier: 3,
+          tier: 1,
           code: "I18N_MISSING_DEFAULT_LOCALE",
           locale: defaultLocale,
           message: `Default locale "${defaultLocale}" not found.`,
@@ -285,10 +344,9 @@ export function validateAllLocales(
     };
   }
 
-  // Validate EN character budgets and persona token slots first
-  for (const [chunkId, enChunk] of Object.entries(baseChunks)) {
+  for (const [chunkId, baseChunk] of Object.entries(baseChunks)) {
     const personaCheck = validatePersonaProseTokens(
-      enChunk,
+      baseChunk,
       allowPersonaProseTokens,
       defaultLocale,
       chunkId,
@@ -296,8 +354,8 @@ export function validateAllLocales(
     diagnostics.push(...personaCheck.diagnostics);
     for (const k of personaCheck.failedKeys) failedKeys.add(k);
 
-    for (const [key, val] of Object.entries(enChunk)) {
-      const budget = getCharBudget(key, defaultLocale);
+    for (const [key, val] of Object.entries(baseChunk)) {
+      const budget = getCharBudget(key, defaultLocale, profile, baseRule);
       const len = Array.from(val).length;
       if (budget !== null && len > budget) {
         failedKeys.add(key);
@@ -315,7 +373,7 @@ export function validateAllLocales(
 
   for (const [lang, targetChunks] of Object.entries(locales)) {
     if (lang === defaultLocale) continue;
-    for (const [chunkId, enChunk] of Object.entries(baseChunks)) {
+    for (const [chunkId, baseChunk] of Object.entries(baseChunks)) {
       const tgtChunk = targetChunks[chunkId];
       if (!tgtChunk) {
         diagnostics.push({
@@ -328,21 +386,14 @@ export function validateAllLocales(
         });
         continue;
       }
-      const res = validateLocalePair(
-        enChunk,
-        tgtChunk,
-        lang,
-        chunkId,
-        allowPersonaProseTokens,
-        latinAllowlist,
-      );
+      const res = validateLocalePair(baseChunk, tgtChunk, lang, chunkId, options);
       diagnostics.push(...res.diagnostics);
       for (const k of res.failedKeys) failedKeys.add(k);
     }
   }
 
   return {
-    passed: diagnostics.length === 0,
+    passed: diagnostics.every((d) => d.severity !== "error"),
     diagnostics,
     failedKeys: [...failedKeys],
   };

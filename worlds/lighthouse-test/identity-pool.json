@@ -1,0 +1,323 @@
+{
+  "schemaVersion": 1,
+  "countries": [
+    {
+      "code": "TH",
+      "weight": 72,
+      "labels": {
+        "en": "Thailand",
+        "th": "ไทย"
+      },
+      "names": {
+        "en": [
+          "Eden Kuhlman",
+          "Aylin Mohr",
+          "Ole Dickens",
+          "Augustus Donnelly",
+          "Ben Luettgen",
+          "Aiden Yundt",
+          "Lilyan Hansen",
+          "Vivien Gleason",
+          "Anibal Schumm",
+          "Dannie Hahn",
+          "Isaiah Haley",
+          "Lucinda Beatty"
+        ],
+        "th": [
+          "สุพัตรา มณีสีสุก",
+          "สาธิตา เกตุค้างพลู",
+          "อติกร แขพิมาย",
+          "เนตรยา งามค้างพลู",
+          "พัชรพร มธุรส",
+          "อัลวีณา วารีศรี",
+          "กิตติพงศ์ จันทโชติ",
+          "สุธาดา วงศ์กระโทก",
+          "ดาวรุ่ง ฮะมงคล",
+          "ศุภกร แซ่เฉิน",
+          "สุรวิชญ์ บางกระโทก",
+          "พิชิตชัย มนตรีกุล"
+        ]
+      },
+      "cities": {
+        "en": ["Bangkok", "Chiang Mai", "Phuket", "Pattaya", "Khon Kaen", "Hat Yai"],
+        "th": ["กรุงเทพฯ", "เชียงใหม่", "ภูเก็ต", "พัทยา", "ขอนแก่น", "หาดใหญ่"]
+      }
+    },
+    {
+      "code": "JP",
+      "weight": 124,
+      "labels": {
+        "en": "Japan",
+        "th": "ญี่ปุ่น"
+      },
+      "names": {
+        "en": [
+          "Claudia Wyman",
+          "Frederique Kuvalis-Price",
+          "Erika Larson",
+          "Norberto Metz",
+          "Bonita Williamson",
+          "Anika Kohler",
+          "Rey Kertzmann",
+          "Elbert Leffler",
+          "Flavie Wyman",
+          "Elmer Marquardt",
+          "Gustavo Mraz",
+          "Rylan Lynch"
+        ],
+        "th": [
+          "ภูวนัย หยูด้วง",
+          "ภัชรีญา วงศ์จันทึก",
+          "ปภณวัชร ณ บางช้าง",
+          "ศุภวิชญ์ บุนนาค",
+          "ศรายุทธ บุนนาค",
+          "เกียรติดำรงค์ สุจริตกุล",
+          "พีรยุทธ บางนอก",
+          "จีระนันท์ เกิดจันทึก",
+          "วิณัฐตา แขพิมาย",
+          "จารุวรรณ เทิบกระโทก",
+          "ธนวัต วงศา",
+          "ศิริลักษณ์ เจียวจันทึก"
+        ]
+      },
+      "cities": {
+        "en": ["Tokyo", "Osaka", "Kyoto", "Sapporo", "Fukuoka", "Nagoya"],
+        "th": ["โตเกียว", "โอซากะ", "เกียวโต", "ซัปโปโร", "ฟุกุโอกะ", "นาโกย่า"]
+      }
+    },
+    {
+      "code": "GB",
+      "weight": 68,
+      "labels": {
+        "en": "United Kingdom",
+        "th": "สหราชอาณาจักร"
+      },
+      "names": {
+        "en": [
+          "Gisselle Murazik",
+          "Carlton Gusikowski",
+          "Madisen Pouros",
+          "Troy Hilpert",
+          "Cordie Conn",
+          "April Rempel",
+          "Akeem Ullrich",
+          "Dejah Von",
+          "Marques Bruen",
+          "Harry Torp",
+          "Michel Feil",
+          "Alexane Collins"
+        ],
+        "th": [
+          "เกษรา หยูด้วง",
+          "จิราภรณ์ บางนอก",
+          "ศรายุทธ แขจันทึก",
+          "ธัญย์ชนก เทิบนอก",
+          "มาลีวรรณ ศิริกุล",
+          "วงศ์ตะวัน เทพหัสดิน",
+          "สุทธิศักดิ์ อินทโชติ",
+          "มงคลสิษฐ์ บุรณศิริ",
+          "เย็นฤดี อริยวงสกุล",
+          "พชรมน วงศ์ค้างพลู",
+          "สุทธิภาคย์ มณีสีสุก",
+          "รุสดา มณีสีสุก"
+        ]
+      },
+      "cities": {
+        "en": ["London", "Manchester", "Edinburgh", "Liverpool", "Bristol", "Oxford"],
+        "th": ["ลอนดอน", "แมนเชสเตอร์", "เอดินบะระ", "ลิเวอร์พูล", "บริสตอล", "ออกซ์ฟอร์ด"]
+      }
+    },
+    {
+      "code": "US",
+      "weight": 340,
+      "labels": {
+        "en": "United States",
+        "th": "สหรัฐอเมริกา"
+      },
+      "names": {
+        "en": [
+          "Nathaniel Effertz",
+          "Luella Reilly",
+          "Lavern Schneider",
+          "Cade Kertzmann",
+          "Joshuah Luettgen",
+          "Frieda Bruen",
+          "Elvera Lueilwitz",
+          "Rosalind Rodriguez",
+          "Derrick Altenwerth",
+          "Keara Mann",
+          "Mackenzie Hirthe",
+          "Nick Herzog"
+        ],
+        "th": [
+          "ธนโชติ สุจริตกุล",
+          "ทิภากรณ์ บางค้างพลู",
+          "รุสดา จันทรโชติ",
+          "ประกาศิต แซ่อึ๊ง",
+          "วงศ์ตะวัน วงศ์สีสุก",
+          "พิชญ์สิชฌ์ สืบกระพันธ์",
+          "นฤทธิ์สุนทร อินทโชติ",
+          "สิริชัย ชาญโลหะ",
+          "วรเมธ ชาญโลหะ",
+          "กรินท์ วัชโรทัย",
+          "สมภูมิ บุรณศิริ",
+          "ณัฎฐกร กีรติวัฒนานุศาสน์"
+        ]
+      },
+      "cities": {
+        "en": ["New York", "Los Angeles", "Chicago", "Seattle", "Austin", "Boston"],
+        "th": ["นิวยอร์ก", "ลอสแอนเจลิส", "ชิคาโก", "ซีแอตเทิล", "ออสติน", "บอสตัน"]
+      }
+    },
+    {
+      "code": "NL",
+      "weight": 18,
+      "labels": {
+        "en": "Netherlands",
+        "th": "เนเธอร์แลนด์"
+      },
+      "names": {
+        "en": [
+          "Jannie Cassin",
+          "Kerry Bartoletti",
+          "Sabina Hahn",
+          "Payton Steuber",
+          "Amanda Crona",
+          "Tia Reinger",
+          "Gilda Hirthe",
+          "Shakira Hand",
+          "Marie Schiller",
+          "Nikolas Schroeder",
+          "Linwood Pollich",
+          "Ara Marquardt"
+        ],
+        "th": [
+          "เจนนิสา หนอกนอก",
+          "นันทิกานต์ ปราบพล",
+          "กัณฐมณี บางนอก",
+          "เพชรรัตน์ วัชโรทัย",
+          "ศิริภรณ์ ณ บางช้าง",
+          "พีระพล ศิริกุล",
+          "สุขประวีณ์ เกิดพิมาย",
+          "อรณิชา เกิดสีสุก",
+          "บูรณศักดิ์ หยูด้วง",
+          "พุทธชาติ ฮะมงคล",
+          "มณทิญา เทิบจันทึก",
+          "เจตพล เกตุกระโทก"
+        ]
+      },
+      "cities": {
+        "en": ["Amsterdam", "Rotterdam", "Utrecht", "The Hague", "Eindhoven", "Groningen"],
+        "th": ["อัมสเตอร์ดัม", "รอตเทอร์ดาม", "อูเทรคต์", "เฮก", "ไอนด์โฮเฟน", "โกรนิงเงิน"]
+      }
+    },
+    {
+      "code": "SE",
+      "weight": 11,
+      "labels": {
+        "en": "Sweden",
+        "th": "สวีเดน"
+      },
+      "names": {
+        "en": [
+          "Elwyn King",
+          "Claud Jones",
+          "Stanton Wyman",
+          "Earnest Bauch",
+          "Maggie Rosenbaum",
+          "Imelda Hauck",
+          "Ulises Wiegand",
+          "Lavinia Friesen",
+          "Tito Cummings",
+          "Lupe Green-Botsford",
+          "Guillermo Purdy-Grady",
+          "Louvenia O'Kon"
+        ],
+        "th": [
+          "ฮูดา งามจันทึก",
+          "ญาณ์สุมินทร์ ณ นคร",
+          "กุลชาติ รอดแก้ว",
+          "ไพรี หนอกสีสุก",
+          "โมนา งามพิมาย",
+          "กนกวรรณ เทิบพิมาย",
+          "ณัฏฐ์กุลนันท์ แขค้างพลู",
+          "พิมพ์ตินันท์ เจียวสีสุก",
+          "อรรถเกียรติ วัชโรทัย",
+          "ธนาภัทร เจียวจันทึก",
+          "เนตรยา เกิดค้างพลู",
+          "โพธิ โรจนกุล"
+        ]
+      },
+      "cities": {
+        "en": ["Stockholm", "Gothenburg", "Malmo", "Uppsala", "Lund", "Umea"],
+        "th": ["สตอกโฮล์ม", "กอเทนเบิร์ก", "มัลเมอ", "อุปซอลา", "ลุนด์", "อูเมโอ"]
+      }
+    }
+  ],
+  "jobs": {
+    "en": [
+      "Associate",
+      "Producer",
+      "Director",
+      "Lead Research Consultant",
+      "Regional Brand Planner",
+      "Manager",
+      "Developer",
+      "Liaison",
+      "Architect",
+      "Technician",
+      "Chief Optimization Agent",
+      "Engineer",
+      "Orchestrator",
+      "Specialist",
+      "Officer",
+      "Future Metrics Agent",
+      "Assistant",
+      "Agent",
+      "Dynamic Web Developer",
+      "Executive",
+      "Administrator",
+      "Supervisor",
+      "Consultant",
+      "Legacy Accounts Planner",
+      "District Metrics Planner",
+      "Coordinator",
+      "Regional Group Planner",
+      "Representative",
+      "Designer",
+      "Legacy Usability Manager"
+    ],
+    "th": [
+      "Planner",
+      "Consultant",
+      "National Brand Executive",
+      "Future Security Manager",
+      "Lead Mobility Officer",
+      "Dynamic Group Planner",
+      "Administrator",
+      "Developer",
+      "Assistant",
+      "Coordinator",
+      "Future Quality Manager",
+      "Supervisor",
+      "Senior Branding Designer",
+      "Facilitator",
+      "Global Factors Executive",
+      "Agent",
+      "Officer",
+      "Analyst",
+      "Human Response Liaison",
+      "Chief Research Director",
+      "Producer",
+      "Human Data Producer",
+      "Future Tactics Developer",
+      "Orchestrator",
+      "Specialist",
+      "Future Factors Architect",
+      "Product Factors Liaison",
+      "Chief Paradigm Liaison",
+      "Chief Division Engineer",
+      "Architect"
+    ]
+  }
+}

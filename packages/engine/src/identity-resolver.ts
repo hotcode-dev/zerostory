@@ -11,14 +11,22 @@ function clampIndex(index: number, length: number): number {
   return truncated;
 }
 
-function pickLocalizedValue<T>(map: Record<string, T>, locale: string): T | undefined {
+export function pickLocalizedValue<T>(
+  map: Record<string, T>,
+  locale: string,
+  defaultLocale: string,
+): T | undefined {
   if (map[locale] !== undefined) return map[locale];
-  if (map.en !== undefined) return map.en;
+  if (map[defaultLocale] !== undefined) return map[defaultLocale];
   const firstKey = Object.keys(map)[0];
   return firstKey !== undefined ? map[firstKey] : undefined;
 }
 
-export function rollPersonaIndices(gameSeed: number, pool: IdentityPool): PersonaIndices {
+export function rollPersonaIndices(
+  gameSeed: number,
+  pool: IdentityPool,
+  defaultLocale: string,
+): PersonaIndices {
   const isolatedSeed = (gameSeed ^ PERSONA_SEED_XOR) >>> 0;
   const rng = new SeededRNG(isolatedSeed);
 
@@ -31,13 +39,17 @@ export function rollPersonaIndices(gameSeed: number, pool: IdentityPool): Person
     ) ?? 0;
 
   const country = pool.countries[clampIndex(countryIndex, pool.countries.length)];
-  const enNames = country ? (pickLocalizedValue(country.names, "en") ?? []) : [];
-  const enCities = country ? (pickLocalizedValue(country.cities, "en") ?? []) : [];
-  const enJobs = pickLocalizedValue(pool.jobs, "en") ?? [];
+  const names = country
+    ? (pickLocalizedValue(country.names, defaultLocale, defaultLocale) ?? [])
+    : [];
+  const cities = country
+    ? (pickLocalizedValue(country.cities, defaultLocale, defaultLocale) ?? [])
+    : [];
+  const jobs = pickLocalizedValue(pool.jobs, defaultLocale, defaultLocale) ?? [];
 
-  const nameIndex = enNames.length > 0 ? rng.nextInt(enNames.length) : 0;
-  const cityIndex = enCities.length > 0 ? rng.nextInt(enCities.length) : 0;
-  const jobIndex = enJobs.length > 0 ? rng.nextInt(enJobs.length) : 0;
+  const nameIndex = names.length > 0 ? rng.nextInt(names.length) : 0;
+  const cityIndex = cities.length > 0 ? rng.nextInt(cities.length) : 0;
+  const jobIndex = jobs.length > 0 ? rng.nextInt(jobs.length) : 0;
 
   return {
     countryIndex,
@@ -51,14 +63,21 @@ export function resolvePersonaView(
   indices: PersonaIndices,
   pool: IdentityPool,
   locale: string,
+  defaultLocale: string,
 ): ResolvedPersonaView {
   const countryEntry = pool.countries[clampIndex(indices.countryIndex, pool.countries.length)];
-  const nameList = countryEntry ? (pickLocalizedValue(countryEntry.names, locale) ?? []) : [];
+  const nameList = countryEntry
+    ? (pickLocalizedValue(countryEntry.names, locale, defaultLocale) ?? [])
+    : [];
   const displayName = nameList[clampIndex(indices.nameIndex, nameList.length)] ?? "";
-  const country = countryEntry ? (pickLocalizedValue(countryEntry.labels, locale) ?? "") : "";
-  const cityList = countryEntry ? (pickLocalizedValue(countryEntry.cities, locale) ?? []) : [];
+  const country = countryEntry
+    ? (pickLocalizedValue(countryEntry.labels, locale, defaultLocale) ?? "")
+    : "";
+  const cityList = countryEntry
+    ? (pickLocalizedValue(countryEntry.cities, locale, defaultLocale) ?? [])
+    : [];
   const city = cityList[clampIndex(indices.cityIndex, cityList.length)] ?? "";
-  const jobList = pickLocalizedValue(pool.jobs, locale) ?? [];
+  const jobList = pickLocalizedValue(pool.jobs, locale, defaultLocale) ?? [];
   const job = jobList[clampIndex(indices.jobIndex, jobList.length)] ?? "";
 
   const subtitle = city && country ? `${city}, ${country}` : city || country;

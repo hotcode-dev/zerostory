@@ -40,58 +40,51 @@ export const IdentityConfigSchema = z.object({
 });
 export type IdentityConfig = z.infer<typeof IdentityConfigSchema>;
 
+function checkEqualLocaleArrayLengths(
+  record: Record<string, string[]>,
+  fieldName: string,
+  ctx: z.RefinementCtx,
+  pathPrefix: (string | number)[],
+): void {
+  const entries = Object.entries(record);
+  if (entries.length === 0) {
+    ctx.addIssue({
+      code: "custom",
+      path: pathPrefix,
+      message: `${fieldName} must include at least one locale.`,
+    });
+    return;
+  }
+  const first = entries[0];
+  if (!first) return;
+  const [refLocale, refList] = first;
+  for (const [locale, list] of entries) {
+    if (list.length !== refList.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...pathPrefix, locale],
+        message: `${fieldName}["${locale}"] length (${list.length}) must match ${fieldName}["${refLocale}"] length (${refList.length}).`,
+      });
+    }
+  }
+}
+
 export const IdentityPoolCountrySchema = z
   .object({
     code: IdentityCountryCodeSchema,
     weight: z.number().positive(),
-    labels: z.record(z.string().min(2), z.string().min(1).max(22)),
+    labels: z
+      .record(z.string().min(2), z.string().min(1).max(22))
+      .refine(
+        (labels) => Object.keys(labels).length > 0,
+        "Country labels must include at least one locale.",
+      ),
     names: z.record(z.string().min(2), z.array(z.string().min(1).max(24)).min(1)),
     cities: z.record(z.string().min(2), z.array(z.string().min(1).max(20)).min(1)),
   })
   .superRefine((val, ctx) => {
-    if (val.labels.en === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["labels"],
-        message: 'Country labels must include the "en" locale.',
-      });
-    }
-    const enNames = val.names.en;
-    if (!enNames) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["names"],
-        message: 'Country names must include the "en" locale.',
-      });
-    } else {
-      for (const [locale, list] of Object.entries(val.names)) {
-        if (list.length !== enNames.length) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["names", locale],
-            message: `Country "${val.code}" names["${locale}"] length (${list.length}) must match names.en length (${enNames.length}).`,
-          });
-        }
-      }
-    }
-    const enCities = val.cities.en;
-    if (!enCities) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["cities"],
-        message: 'Country cities must include the "en" locale.',
-      });
-      return;
-    }
-    for (const [locale, list] of Object.entries(val.cities)) {
-      if (list.length !== enCities.length) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["cities", locale],
-          message: `Country "${val.code}" cities["${locale}"] length (${list.length}) must match cities.en length (${enCities.length}).`,
-        });
-      }
-    }
+    checkEqualLocaleArrayLengths(val.names, `Country "${val.code}" names`, ctx, ["names"]);
+    checkEqualLocaleArrayLengths(val.cities, `Country "${val.code}" cities`, ctx, ["cities"]);
   });
 export type IdentityPoolCountry = z.infer<typeof IdentityPoolCountrySchema>;
 
@@ -102,24 +95,7 @@ export const IdentityPoolSchema = z
     jobs: z.record(z.string().min(2), z.array(z.string().min(1).max(24)).min(1)),
   })
   .superRefine((val, ctx) => {
-    const enJobs = val.jobs.en;
-    if (!enJobs) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["jobs"],
-        message: 'Pool jobs must include the "en" locale.',
-      });
-      return;
-    }
-    for (const [locale, list] of Object.entries(val.jobs)) {
-      if (list.length !== enJobs.length) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["jobs", locale],
-          message: `Pool jobs["${locale}"] length (${list.length}) must match jobs.en length (${enJobs.length}).`,
-        });
-      }
-    }
+    checkEqualLocaleArrayLengths(val.jobs, "Pool jobs", ctx, ["jobs"]);
   });
 export type IdentityPool = z.infer<typeof IdentityPoolSchema>;
 

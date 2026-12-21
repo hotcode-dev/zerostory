@@ -51,7 +51,12 @@ export function renderLocaleTranscript(
   const replayed = replayChoiceTrace(bundle, trace);
   const persona =
     replayed.personaIndices && bundle.identityPool
-      ? resolvePersonaView(replayed.personaIndices, bundle.identityPool, locale)
+      ? resolvePersonaView(
+          replayed.personaIndices,
+          bundle.identityPool,
+          locale,
+          bundle.manifest.defaultLocale,
+        )
       : undefined;
 
   const t = (key: string, state: GameState, chunkId?: string): string => {

@@ -1,0 +1,30 @@
+{
+  "name": "@zerostory/compiler",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@zerostory/engine": "workspace:*",
+    "@zerostory/harness": "workspace:*",
+    "@zerostory/schema": "workspace:*",
+    "fast-xml-parser": "^4.5.0",
+    "zod": "^4.0.0"
+  },
+  "optionalDependencies": {
+    "@dicebear/core": "9.2.2",
+    "@dicebear/notionists": "9.2.2",
+    "@dicebear/open-peeps": "9.2.2",
+    "@faker-js/faker": "^10.6.0"
+  }
+}

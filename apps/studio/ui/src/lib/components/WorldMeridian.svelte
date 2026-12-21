@@ -1,10 +1,9 @@
 <script lang="ts">
 import Icon, { type IconName } from "$lib/components/Icon.svelte";
-import WorldChatDrawer from "$lib/components/WorldChatDrawer.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import type { Snippet } from "svelte";
 
-type StageId = "recipe" | "run" | "coverage" | "preview";
+type StageId = "recipe" | "coverage" | "preview";
 
 const {
   slug,
@@ -25,17 +24,10 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
   $derived([
     {
       id: "recipe",
-      label: "Recipe",
+      label: "World Config",
       icon: "recipe",
       href: `/projects/${slug}/recipe`,
       ready: true,
-    },
-    {
-      id: "run",
-      label: "Forge Run",
-      icon: "play",
-      href: `/projects/${slug}/run`,
-      ready: Boolean(project?.hasDist),
     },
     {
       id: "coverage",
@@ -61,6 +53,12 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
         <a href="/">Worlds</a>
         <Icon name="chevron-right" size={13} />
         <span class="mono">{slug}</span>
+        {#if project?.disambiguated}
+          <span class="badge">disambiguated</span>
+        {/if}
+        {#if project?.stale}
+          <span class="badge">stale</span>
+        {/if}
       </div>
       <h1>{displayTitle}</h1>
       {#if subtitle}
@@ -72,18 +70,10 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
       {#if actions}
         {@render actions()}
       {/if}
-      <button
-        type="button"
-        class="btn"
-        onclick={() => (workspace.chatOpen = !workspace.chatOpen)}
-      >
-        <Icon name="message" size={14} />
-        <span>Ask to Fix / Edit</span>
-      </button>
     </div>
   </div>
 
-  <nav class="stage-track" aria-label="World workflow stages">
+  <nav class="stage-track" aria-label="World views">
     {#each stages as stage}
       <a
         href={stage.href}
@@ -99,8 +89,6 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
   </nav>
 </header>
 
-<WorldChatDrawer {slug} />
-
 <style>
   .meridian {
     position: sticky;
@@ -113,7 +101,6 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
     flex-direction: column;
     gap: 14px;
   }
-
   .meridian-top {
     display: flex;
     align-items: flex-start;
@@ -121,50 +108,38 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
     gap: 16px;
     flex-wrap: wrap;
   }
-
   .identity {
     min-width: 0;
   }
-
   .crumb {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-size: 12px;
     color: var(--ink-muted);
     margin-bottom: 3px;
   }
-
   .crumb a {
     text-decoration: none;
     color: var(--ink-secondary);
     font-weight: 500;
   }
-
-  .crumb a:hover {
-    color: var(--accent);
-    text-decoration: underline;
-  }
-
   h1 {
     font-size: 1.35rem;
     font-weight: 700;
     line-height: 1.25;
   }
-
   .subtitle {
     margin: 2px 0 0;
     font-size: 12.5px;
     color: var(--ink-muted);
   }
-
   .meridian-actions {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
   }
-
   .stage-track {
     display: inline-flex;
     align-items: center;
@@ -174,10 +149,7 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     width: fit-content;
-    max-width: 100%;
-    overflow-x: auto;
   }
-
   .stage-link {
     display: inline-flex;
     align-items: center;
@@ -189,45 +161,21 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
     color: var(--ink-secondary);
     text-decoration: none;
     white-space: nowrap;
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
   }
-
-  .stage-link:hover {
-    color: var(--ink-primary);
-    background: rgba(24, 38, 46, 0.05);
-  }
-
   .stage-link.current {
     background: var(--rail-bg);
     color: var(--bg-surface);
   }
-
   .stage-pip {
     width: 6px;
     height: 6px;
     border-radius: 50%;
     background: var(--border-strong);
-    flex-shrink: 0;
   }
-
   .stage-pip.ready {
     background: var(--success);
   }
-
   .stage-link.current .stage-pip.ready {
     background: #56cbb2;
-  }
-
-  @media (max-width: 860px) {
-    .meridian {
-      padding: 14px 16px 12px;
-      position: static;
-    }
-
-    .stage-track {
-      width: 100%;
-    }
   }
 </style>

@@ -1,35 +1,45 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
-  AssetPackManifestSchema,
+  AssetManifestEntrySchema,
   AvatarAssetManifestSchema,
   AvatarConfigSchema,
   AvatarPackManifestSchema,
-  BoundedPredicateSchema,
   BridgeBriefSchema,
+  ChunkStrategySchema,
+  CliJsonEnvelopeSchema,
   EffectSchema,
   GameStateSchema,
   GlobalChunkSchema,
   HarnessDiagnosticSchema,
+  I18nLockSchema,
   IdentityConfigSchema,
   IdentityPoolSchema,
   LocaleChunkSchema,
   PersonaIndicesSchema,
-  PipelineEventSchema,
   PlayerInputSchema,
   PredicateSchema,
-  ProviderConfigSchema,
+  ReplayTraceSchema,
   RouteResultSchema,
+  SCHEMA_REGISTRY,
   SCHEMA_VERSION,
-  SceneSpecSchema,
+  SOURCE_SCHEMA_VERSION,
+  SceneMediaConfigSchema,
   StoryletChunkSchema,
-  WorldBibleSchema,
+  StoryletSourceSchema,
+  StudioEventSchema,
   WorldManifestSchema,
-  WorldRecipeSchema,
+  WorldSourceConfigSchema,
 } from "../src/index.ts";
 
-describe("@zerostory/schema", () => {
-  test("validates recursive PredicateSchema and rejects invalid predicates", () => {
+describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
+  test("exports expected schema versions", () => {
+    expect(SCHEMA_VERSION).toBe(3);
+    expect(SOURCE_SCHEMA_VERSION).toBe(1);
+    expect(ChunkStrategySchema.safeParse("single").success).toBe(true);
+  });
+
+  test("validates recursive PredicateSchema and EffectSchema", () => {
     const valid = {
       op: "and",
       predicates: [
@@ -39,75 +49,16 @@ describe("@zerostory/schema", () => {
           op: "or",
           predicates: [
             { op: "has_flag", flag: "signal_lit" },
-            {
-              op: "not",
-              predicate: { op: "has_item", item: "broken_compass" },
-            },
+            { op: "not", predicate: { op: "has_item", item: "broken_compass" } },
           ],
         },
         { op: "tick_between", min: 0, max: 12 },
       ],
     };
     expect(PredicateSchema.safeParse(valid).success).toBe(true);
+    expect(PredicateSchema.safeParse({ op: "and", predicates: [] }).success).toBe(false);
+    expect(PredicateSchema.safeParse({ op: "eval", code: "1+1" }).success).toBe(false);
 
-    // Missing required id on cmp
-    const missingId = { op: "cmp", target: "stat", cmp: "gt", value: 10 };
-    expect(PredicateSchema.safeParse(missingId).success).toBe(false);
-
-    // Empty predicates array in and
-    const emptyAnd = { op: "and", predicates: [] };
-    expect(PredicateSchema.safeParse(emptyAnd).success).toBe(false);
-
-    // Unknown op
-    const unknownOp = { op: "eval", code: "1+1" };
-    expect(PredicateSchema.safeParse(unknownOp).success).toBe(false);
-  });
-
-  test("BoundedPredicateSchema generates non-recursive JSON Schema with required cmp.id", () => {
-    const depth2 = {
-      op: "and",
-      predicates: [
-        {
-          op: "or",
-          predicates: [
-            { op: "has_flag", flag: "found_spring" },
-            { op: "cmp", target: "axis", id: "cautious_bold", cmp: "gt", value: 0 },
-          ],
-        },
-        { op: "not", predicate: { op: "has_item", item: "flare" } },
-      ],
-    };
-    expect(BoundedPredicateSchema.safeParse(depth2).success).toBe(true);
-
-    // Depth 3 should be rejected by BoundedPredicateSchema
-    const depth3 = {
-      op: "not",
-      predicate: {
-        op: "not",
-        predicate: {
-          op: "not",
-          predicate: { op: "has_flag", flag: "a" },
-        },
-      },
-    };
-    expect(BoundedPredicateSchema.safeParse(depth3).success).toBe(false);
-
-    const jsonSchema = z.toJSONSchema(BoundedPredicateSchema) as Record<string, unknown>;
-    const serialized = JSON.stringify(jsonSchema);
-    expect(serialized).not.toContain('"$ref":"#"');
-
-    // Verify cmp variant requires id
-    const anyOf = (jsonSchema.anyOf ?? jsonSchema.oneOf) as Array<Record<string, unknown>>;
-    expect(Array.isArray(anyOf)).toBe(true);
-    const cmpBranch = anyOf.find((branch) => {
-      const props = branch.properties as Record<string, Record<string, unknown>> | undefined;
-      return props?.op?.const === "cmp";
-    });
-    expect(cmpBranch).toBeDefined();
-    expect(cmpBranch?.required).toContain("id");
-  });
-
-  test("validates all EffectSchema variants", () => {
     const effects = [
       { op: "stat_delta", stat: "health", delta: -10 },
       { op: "axis_delta", axis: "cautious_bold", delta: 5 },
@@ -115,7 +66,7 @@ describe("@zerostory/schema", () => {
       { op: "clear_flag", flag: "wet" },
       { op: "add_item", item: "flint" },
       { op: "remove_item", item: "flare" },
-      { op: "add_milestone", milestoneKey: "milestone.first_fire" },
+      { op: "add_milestone", milestoneKey: "m.first_fire" },
       { op: "advance_phase", delta: 1 },
     ];
     for (const effect of effects) {
@@ -124,34 +75,180 @@ describe("@zerostory/schema", () => {
     expect(EffectSchema.safeParse({ op: "advance_phase", delta: 0 }).success).toBe(false);
   });
 
-  test("validates GameStateSchema", () => {
-    const state = {
-      schemaVersion: SCHEMA_VERSION,
-      worldHash: "abc123",
-      phase: 1,
-      tick: 0,
-      turn: 1,
-      stats: { health: 100, hydration: 80 },
-      axes: { cautious_bold: 0 },
-      inventory: ["knife"],
-      flags: ["awakened"],
-      visitedStorylets: { s1: 1 },
-      milestones: ["m.wake"],
-      loadedChunkIds: ["chunk-1"],
-      seed: 42,
-      rngState: 42,
+  test("validates WorldSourceConfigSchema invariants", () => {
+    const validWorld = {
+      sourceSchemaVersion: 1,
+      slug: "lighthouse-test",
+      defaultLocale: "en",
+      locales: ["en", "th"],
+      title: "Storm at the Lighthouse",
+      allowFreeText: false,
+      uiLabels: { "ui.phase_label": "Night" },
+      chunkStrategy: "by_phase",
+      ticksPerPhase: 4,
+      maxPhase: 2,
+      chunks: [{ id: "chunk_day1" }, { id: "chunk_day2", prefetchNext: false }],
+      stats: [{ id: "lantern", label: "Lantern", initial: 50, min: 0, max: 100 }],
+      axes: [{ id: "resolve", label: "Resolve", initial: 0, min: -100, max: 100 }],
+      milestones: [{ id: "first_watch", label: "First Watch" }],
+      items: [{ id: "oil_can", label: "Oil Can" }],
+      endings: [
+        {
+          id: "ending_beacon_lit",
+          title: "Beacon Lit",
+          epilogue: "The ship turns safely.",
+          category: "rescue",
+          condition: { op: "has_flag", flag: "beacon_lit" },
+          priority: 10,
+          bgTag: "lantern_room",
+        },
+      ],
+      fallbackEndingId: "ending_beacon_lit",
+      archetypes: [{ id: "keeper", title: "Steady Keeper", priority: 1 }],
+      qa: {
+        winRateBand: [0.15, 0.85],
+        maxEndingShare: 0.6,
+        i18nProfile: "generic",
+      },
+      media: SceneMediaConfigSchema.parse({}),
     };
-    expect(GameStateSchema.parse(state)).toEqual(state);
-    expect(GameStateSchema.safeParse({ ...state, phase: 0 }).success).toBe(false);
+    expect(WorldSourceConfigSchema.safeParse(validWorld).success).toBe(true);
+
+    // Reject reserved "global" chunk
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...validWorld,
+        chunks: [{ id: "global" }],
+      }).success,
+    ).toBe(false);
+
+    // Reject locales missing defaultLocale
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...validWorld,
+        locales: ["th"],
+      }).success,
+    ).toBe(false);
+
+    // Reject stat initial out of bounds
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...validWorld,
+        stats: [{ id: "lantern", label: "Lantern", initial: 150, min: 0, max: 100 }],
+      }).success,
+    ).toBe(false);
+
+    // Reject unknown fallbackEndingId
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...validWorld,
+        fallbackEndingId: "missing",
+      }).success,
+    ).toBe(false);
+
+    // Reject non-ui.* uiLabels key
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...validWorld,
+        uiLabels: { phase_label: "Night" },
+      }).success,
+    ).toBe(false);
   });
 
-  test("validates GlobalChunk, StoryletChunk, WorldManifest, and LocaleChunk", () => {
+  test("validates StoryletSourceSchema, LocaleChunkSchema, and I18nLockSchema", () => {
+    const storylet = StoryletSourceSchema.parse({
+      id: "s01_arrival",
+      bgTag: "lantern_room",
+      title: "Arrival",
+      body: "Rain hits the glass.",
+      actions: [{ id: "a1", label: "Check lamp", outcomeText: "It flickers." }],
+    });
+    expect(storylet.priority).toBe(0);
+    expect(storylet.weight).toBe(1);
+    expect(storylet.cooldownTurns).toBe(0);
+    expect(storylet.repeatable).toBe(false);
+    expect(storylet.isBeatCheckpoint).toBe(false);
+    expect(storylet.actions[0]?.timeCost).toBe(1);
+
+    expect(LocaleChunkSchema.safeParse({ "storylet.s01_arrival.title": "มาถึง" }).success).toBe(
+      true,
+    );
+    expect(
+      I18nLockSchema.safeParse({
+        version: 1,
+        locale: "th",
+        hashes: { "storylet.s01_arrival.title": "a".repeat(64) },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("validates v3 runtime WorldManifest, GlobalChunk, StoryletChunk, and AssetManifestEntry", () => {
+    const sha = "a".repeat(64);
+    expect(
+      AssetManifestEntrySchema.safeParse({
+        kind: "image",
+        path: "assets/scenes/beach_day.png",
+        format: "png",
+        width: 512,
+        height: 512,
+        bytes: 1234,
+        sha256: sha,
+        pixelated: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      AssetManifestEntrySchema.safeParse({
+        kind: "audio",
+        path: "assets/audio/rain.ogg",
+        format: "ogg",
+        bytes: 4096,
+        sha256: sha,
+        loop: true,
+      }).success,
+    ).toBe(true);
+
+    const manifest = {
+      schemaVersion: 3,
+      worldHash: "abc123def456",
+      slug: "mini-island",
+      defaultLocale: "en",
+      locales: ["en", "th"],
+      chunkStrategy: "by_day",
+      initialChunkId: "chunk-1",
+      allowFreeText: false,
+      enableProseTokens: true,
+      defaultSceneAspect: { width: 1, height: 1 },
+      chunks: {
+        "chunk-1": {
+          chunkId: "chunk-1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: ["chunk-2"],
+        },
+      },
+      assets: {
+        beach_day: {
+          kind: "image",
+          path: "assets/scenes/beach_day.svg",
+          format: "svg",
+          width: 512,
+          height: 512,
+          bytes: 256,
+          sha256: sha,
+        },
+      },
+      avatarPack: { path: "assets/avatars/pack.json" },
+      identityPool: { path: "assets/identity-pool.json" },
+    };
+    expect(WorldManifestSchema.safeParse(manifest).success).toBe(true);
+    expect(WorldManifestSchema.safeParse({ ...manifest, schemaVersion: 2 }).success).toBe(false);
+
     const storylet = {
       id: "s1",
       chunkId: "chunk-1",
-      titleKey: "s1.title",
-      bodyKey: "s1.body",
+      titleKey: "storylet.s1.title",
+      bodyKey: "storylet.s1.body",
       bgTag: "beach_day",
+      audioTag: "rain_loop",
       isBeatCheckpoint: true,
       priority: 1,
       weight: 10,
@@ -160,17 +257,20 @@ describe("@zerostory/schema", () => {
       actions: [
         {
           id: "a1",
-          labelKey: "s1.a1.label",
-          outcomeTextKey: "s1.a1.outcome",
+          labelKey: "storylet.s1.action.a1.label",
+          outcomeTextKey: "storylet.s1.action.a1.outcome",
           timeCost: 4,
           effects: [{ op: "stat_delta", stat: "health", delta: -5 }],
         },
       ],
     };
+    expect(
+      StoryletChunkSchema.safeParse({ chunkId: "chunk-1", storylets: [storylet] }).success,
+    ).toBe(true);
 
     const globalChunk = {
-      schemaVersion: SCHEMA_VERSION,
-      worldHash: "hash1",
+      schemaVersion: 3,
+      worldHash: "abc123def456",
       ticksPerPhase: 24,
       maxPhase: 7,
       stats: [{ id: "health", labelKey: "stat.health", initial: 100, min: 0, max: 100 }],
@@ -181,418 +281,77 @@ describe("@zerostory/schema", () => {
           priority: 100,
           category: "death",
           trigger: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: 0 },
-          titleKey: "end.death.title",
-          epilogueKey: "end.death.epilogue",
+          titleKey: "ending.end_death.title",
+          epilogueKey: "ending.end_death.epilogue",
           bgTag: "beach_day",
         },
       ],
       fallbackEndingId: "end_death",
-      archetypes: [
-        {
-          id: "arch_bold",
-          titleKey: "arch.bold",
-          priority: 1,
-          condition: { op: "cmp", target: "axis", id: "bold", cmp: "gte", value: 10 },
-        },
-      ],
+      archetypes: [{ id: "arch_bold", titleKey: "arch.arch_bold", priority: 1 }],
       globalStorylets: [],
-      palette: ["#0B132B", "#5BC0BE", "#F4A261"],
     };
-
-    expect(SCHEMA_VERSION).toBe(2);
     expect(GlobalChunkSchema.safeParse(globalChunk).success).toBe(true);
-    expect(
-      StoryletChunkSchema.safeParse({ chunkId: "chunk-1", storylets: [storylet] }).success,
-    ).toBe(true);
-
-    const manifest = {
-      schemaVersion: SCHEMA_VERSION,
-      worldHash: "hash1",
-      defaultLocale: "en",
-      locales: ["en", "th"],
-      chunkStrategy: "by_day",
-      initialChunkId: "chunk-1",
-      allowFreeText: false,
-      chunks: {
-        "chunk-1": {
-          chunkId: "chunk-1",
-          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
-          prefetchNext: ["chunk-2"],
-        },
-      },
-      assets: {
-        beach_day: {
-          path: "assets/beach_day.svg",
-          width: 1280,
-          height: 640,
-          format: "svg",
-        },
-      },
-    };
-    expect(WorldManifestSchema.safeParse(manifest).success).toBe(true);
-    expect(LocaleChunkSchema.safeParse({ "s1.title": "Beach" }).success).toBe(true);
   });
 
-  test("validates WorldRecipe and WorldBible", () => {
-    const recipe = WorldRecipeSchema.parse({
-      slug: "island-7-days",
-      title: "7-Day Deserted Island Survival",
-      themePrompt: "Survive 7 days on a deserted tropical island.",
-      locales: ["en", "th"],
-      chunkStrategy: "by_day",
-      ticksPerPhase: 24,
-      maxPhase: 7,
-      targetStorylets: 150,
-      targetEndings: 20,
-      stats: [{ id: "health", labelEn: "Health", initial: 100, min: 0, max: 100 }],
-      axes: [{ id: "bold", labelEn: "Boldness", initial: 0, min: -100, max: 100 }],
-      svgPalette: ["#0B132B", "#F4A261"],
-      enExemplars: ["Salt crusted on your lips."],
-      thExemplars: ["เกลือเกาะริมฝีปากของคุณ"],
+  test("validates flat Avatar schemas and locale-agnostic IdentityPoolSchema", () => {
+    const sha = "b".repeat(64);
+    const config = AvatarConfigSchema.parse({
+      generator: { kind: "dicebear", styleId: "open-peeps", seed: "keeper" },
     });
-    expect(recipe.winRateBand).toEqual({ min: 0.35, max: 0.6 });
-    expect(recipe.maxEndingShare).toBe(0.3);
-
-    // Invalid slug
-    expect(WorldRecipeSchema.safeParse({ ...recipe, slug: "Island_Invalid!" }).success).toBe(false);
-
-    const bible = {
-      stats: ["health"],
-      axes: ["bold"],
-      flags: ["fire_lit"],
-      items: ["flare"],
-      phases: [1, 2],
-      bgTags: [{ id: "beach_day", brief: "Sunny beach" }],
-      endings: [
-        {
-          id: "end_rescue",
-          priority: 1,
-          category: "rescue",
-          trigger: { op: "has_flag", flag: "fire_lit" },
-          titleKey: "end.rescue.title",
-          epilogueKey: "end.rescue.epilogue",
-          bgTag: "beach_day",
-        },
-      ],
-      archetypes: [],
-      outline: [
-        {
-          id: "s1",
-          chunkId: "day-1",
-          phase: 1,
-          bgTag: "beach_day",
-          isBeatCheckpoint: true,
-          premise: "Wake up on shore",
-          producesFlags: ["fire_lit"],
-          requiresFlags: [],
-        },
-      ],
-    };
-    expect(WorldBibleSchema.safeParse(bible).success).toBe(true);
-
-    // Archive, phaseOrder, archivePolicy, and OutlineItem.phase validation
-    const incrementalRecipe = WorldRecipeSchema.parse({
-      ...recipe,
-      stats: [
-        { id: "health", labelEn: "Health", initial: 100, min: 0, max: 100 },
-        { id: "morale", labelEn: "Morale", initial: 50, min: 0, max: 100, archived: true },
-      ],
-      archivedPhases: [2],
-      phaseOrder: [1, 4, 3],
-      archivePolicy: "suspend_branch",
-    });
-    expect(incrementalRecipe.archivedPhases).toEqual([2]);
-    expect(incrementalRecipe.phaseOrder).toEqual([1, 4, 3]);
-    expect(incrementalRecipe.archivePolicy).toBe("suspend_branch");
-    expect(incrementalRecipe.stats[1]?.archived).toBe(true);
-    expect(WorldRecipeSchema.safeParse({ ...recipe, archivePolicy: "invalid_mode" }).success).toBe(
-      false,
-    );
-    expect(
-      WorldBibleSchema.safeParse({
-        ...bible,
-        outline: [{ ...bible.outline[0], phase: 0 }],
-      }).success,
-    ).toBe(false);
-  });
-
-  test("validates Router, BridgeBrief, HarnessDiagnostic, PipelineEvent, and ProviderConfig", () => {
-    expect(PlayerInputSchema.safeParse({ kind: "button", actionId: "a1" }).success).toBe(true);
-    expect(PlayerInputSchema.safeParse({ kind: "free_text", text: "build raft" }).success).toBe(
-      true,
-    );
-    expect(
-      RouteResultSchema.safeParse({
-        kind: "deflect",
-        deflectionTextKey: "ui.free_text_disabled",
-      }).success,
-    ).toBe(true);
-
-    const brief = {
-      chunkId: "day-3",
-      targetEndingId: "end_boat",
-      missingFlag: "raft_built",
-      reason: "unreachable_ending",
-    };
-    expect(BridgeBriefSchema.safeParse(brief).success).toBe(true);
-
-    const diag = {
-      severity: "warning",
-      tier: 2,
-      code: "THIN_CHUNK",
-      chunkId: "day-3",
-      message: "Chunk has fewer than 5 storylets",
-      replayTrace: { seed: 1, strategy: "random", choiceTrace: ["a1", "a2"] },
-    };
-    expect(HarnessDiagnosticSchema.safeParse(diag).success).toBe(true);
-
-    const events = [
-      { type: "stage_start", stage: "stage1", timestamp: 1000 },
-      { type: "stage_done", stage: "stage1", durationMs: 250, timestamp: 1250 },
-      {
-        type: "llm_metrics",
-        stage: "stage2",
-        itemId: "s1",
-        tokensPerSec: 45.2,
-        promptTokens: 3200,
-        completionTokens: 450,
-      },
-      { type: "inner_gate", itemId: "s1", attempt: 1, passed: true },
-      {
-        type: "monte_carlo",
-        round: 1,
-        runs: 1000,
-        winRate: 0.45,
-        unreachableEndings: [],
-        maxEndingShare: 0.18,
-      },
-      { type: "bridge_brief", round: 1, brief },
-      { type: "diagnostic", diagnostic: diag },
-      { type: "complete", distDir: "worlds/island/dist", reportPath: "worlds/island/report.html" },
-    ];
-    for (const ev of events) {
-      expect(PipelineEventSchema.safeParse(ev).success).toBe(true);
-    }
-
-    const provider = ProviderConfigSchema.parse({
-      baseUrl: "http://127.0.0.1:8000/v1",
-      model: "qwen4-35B-A3B",
-      structuredOutputMode: "json_schema",
-    });
-    expect(provider.timeoutMs).toBe(120_000);
-  });
-
-  test("validates SceneSpecSchema and AssetPackManifestSchema", () => {
-    expect(
-      SceneSpecSchema.safeParse({
-        biome: "lighthouse",
-        timeOfDay: "dusk",
-        weather: "storm",
-        lighting: "warm",
-        motif: "lighthouse",
-        accentHex: "#F4A261",
-      }).success,
-    ).toBe(true);
+    expect(config.defaultMood).toBe("neutral");
 
     expect(
-      SceneSpecSchema.safeParse({
-        biome: "volcano",
-        timeOfDay: "dusk",
-        weather: "clear",
-        lighting: "warm",
-        motif: "none",
-      }).success,
-    ).toBe(false);
-
-    expect(
-      SceneSpecSchema.safeParse({
-        biome: "coast",
-        timeOfDay: "day",
-        weather: "clear",
-        lighting: "warm",
-        motif: "none",
-        accentHex: "not-a-hex",
-      }).success,
-    ).toBe(false);
-
-    expect(
-      AssetPackManifestSchema.safeParse({
-        schemaVersion: 1,
-        id: "pixel-coast",
-        kind: "scene",
-        format: "webp",
-        width: 640,
-        height: 320,
-        pixelated: true,
-        license: "CC0-1.0",
-        entries: {
-          beach_day: { path: "beach_day.webp" },
-        },
-      }).success,
-    ).toBe(true);
-
-    expect(
-      AssetPackManifestSchema.safeParse({
-        schemaVersion: 1,
-        id: "bad-kind",
-        kind: "avatar",
-        format: "webp",
-        width: 640,
-        height: 320,
-        license: "CC0-1.0",
-        entries: { default: { path: "a.webp" } },
-      }).success,
-    ).toBe(false);
-
-    expect(
-      AssetPackManifestSchema.safeParse({
-        schemaVersion: 1,
-        id: "bad-dims",
-        kind: "scene",
+      AvatarPackManifestSchema.safeParse({
         format: "svg",
-        width: 0,
-        height: 320,
-        license: "MIT",
-        entries: { default: { path: "a.svg" } },
+        width: 128,
+        height: 128,
+        entries: { default: { path: "default.svg" }, happy: { path: "happy.png", format: "png" } },
       }).success,
-    ).toBe(false);
-  });
+    ).toBe(true);
 
-  test("validates AvatarConfigSchema, AvatarPackManifestSchema, and AvatarAssetManifestSchema", () => {
-    const vectorConfig = AvatarConfigSchema.parse({
-      mode: "vector",
-      styleId: "open-peeps",
-    });
-    expect(vectorConfig.defaultMood).toBe("neutral");
-    expect(vectorConfig.moodRules).toEqual([]);
-
-    const packConfig = AvatarConfigSchema.parse({
-      mode: "pack",
-      packPath: "packs/hero",
-      moodRules: [
-        {
-          mood: "distressed",
-          priority: 10,
-          condition: { op: "cmp", target: "stat", id: "health", cmp: "lte", value: 25 },
+    expect(
+      AvatarAssetManifestSchema.safeParse({
+        entries: {
+          default: {
+            path: "assets/avatars/default.svg",
+            format: "svg",
+            width: 128,
+            height: 128,
+            pixelated: false,
+            bytes: 512,
+            sha256: sha,
+          },
         },
-      ],
-      ageStages: [
-        { stage: "young", minPhase: 1 },
-        { stage: "elder", minPhase: 5 },
-      ],
-    });
-    expect(packConfig.mode).toBe("pack");
-
-    // Reject unknown styleId and minPhase < 1
-    expect(AvatarConfigSchema.safeParse({ mode: "vector", styleId: "noto-avatar" }).success).toBe(
-      false,
-    );
-    expect(
-      AvatarConfigSchema.safeParse({
-        mode: "vector",
-        styleId: "notionists",
-        ageStages: [{ stage: "child", minPhase: 0 }],
-      }).success,
-    ).toBe(false);
-
-    // AvatarPackManifestSchema requires 'default' entry
-    expect(
-      AvatarPackManifestSchema.safeParse({
-        schemaVersion: 1,
-        id: "hero-pixel",
-        kind: "avatar",
-        format: "webp",
-        width: 128,
-        height: 128,
-        pixelated: true,
-        license: "CC0-1.0",
-        entries: { default: { path: "default.webp" }, happy: { path: "happy.webp" } },
       }).success,
     ).toBe(true);
-    expect(
-      AvatarPackManifestSchema.safeParse({
-        schemaVersion: 1,
-        id: "hero-missing-default",
-        kind: "avatar",
-        format: "webp",
-        width: 128,
-        height: 128,
-        license: "CC0-1.0",
-        entries: { happy: { path: "happy.webp" } },
-      }).success,
-    ).toBe(false);
 
-    // AvatarAssetManifestSchema
-    expect(
-      AvatarAssetManifestSchema.safeParse({
-        mode: "vector",
-        scriptPath: "./assets/avatar-pack.js",
-        styleId: "notionists",
-      }).success,
-    ).toBe(true);
-    expect(
-      AvatarAssetManifestSchema.safeParse({
-        mode: "pack",
-        format: "webp",
-        pixelated: true,
-        entries: { default: { path: "assets/avatars/default.webp" } },
-      }).success,
-    ).toBe(true);
-  });
-
-  test("validates Milestone 3 identity config, pool, and GameState.persona schemas", () => {
     expect(IdentityConfigSchema.parse({})).toEqual({
       weighting: "population",
       enableProseTokens: false,
     });
-    expect(
-      IdentityConfigSchema.safeParse({
-        weighting: "uniform",
-        countries: ["TH", "JP"],
-        enableProseTokens: true,
-      }).success,
-    ).toBe(true);
-    // Reject empty countries or unknown ISO-2 codes
-    expect(IdentityConfigSchema.safeParse({ countries: [] }).success).toBe(false);
-    expect(IdentityConfigSchema.safeParse({ countries: ["XX"] }).success).toBe(false);
 
-    const validPool = {
+    // Locale-agnostic: ja + th without requiring "en"
+    const pool = {
       schemaVersion: 1,
       countries: [
         {
           code: "JP",
           weight: 125,
-          labels: { en: "Japan", th: "ญี่ปุ่น" },
-          names: { en: ["Kenji Sato", "Yuki Tanaka"], th: ["เคนจิ ซาโตะ", "ยูกิ ทานากะ"] },
-          cities: { en: ["Osaka", "Tokyo"], th: ["โอซาก้า", "โตเกียว"] },
+          labels: { ja: "日本", th: "ญี่ปุ่น" },
+          names: { ja: ["健二", "由紀"], th: ["เคนจิ", "ยูกิ"] },
+          cities: { ja: ["大阪", "東京"], th: ["โอซาก้า", "โตเกียว"] },
         },
       ],
-      jobs: { en: ["Engineer", "Chef"], th: ["วิศวกร", "เชฟ"] },
+      jobs: { ja: ["技師", "料理人"], th: ["วิศวกร", "เชฟ"] },
     };
-    expect(IdentityPoolSchema.safeParse(validPool).success).toBe(true);
-
-    // Reject oversized city string (> 20 chars)
+    expect(IdentityPoolSchema.safeParse(pool).success).toBe(true);
     expect(
       IdentityPoolSchema.safeParse({
-        ...validPool,
-        countries: [
-          {
-            ...validPool.countries[0],
-            cities: { en: ["A".repeat(21), "Tokyo"], th: ["โอซาก้า", "โตเกียว"] },
-          },
-        ],
+        ...pool,
+        jobs: { ja: ["技師", "料理人"], th: ["วิศวกร"] },
       }).success,
     ).toBe(false);
 
-    // Reject mismatched locale array lengths
-    expect(
-      IdentityPoolSchema.safeParse({
-        ...validPool,
-        jobs: { en: ["Engineer", "Chef"], th: ["วิศวกร"] },
-      }).success,
-    ).toBe(false);
-
-    // PersonaIndicesSchema & GameStateSchema with optional persona
     expect(
       PersonaIndicesSchema.safeParse({
         countryIndex: 0,
@@ -601,37 +360,115 @@ describe("@zerostory/schema", () => {
         jobIndex: 1,
       }).success,
     ).toBe(true);
-    expect(
-      PersonaIndicesSchema.safeParse({
-        countryIndex: -1,
-        nameIndex: 0,
-        cityIndex: 0,
-        jobIndex: 0,
-      }).success,
-    ).toBe(false);
+  });
 
-    const baseState = {
-      schemaVersion: SCHEMA_VERSION,
-      worldHash: "abc123",
-      phase: 1,
-      tick: 0,
-      turn: 1,
-      stats: { health: 80 },
-      axes: {},
-      inventory: [],
-      flags: [],
-      visitedStorylets: {},
-      milestones: [],
-      loadedChunkIds: ["phase_1"],
-      seed: 42,
-      rngState: 42,
-    };
-    expect(GameStateSchema.safeParse(baseState).success).toBe(true);
+  test("validates events, CLI envelope, StudioEvent, Router, and GameState", () => {
+    expect(PlayerInputSchema.safeParse({ kind: "button", actionId: "a1" }).success).toBe(true);
     expect(
-      GameStateSchema.safeParse({
-        ...baseState,
-        persona: { countryIndex: 0, nameIndex: 0, cityIndex: 0, jobIndex: 0 },
+      RouteResultSchema.safeParse({ kind: "deflect", deflectionTextKey: "ui.free_text_disabled" })
+        .success,
+    ).toBe(true);
+
+    const brief = {
+      kind: "unreachable_ending",
+      targetId: "end_boat",
+      chunkId: "day-3",
+      missingPredicates: ['has_flag("raft_built")'],
+      suggestedAction: "Add an action setting raft_built in day-3.",
+    };
+    expect(BridgeBriefSchema.safeParse(brief).success).toBe(true);
+
+    const trace = {
+      seed: 1,
+      strategy: "random",
+      endingId: "end_boat",
+      choiceTrace: ["a1", "a2"],
+      turns: [
+        {
+          turn: 1,
+          phase: 1,
+          storyletId: "s1",
+          choiceId: "a1",
+          predicateChecks: [{ expr: "true", passed: true }],
+          statsAfter: { health: 90 },
+          axesAfter: {},
+        },
+      ],
+    };
+    expect(ReplayTraceSchema.safeParse(trace).success).toBe(true);
+
+    const diag = {
+      severity: "warning",
+      tier: 2,
+      code: "THIN_CHUNK",
+      file: "storylets/day-3/s1.json",
+      pointer: "/actions/0",
+      chunkId: "day-3",
+      message: "Chunk has fewer than 5 storylets",
+      hint: "Add more storylets",
+      bridgeBrief: brief,
+      replayTrace: trace,
+    };
+    expect(HarnessDiagnosticSchema.safeParse(diag).success).toBe(true);
+
+    expect(
+      CliJsonEnvelopeSchema.safeParse({
+        ok: true,
+        command: "validate",
+        cliVersion: "0.1.0",
+        sourceSchemaVersion: 1,
+        runtimeSchemaVersion: 3,
+        worldDir: "/tmp/world",
+        worldHash: "abc123def456",
+        summary: {
+          errorCount: 0,
+          warningCount: 1,
+          countsByCode: { THIN_CHUNK: 1 },
+          totalDiagnostics: 1,
+          truncated: false,
+        },
+        diagnostics: [diag],
       }).success,
     ).toBe(true);
+
+    expect(
+      StudioEventSchema.safeParse({
+        type: "source_changed",
+        slug: "lighthouse-test",
+        stale: true,
+        timestamp: 1234,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      GameStateSchema.safeParse({
+        schemaVersion: SCHEMA_VERSION,
+        worldHash: "abc123def456",
+        phase: 1,
+        tick: 0,
+        turn: 1,
+        stats: { health: 100 },
+        axes: {},
+        inventory: [],
+        flags: [],
+        visitedStorylets: {},
+        milestones: [],
+        loadedChunkIds: ["chunk-1"],
+        seed: 42,
+        rngState: 42,
+      }).success,
+    ).toBe(true);
+  });
+
+  test("generates JSON Schema for every SCHEMA_REGISTRY entry via Zod v4", () => {
+    for (const [name, schema] of Object.entries(SCHEMA_REGISTRY)) {
+      const jsonSchema = z.toJSONSchema(schema, { unrepresentable: "any" }) as Record<
+        string,
+        unknown
+      >;
+      expect(typeof jsonSchema).toBe("object");
+      expect(jsonSchema).not.toBeNull();
+      expect(name.length).toBeGreaterThan(0);
+    }
   });
 });

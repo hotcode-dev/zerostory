@@ -10,6 +10,7 @@ import {
 } from "@zerostory/engine";
 import type {
   Action,
+  BotStrategy,
   BridgeBrief,
   Ending,
   GameState,
@@ -17,6 +18,7 @@ import type {
   PersonaIndices,
   Predicate,
   ReplayTrace,
+  ReplayTurn,
   Storylet,
 } from "@zerostory/schema";
 import {
@@ -25,7 +27,7 @@ import {
   collectPredicateRefs,
 } from "./static-validator.ts";
 
-export type BotStrategy = "greedy" | "reckless" | "cautious" | "explorer" | "random";
+export type { BotStrategy };
 
 export const BOT_STRATEGIES: readonly BotStrategy[] = [
   "greedy",
@@ -37,6 +39,7 @@ export const BOT_STRATEGIES: readonly BotStrategy[] = [
 
 export interface MonteCarloOptions {
   runsPerStrategy?: number;
+  totalRuns?: number;
   maxTurns?: number;
   baseSeed?: number;
   winRateBand?: { min: number; max: number };
@@ -76,9 +79,7 @@ export interface MonteCarloReport {
 function scorePositiveStatDelta(action: Action): number {
   let sum = 0;
   for (const effect of action.effects) {
-    if (effect.op === "stat_delta" && effect.delta > 0) {
-      sum += effect.delta;
-    }
+    if (effect.op === "stat_delta" && effect.delta > 0) sum += effect.delta;
   }
   return sum;
 }
@@ -86,9 +87,7 @@ function scorePositiveStatDelta(action: Action): number {
 function scoreNegativeStatMagnitude(action: Action): number {
   let mag = 0;
   for (const effect of action.effects) {
-    if (effect.op === "stat_delta" && effect.delta < 0) {
-      mag += Math.abs(effect.delta);
-    }
+    if (effect.op === "stat_delta" && effect.delta < 0) mag += Math.abs(effect.delta);
   }
   return mag;
 }
@@ -96,13 +95,10 @@ function scoreNegativeStatMagnitude(action: Action): number {
 function scoreExplorerNovelty(action: Action, state: GameState): number {
   let score = 0;
   for (const effect of action.effects) {
-    if (effect.op === "set_flag" && !state.flags.includes(effect.flag)) {
-      score += 10;
-    } else if (effect.op === "add_item" && !state.inventory.includes(effect.item)) {
-      score += 10;
-    } else if (effect.op === "add_milestone" && !state.milestones.includes(effect.milestoneKey)) {
+    if (effect.op === "set_flag" && !state.flags.includes(effect.flag)) score += 10;
+    else if (effect.op === "add_item" && !state.inventory.includes(effect.item)) score += 10;
+    else if (effect.op === "add_milestone" && !state.milestones.includes(effect.milestoneKey))
       score += 4;
-    }
   }
   return score;
 }
@@ -114,13 +110,10 @@ function pickActionForStrategy(
   rng: SeededRNG,
 ): Action {
   if (actions.length === 1 || strategy === "random") {
-    const idx = rng.nextInt(actions.length);
-    return actions[idx] as Action;
+    return actions[rng.nextInt(actions.length)] as Action;
   }
-
   let bestScore = Number.NEGATIVE_INFINITY;
   let tied: Action[] = [];
-
   for (const action of actions) {
     let score = 0;
     switch (strategy) {
@@ -144,29 +137,26 @@ function pickActionForStrategy(
       tied.push(action);
     }
   }
-
-  const pickIdx = rng.nextInt(tied.length);
-  return tied[pickIdx] as Action;
+  return tied[rng.nextInt(tied.length)] as Action;
 }
 
-function extractFirstMissingCondition(
+function extractMissingPredicates(
   predicate: Predicate,
   producerMap?: ProducerConsumerMap,
-): { missingFlag?: string; missingItem?: string } {
+): string[] {
   const refs = collectPredicateRefs(predicate);
+  const missing: string[] = [];
   for (const flag of refs.flags) {
     if (!producerMap || (producerMap.flags[flag]?.producers.length ?? 0) === 0) {
-      return { missingFlag: flag };
+      missing.push(`has_flag("${flag}")`);
     }
   }
   for (const item of refs.items) {
     if (!producerMap || (producerMap.items[item]?.producers.length ?? 0) === 0) {
-      return { missingItem: item };
+      missing.push(`has_item("${item}")`);
     }
   }
-  if (refs.flags[0]) return { missingFlag: refs.flags[0] };
-  if (refs.items[0]) return { missingItem: refs.items[0] };
-  return {};
+  return missing;
 }
 
 export interface ReplayedTurn {
@@ -193,7 +183,9 @@ export function replayChoiceTrace(
 ): ReplayedTraceResult {
   const { manifest, globalChunk, chunks, identityPool } = bundle;
   const initialState = createInitialState(globalChunk, manifest, trace.seed);
-  const personaIndices = identityPool ? rollPersonaIndices(trace.seed, identityPool) : undefined;
+  const personaIndices = identityPool
+    ? rollPersonaIndices(trace.seed, identityPool, manifest.defaultLocale)
+    : undefined;
 
   const storyletById = new Map<string, Storylet>();
   for (const s of globalChunk.globalStorylets) storyletById.set(s.id, s);
@@ -236,12 +228,115 @@ export function replayChoiceTrace(
     ending = evaluateEnding(state, globalChunk);
   }
 
+  return { initialState, finalState: state, turns, ending, personaIndices };
+}
+
+export interface ReplayRunOptions {
+  seed: number;
+  strategy?: BotStrategy;
+  choices?: string[];
+  maxTurns?: number;
+}
+
+export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): ReplayTrace {
+  const { manifest, globalChunk, chunks } = bundle;
+  const strategy: BotStrategy = options.strategy ?? "random";
+  const maxTurns = options.maxTurns ?? 100;
+  const botRng = new SeededRNG(options.seed ^ 0x9e3779b9);
+
+  const hydrate = (st: GameState): string[] => {
+    const set = new Set<string>(st.loadedChunkIds);
+    set.add(manifest.initialChunkId);
+    for (const entry of Object.values(manifest.chunks)) {
+      if (evaluatePredicate(entry.loadTrigger, st)) set.add(entry.chunkId);
+    }
+    return [...set];
+  };
+
+  const collectLoadedStorylets = (loadedIds: ReadonlyArray<string>): Storylet[] => {
+    const all: Storylet[] = [...globalChunk.globalStorylets];
+    for (const id of loadedIds) {
+      const ch = chunks[id];
+      if (ch) all.push(...ch.storylets);
+    }
+    return all;
+  };
+
+  let state = createInitialState(globalChunk, manifest, options.seed);
+  state = { ...state, loadedChunkIds: hydrate(state) };
+  let finishedEnding = evaluateEnding(state, globalChunk);
+  const choiceTrace: string[] = [];
+  const turns: ReplayTurn[] = [];
+  let choiceIdx = 0;
+
+  for (let turnCount = 0; !finishedEnding && turnCount < maxTurns; turnCount++) {
+    const engineRng = SeededRNG.fromState(state.rngState);
+    const match = selectNextStorylet(
+      state,
+      collectLoadedStorylets(state.loadedChunkIds),
+      engineRng,
+    );
+    state = { ...state, rngState: match.nextRngState };
+    if (!match.storylet) {
+      finishedEnding = getFallbackEnding(globalChunk);
+      break;
+    }
+
+    const storylet = match.storylet;
+    const eligibleActions = storylet.actions.filter(
+      (a) => a.condition === undefined || evaluatePredicate(a.condition, state),
+    );
+    if (eligibleActions.length === 0) {
+      finishedEnding = getFallbackEnding(globalChunk);
+      break;
+    }
+
+    let chosen: Action | undefined;
+    if (options.choices && choiceIdx < options.choices.length) {
+      const requestedId = options.choices[choiceIdx++];
+      chosen = eligibleActions.find((a) => a.id === requestedId);
+      if (!chosen) {
+        throw new Error(
+          `Invalid or unavailable choice "${requestedId}" for storylet "${storylet.id}" at turn ${state.turn}.`,
+        );
+      }
+    } else {
+      chosen = pickActionForStrategy(strategy, eligibleActions, state, botRng);
+    }
+
+    const predicateChecks = storylet.actions.map((a) => ({
+      expr: a.condition ? JSON.stringify(a.condition) : "true",
+      passed: a.condition === undefined || evaluatePredicate(a.condition, state),
+    }));
+
+    const { nextState } = applyEffects(
+      state,
+      chosen.effects,
+      chosen.timeCost,
+      globalChunk,
+      storylet.id,
+    );
+    choiceTrace.push(`${storylet.id}:${chosen.id}`);
+    turns.push({
+      turn: state.turn,
+      phase: state.phase,
+      storyletId: storylet.id,
+      choiceId: chosen.id,
+      predicateChecks,
+      statsAfter: { ...nextState.stats },
+      axesAfter: { ...nextState.axes },
+    });
+
+    finishedEnding = evaluateEnding(nextState, globalChunk);
+    state = finishedEnding ? nextState : { ...nextState, loadedChunkIds: hydrate(nextState) };
+  }
+
   return {
-    initialState,
-    finalState: state,
+    seed: options.seed,
+    strategy,
+    endingId: finishedEnding?.id,
+    choiceTrace,
     turns,
-    ending,
-    personaIndices,
   };
 }
 
@@ -249,15 +344,18 @@ export function runMonteCarlo(
   bundle: WorldBundleData,
   options: MonteCarloOptions = {},
 ): MonteCarloReport {
-  const runsPerStrategy = options.runsPerStrategy ?? 200;
+  const runsPerStrategy =
+    options.runsPerStrategy ??
+    (options.totalRuns !== undefined
+      ? Math.max(1, Math.ceil(options.totalRuns / BOT_STRATEGIES.length))
+      : 50);
   const maxTurns = options.maxTurns ?? 100;
   const baseSeed = options.baseSeed ?? 1000;
-  const winRateBand = options.winRateBand ?? { min: 0.35, max: 0.6 };
+  const winRateBand = options.winRateBand;
   const maxEndingShareCap = options.maxEndingShare ?? 0.3;
   const minStoryletsPerChunk = options.minStoryletsPerChunk ?? 5;
 
   const { manifest, globalChunk, chunks } = bundle;
-
   const endingCoverage: Record<string, EndingCoverage> = {};
   for (const ending of globalChunk.endings) {
     endingCoverage[ending.id] = {
@@ -287,8 +385,8 @@ export function runMonteCarlo(
 
   for (let sIdx = 0; sIdx < BOT_STRATEGIES.length; sIdx++) {
     const strategy = BOT_STRATEGIES[sIdx] as BotStrategy;
-
     for (let r = 0; r < runsPerStrategy; r++) {
+      if (options.totalRuns !== undefined && totalRuns >= options.totalRuns) break;
       totalRuns++;
       const seed = baseSeed + sIdx * 100_000 + r;
       let state = createInitialState(globalChunk, manifest, seed);
@@ -297,14 +395,11 @@ export function runMonteCarlo(
       const visitedInRun = new Set<string>();
       let finishedEnding = evaluateEnding(state, globalChunk);
 
-      // Hydrate initial chunks matching loadTrigger
       const hydrate = (st: GameState): string[] => {
         const set = new Set<string>(st.loadedChunkIds);
         set.add(manifest.initialChunkId);
         for (const entry of Object.values(manifest.chunks)) {
-          if (evaluatePredicate(entry.loadTrigger, st)) {
-            set.add(entry.chunkId);
-          }
+          if (evaluatePredicate(entry.loadTrigger, st)) set.add(entry.chunkId);
         }
         return [...set];
       };
@@ -313,9 +408,7 @@ export function runMonteCarlo(
         const all: Storylet[] = [...globalChunk.globalStorylets];
         for (const id of loadedIds) {
           const ch = chunks[id];
-          if (ch) {
-            for (const s of ch.storylets) all.push(s);
-          }
+          if (ch) all.push(...ch.storylets);
         }
         return all;
       };
@@ -331,20 +424,15 @@ export function runMonteCarlo(
           engineRng,
         );
         state = { ...state, rngState: match.nextRngState };
-
         if (!match.storylet) {
           finishedEnding = getFallbackEnding(globalChunk);
           break;
         }
-
         const storylet = match.storylet;
         storyletVisits[storylet.id] = (storyletVisits[storylet.id] ?? 0) + 1;
         totalSteps++;
-        if (visitedInRun.has(storylet.id)) {
-          repeatedSteps++;
-        } else {
-          visitedInRun.add(storylet.id);
-        }
+        if (visitedInRun.has(storylet.id)) repeatedSteps++;
+        else visitedInRun.add(storylet.id);
 
         const eligibleActions = storylet.actions.filter(
           (a) => a.condition === undefined || evaluatePredicate(a.condition, state),
@@ -353,7 +441,6 @@ export function runMonteCarlo(
           finishedEnding = getFallbackEnding(globalChunk);
           break;
         }
-
         const action = pickActionForStrategy(strategy, eligibleActions, state, botRng);
         choiceTrace.push(`${storylet.id}:${action.id}`);
 
@@ -365,18 +452,15 @@ export function runMonteCarlo(
           storylet.id,
         );
         turnsTaken++;
-
         finishedEnding = evaluateEnding(nextState, globalChunk);
         if (finishedEnding) {
           state = nextState;
           break;
         }
-
         state = { ...nextState, loadedChunkIds: hydrate(nextState) };
       }
 
       totalTurns += turnsTaken;
-
       if (!finishedEnding) {
         softLockCount++;
         const trace: ReplayTrace = { seed, strategy, choiceTrace };
@@ -400,7 +484,7 @@ export function runMonteCarlo(
         if (cov) {
           cov.hits++;
           if (!cov.sampleTrace) {
-            cov.sampleTrace = { seed, strategy, choiceTrace };
+            cov.sampleTrace = { seed, strategy, endingId: finishedEnding.id, choiceTrace };
             if (sampleTraces.length < 15) sampleTraces.push(cov.sampleTrace);
           }
         }
@@ -419,24 +503,33 @@ export function runMonteCarlo(
     const cov = endingCoverage[ending.id];
     if (!cov) continue;
     cov.share = totalRuns > 0 ? cov.hits / totalRuns : 0;
-    if (cov.share > maxObservedEndingShare) {
-      maxObservedEndingShare = cov.share;
-    }
+    if (cov.share > maxObservedEndingShare) maxObservedEndingShare = cov.share;
 
     if (cov.hits === 0 && !ending.secret) {
       unreachableNonSecretEndings.push(ending.id);
-      const missing = extractFirstMissingCondition(ending.trigger, options.producerConsumerMap);
-      bridgeBriefs.push({
+      const missingPredicates = extractMissingPredicates(
+        ending.trigger,
+        options.producerConsumerMap,
+      );
+      const brief: BridgeBrief = {
+        kind: "unreachable_ending",
+        targetId: ending.id,
         chunkId: lastChunkId,
-        targetEndingId: ending.id,
-        ...missing,
-        reason: "unreachable_ending",
-      });
+        missingPredicates,
+        suggestedAction:
+          missingPredicates.length > 0
+            ? `Add actions producing ${missingPredicates.join(", ")} to unlock "${ending.id}".`
+            : `Adjust trigger or pacing for ending "${ending.id}".`,
+      };
+      bridgeBriefs.push(brief);
       diagnostics.push({
         severity: "error",
-        tier: 2,
+        tier: 3,
         code: "UNREACHABLE_ENDING",
+        entityId: ending.id,
+        chunkId: lastChunkId,
         message: `Non-secret ending "${ending.id}" had 0 hits across ${totalRuns} Monte Carlo runs.`,
+        bridgeBrief: brief,
       });
     }
 
@@ -446,23 +539,26 @@ export function runMonteCarlo(
         severity: "warning",
         tier: 3,
         code: "ENDING_SHARE_EXCEEDED",
+        entityId: ending.id,
         message: `Ending "${ending.id}" reached ${(cov.share * 100).toFixed(1)}% share (cap ${(maxEndingShareCap * 100).toFixed(0)}%).`,
       });
     }
   }
 
-  // Flag thin chunks for bridge injection
   for (const [chunkId, chunk] of Object.entries(chunks)) {
     if (chunk.storylets.length < minStoryletsPerChunk) {
       bridgeBriefs.push({
+        kind: "dead_end",
+        targetId: chunkId,
         chunkId,
-        reason: "thin_chunk",
+        missingPredicates: [],
+        suggestedAction: `Add more storylets to chunk "${chunkId}" (currently ${chunk.storylets.length}, minimum ${minStoryletsPerChunk}).`,
       });
     }
   }
 
   const winRate = totalRuns > 0 ? winCount / totalRuns : 0;
-  if (winRate < winRateBand.min || winRate > winRateBand.max) {
+  if (winRateBand && (winRate < winRateBand.min || winRate > winRateBand.max)) {
     diagnostics.push({
       severity: "warning",
       tier: 3,
@@ -471,16 +567,11 @@ export function runMonteCarlo(
     });
   }
 
-  // Aggregate per-chunk visits and emit reachability / early-death-spiral warnings
   const chunkVisits: Record<string, number> = {};
-  for (const chunkId of Object.keys(manifest.chunks)) {
-    chunkVisits[chunkId] = 0;
-  }
+  for (const chunkId of Object.keys(manifest.chunks)) chunkVisits[chunkId] = 0;
   for (const [chunkId, chunk] of Object.entries(chunks)) {
     let visits = 0;
-    for (const s of chunk.storylets) {
-      visits += storyletVisits[s.id] ?? 0;
-    }
+    for (const s of chunk.storylets) visits += storyletVisits[s.id] ?? 0;
     chunkVisits[chunkId] = visits;
   }
   for (const [chunkId, visits] of Object.entries(chunkVisits)) {

@@ -1,118 +1,117 @@
-import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { StudioEventHub } from "./events.ts";
 import {
   type StudioContext,
+  generateLaunchSecret,
+  handlePreviewHostRequest,
   handleStudioRequest,
-  isAuthenticatedRequest,
-  parseAllowedOrigins,
 } from "./routes.ts";
-import { RunEventHub, type WsClientData } from "./ws.ts";
 
 export interface StartStudioOptions {
-  hostname?: string;
-  port?: number;
-  allowedOrigins?: string[];
   rootDir?: string;
+  port?: number;
+  previewPort?: number;
   uiBuildDir?: string;
   shellDir?: string;
-  avatarsDir?: string;
   launchSecret?: string;
-  skipPlaywrightDefault?: boolean;
-  monteCarloRunsPerStrategy?: number;
+  noOpen?: boolean;
 }
 
 export interface StudioServerHandle {
   url: string;
   authUrl: string;
+  previewOrigin: string;
   port: number;
-  hostname: string;
+  previewPort: number;
   launchSecret: string;
   stop(): void;
 }
 
-export function startStudioServer(options: StartStudioOptions = {}): StudioServerHandle {
-  const hostname = options.hostname?.trim() || "127.0.0.1";
-  const allowedOrigins = (options.allowedOrigins ?? []).flatMap((entry) =>
-    parseAllowedOrigins(entry),
-  );
+function joinUiBuildDir(): string {
+  const compiledCandidate = resolve(import.meta.dir, "../../ui/build");
+  if (existsSync(compiledCandidate)) return compiledCandidate;
+  return resolve(import.meta.dir, "../ui/build");
+}
+
+export async function startStudioServer(
+  options: StartStudioOptions = {},
+): Promise<StudioServerHandle> {
+  const studioHost = "127.0.0.1";
+  const previewHost = "localhost";
   const rootDir = resolve(options.rootDir ?? process.cwd());
   const uiBuildDir = resolve(options.uiBuildDir ?? joinUiBuildDir());
-  const shellDir = resolve(options.shellDir ?? resolve(rootDir, "apps/web/dist-shell"));
-  const avatarsDir = resolve(options.avatarsDir ?? resolve(rootDir, "apps/web/dist-avatars"));
-  const launchSecret = options.launchSecret ?? randomBytes(24).toString("hex");
-  const hub = new RunEventHub();
+  const shellDir = options.shellDir
+    ? resolve(options.shellDir)
+    : existsSync(resolve(rootDir, "apps/web/dist-shell"))
+      ? resolve(rootDir, "apps/web/dist-shell")
+      : undefined;
+  const launchSecret = options.launchSecret ?? generateLaunchSecret();
+  const hub = new StudioEventHub();
+  const activeWorldOps = new Set<string>();
 
   const ctx: StudioContext = {
     rootDir,
     uiBuildDir,
     shellDir,
-    avatarsDir,
     launchSecret,
-    allowedOrigins,
+    studioHost,
+    previewHost,
+    studioPort: 0,
+    previewPort: 0,
     hub,
-    skipPlaywrightDefault: options.skipPlaywrightDefault,
-    monteCarloRunsPerStrategy: options.monteCarloRunsPerStrategy,
-    activeRun: null,
+    activeWorldOps,
   };
 
-  const server = Bun.serve<WsClientData>({
-    hostname,
-    port: options.port ?? 4173,
-    idleTimeout: 255,
-    fetch(req, srv) {
-      const url = new URL(req.url);
-      if (url.pathname === "/ws/runs") {
-        if (!isAuthenticatedRequest(req, launchSecret, allowedOrigins)) {
-          return new Response("Unauthorized", { status: 401 });
-        }
-        const upgraded = srv.upgrade(req, { data: { authenticated: true } });
-        if (upgraded) return undefined;
-        return new Response("WebSocket upgrade failed", { status: 400 });
-      }
-      return handleStudioRequest(req, ctx);
-    },
-    websocket: {
-      open(ws) {
-        hub.addClient(ws);
-      },
-      message() {
-        // Read-only event stream
-      },
-      close(ws) {
-        hub.removeClient(ws);
-      },
+  // Cookie-free preview & report listener on localhost (distinct RFC 6265 cookie domain from 127.0.0.1)
+  const previewServer = Bun.serve({
+    hostname: previewHost,
+    port: options.previewPort ?? 0,
+    fetch(req) {
+      return handlePreviewHostRequest(req, ctx);
     },
   });
+  ctx.previewPort = previewServer.port ?? 0;
 
-  const boundPort = server.port ?? 0;
-  const boundHost = server.hostname ?? "127.0.0.1";
-  const baseUrl = `http://${boundHost}:${boundPort}`;
+  const studioServer = Bun.serve({
+    hostname: studioHost,
+    port: options.port ?? 4173,
+    idleTimeout: 255,
+    fetch(req) {
+      return handleStudioRequest(req, ctx);
+    },
+  });
+  ctx.studioPort = studioServer.port ?? 0;
+
+  const url = `http://${studioHost}:${ctx.studioPort}`;
+  const authUrl = `${url}/auth?token=${launchSecret}`;
+  const previewOrigin = `http://${previewHost}:${ctx.previewPort}`;
+
+  if (import.meta.main) {
+    console.log(`ZeroStory Studio running at ${url}`);
+    console.log(`Cookie-free preview host at ${previewOrigin}`);
+    console.log(`Open this launch URL to authenticate:\n  ${authUrl}`);
+    console.log(
+      "Note: If your browser cookie is cleared or lost, restart Studio to generate a new launchSecret.",
+    );
+  }
+
   return {
-    url: baseUrl,
-    authUrl: `${baseUrl}/auth?token=${launchSecret}`,
-    port: boundPort,
-    hostname: boundHost,
+    url,
+    authUrl,
+    previewOrigin,
+    port: ctx.studioPort,
+    previewPort: ctx.previewPort,
     launchSecret,
-    stop: () => server.stop(true),
+    stop() {
+      hub.closeAll();
+      studioServer.stop(true);
+      previewServer.stop(true);
+    },
   };
-}
-
-function joinUiBuildDir(): string {
-  return resolve(import.meta.dir, "../ui/build");
 }
 
 if (import.meta.main) {
-  const hostname = process.env.ZEROSTORY_STUDIO_HOST?.trim() || "127.0.0.1";
   const port = Number.parseInt(process.env.ZEROSTORY_STUDIO_PORT ?? "4173", 10);
-  const allowedOrigins = parseAllowedOrigins(process.env.ZEROSTORY_STUDIO_ALLOW_ORIGIN);
-  const handle = startStudioServer({
-    hostname,
-    port: Number.isFinite(port) ? port : 4173,
-    allowedOrigins,
-  });
-  console.log(`ZeroStory Studio running at ${handle.url}`);
-  console.log(`Open this launch URL to authenticate:\n  ${handle.authUrl}`);
-  for (const origin of allowedOrigins) {
-    console.log(`Allowed origin launch URL:\n  ${origin}/auth?token=${handle.launchSecret}`);
-  }
+  void startStudioServer({ port: Number.isFinite(port) ? port : 4173 });
 }

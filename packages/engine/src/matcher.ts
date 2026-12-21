@@ -35,7 +35,7 @@ export function evaluateArchetype(
 ): ArchetypeRule | null {
   const sorted = [...globalChunk.archetypes].sort((a, b) => a.priority - b.priority);
   for (const rule of sorted) {
-    if (evaluatePredicate(rule.condition, state)) {
+    if (rule.condition === undefined || evaluatePredicate(rule.condition, state)) {
       return rule;
     }
   }

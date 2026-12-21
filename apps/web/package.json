@@ -3,14 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "smoke": "bun test tests/smoke.test.ts"
+  },
   "dependencies": {
-    "@dicebear/core": "^9.2.2",
-    "@dicebear/notionists": "^9.2.2",
-    "@dicebear/open-peeps": "^9.2.2",
     "@zerostory/engine": "workspace:*",
     "@zerostory/schema": "workspace:*"
   },
   "devDependencies": {
+    "@zerostory/compiler": "workspace:*",
     "playwright": "^1.51.0"
   }
 }

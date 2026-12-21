@@ -1,0 +1,35 @@
+{
+  "id": "s07_oil_leak",
+  "bgTag": "generator_room",
+  "isBeatCheckpoint": true,
+  "priority": 10,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Split Copper Line",
+  "body": "A dark sheen spreads beside the secondary tank. The feed valve vibrates loose beneath relentless surge hammering the granite foundation.",
+  "actions": [
+    {
+      "id": "crimp_with_rag",
+      "label": "Clamp the copper pipe",
+      "outcomeText": "Fuel stops pooling, and the main gauge climbs off the warning pin.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": 14 },
+        { "op": "stat_delta", "stat": "sanity", "delta": -10 },
+        { "op": "add_milestone", "milestoneKey": "m.storm_held" }
+      ]
+    },
+    {
+      "id": "switch_gravity_tank",
+      "label": "Vent fumes and swap tank",
+      "outcomeText": "Your head clears in the draft, though the backup reserve runs thinner.",
+      "timeCost": 1,
+      "effects": [
+        { "op": "stat_delta", "stat": "lantern", "delta": -25 },
+        { "op": "stat_delta", "stat": "sanity", "delta": 8 },
+        { "op": "add_milestone", "milestoneKey": "m.storm_held" }
+      ]
+    }
+  ]
+}

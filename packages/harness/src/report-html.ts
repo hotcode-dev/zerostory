@@ -10,12 +10,59 @@ export interface CoverageReportInput {
   diagnostics: HarnessDiagnostic[];
 }
 
+export interface CoverageReportData {
+  worldTitle: string;
+  totalRuns: number;
+  winRate: number;
+  maxEndingShare: number;
+  softLockCount: number;
+  avgTurns: number;
+  repetitionRate: number;
+  chunkVisits: Record<string, number>;
+  storyletVisits: Record<string, number>;
+  endingCoverage: MonteCarloReport["endingCoverage"];
+  producerConsumerMap: ProducerConsumerMap;
+  diagnostics: HarnessDiagnostic[];
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function heatBucket(visits: number, maxVisits: number): string {
+  if (visits === 0) return "heat-0";
+  const ratio = visits / Math.max(1, maxVisits);
+  if (ratio < 0.25) return "heat-1";
+  if (ratio < 0.5) return "heat-2";
+  if (ratio < 0.75) return "heat-3";
+  return "heat-4";
+}
+
+function widthBucket(pct: number): string {
+  const rounded = Math.max(0, Math.min(100, Math.round(pct / 5) * 5));
+  return `w-${rounded}`;
+}
+
+export function buildCoverageReportData(input: CoverageReportInput): CoverageReportData {
+  const { worldTitle, monteCarlo, producerConsumerMap, diagnostics } = input;
+  return {
+    worldTitle,
+    totalRuns: monteCarlo.totalRuns,
+    winRate: monteCarlo.winRate,
+    maxEndingShare: monteCarlo.maxEndingShare,
+    softLockCount: monteCarlo.softLockCount,
+    avgTurns: monteCarlo.avgTurns,
+    repetitionRate: monteCarlo.repetitionRate,
+    chunkVisits: { ...monteCarlo.chunkVisits },
+    storyletVisits: { ...monteCarlo.storyletVisits },
+    endingCoverage: { ...monteCarlo.endingCoverage },
+    producerConsumerMap,
+    diagnostics: [...diagnostics],
+  };
 }
 
 export function generateCoverageReportHtml(input: CoverageReportInput): string {
@@ -27,13 +74,9 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
       const cells = chunk.storylets
         .map((s) => {
           const visits = monteCarlo.storyletVisits[s.id] ?? 0;
-          const intensity = Math.min(1, visits / maxVisits);
-          const bg =
-            visits === 0
-              ? "rgba(231,111,81,0.28)"
-              : `rgba(91,192,190,${(0.18 + intensity * 0.65).toFixed(2)})`;
+          const cls = heatBucket(visits, maxVisits);
           const badge = s.isBeatCheckpoint ? '<span class="beat">BEAT</span>' : "";
-          return `<button type="button" class="cell" data-inspect-id="${escapeHtml(s.id)}" style="background:${bg}">
+          return `<button type="button" class="cell ${cls}" data-inspect-id="${escapeHtml(s.id)}">
             <div class="cell-head"><strong>${escapeHtml(s.id)}</strong>${badge}</div>
             <div class="cell-meta">${visits} visits • ${escapeHtml(s.bgTag)}</div>
           </button>`;
@@ -53,11 +96,12 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
       const hits = cov?.hits ?? 0;
       const pct = ((cov?.share ?? 0) * 100).toFixed(1);
       const status = hits === 0 ? (e.secret ? "secret (0)" : "UNREACHABLE") : `${hits} (${pct}%)`;
+      const wCls = widthBucket(Number(pct));
       return `<tr class="ending-row" data-inspect-id="ending:${escapeHtml(e.id)}">
         <td><strong>${escapeHtml(e.id)}</strong></td>
         <td>${escapeHtml(e.category)}${e.secret ? " • secret" : ""}</td>
         <td>${status}</td>
-        <td><div class="bar"><div class="bar-fill" style="width:${Math.min(100, Number(pct))}%"></div></div></td>
+        <td><div class="bar"><div class="bar-fill ${wCls}"></div></div></td>
       </tr>`;
     })
     .join("");
@@ -81,6 +125,11 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
     ),
   }).replace(/</g, "\\u003c");
 
+  const widthClasses = Array.from(
+    { length: 21 },
+    (_, i) => `.w-${i * 5} { width: ${i * 5}%; }`,
+  ).join("\n  ");
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -99,6 +148,11 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
   .chunk-block { margin-bottom:18px; }
   .matrix-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
   .cell { text-align:left; border:1px solid rgba(255,255,255,0.14); border-radius:8px; padding:10px; color:#f8fafc; cursor:pointer; font:inherit; }
+  .heat-0 { background: rgba(231,111,81,0.28); }
+  .heat-1 { background: rgba(91,192,190,0.22); }
+  .heat-2 { background: rgba(91,192,190,0.42); }
+  .heat-3 { background: rgba(91,192,190,0.62); }
+  .heat-4 { background: rgba(91,192,190,0.82); }
   .cell:hover { border-color:#f4a261; }
   .cell-head { display:flex; justify-content:space-between; gap:6px; align-items:center; font-size:0.86rem; }
   .cell-meta { font-size:0.75rem; color:#e2e8f0; margin-top:4px; }
@@ -110,6 +164,7 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
   .ending-row:hover { background:rgba(255,255,255,0.05); }
   .bar { width:120px; height:8px; background:rgba(255,255,255,0.12); border-radius:99px; overflow:hidden; }
   .bar-fill { height:100%; background:#5bc0be; }
+  ${widthClasses}
   .inspector { position:sticky; top:16px; background:#1c2541; border:1px solid rgba(255,255,255,0.14); border-radius:12px; padding:16px; }
   .diag-error { color:#ffb4a2; }
   .diag-warning { color:#e9c46a; }

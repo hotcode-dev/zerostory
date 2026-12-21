@@ -12,7 +12,7 @@ const pathname = $derived(page.url.pathname);
 const activeSlug = $derived(page.params.slug ?? "");
 
 onMount(() => {
-  void workspace.refreshAll();
+  void workspace.refreshProjects();
 });
 
 function closeDrawer(): void {
@@ -55,12 +55,7 @@ function closeDrawer(): void {
     <div class="rail-scroll">
       <nav class="rail-section" aria-label="Primary">
         <div class="rail-heading">Workspace</div>
-        <a
-          href="/"
-          class="rail-item"
-          class:active={pathname === "/"}
-          onclick={closeDrawer}
-        >
+        <a href="/" class="rail-item" class:active={pathname === "/"} onclick={closeDrawer}>
           <span class="rail-item-left">
             <Icon name="worlds" size={16} />
             <span>Worlds</span>
@@ -69,26 +64,15 @@ function closeDrawer(): void {
             <span class="rail-count tabular">{workspace.projects.length}</span>
           {/if}
         </a>
-        <a
-          href="/settings"
-          class="rail-item"
-          class:active={pathname === "/settings"}
-          onclick={closeDrawer}
-        >
-          <span class="rail-item-left">
-            <Icon name="settings" size={16} />
-            <span>Provider Settings</span>
-          </span>
-        </a>
       </nav>
 
       <nav class="rail-section" aria-label="Worlds">
-        <div class="rail-heading">Worlds</div>
+        <div class="rail-heading">Discovered Worlds</div>
         {#if workspace.loadingProjects && workspace.projects.length === 0}
           <div class="rail-skeleton"></div>
           <div class="rail-skeleton short"></div>
         {:else if workspace.projects.length === 0}
-          <p class="rail-empty">No worlds yet</p>
+          <p class="rail-empty">No worlds discovered</p>
         {:else}
           {#each workspace.projects as project}
             <a
@@ -100,8 +84,9 @@ function closeDrawer(): void {
               <span class="rail-world-name" title={project.title}>{project.title}</span>
               <span
                 class="rail-pip"
-                class:built={project.hasDist}
-                title={project.hasDist ? "Built" : "Not built yet"}
+                class:built={project.hasDist && !project.stale}
+                class:stale={project.hasDist && project.stale}
+                title={project.hasDist ? (project.stale ? "Stale build" : "Fresh build") : "Unbuilt"}
               ></span>
             </a>
           {/each}
@@ -110,19 +95,10 @@ function closeDrawer(): void {
     </div>
 
     <div class="rail-footer">
-      <a href="/settings" class="provider-card" onclick={closeDrawer}>
-        <div class="provider-row">
-          <span class="provider-dot" class:ok={workspace.loadedSettings}></span>
-          <span class="provider-model mono">
-            {workspace.providerModel || "Configure LLM"}
-          </span>
-        </div>
-        <div class="provider-meta mono">
-          {workspace.providerBaseUrl
-            ? workspace.providerBaseUrl.replace(/^https?:\/\//, "")
-            : "Local / OpenAI-compatible"}
-        </div>
-      </a>
+      <div class="mode-card">
+        <div class="mode-title">Local Deterministic Mode</div>
+        <div class="mode-meta mono">CLI + Git files</div>
+      </div>
     </div>
   </aside>
 
@@ -138,15 +114,10 @@ function closeDrawer(): void {
     grid-template-columns: 248px minmax(0, 1fr);
     background: var(--bg-ground);
   }
-
-  .mobile-bar {
-    display: none;
-  }
-
+  .mobile-bar,
   .drawer-backdrop {
     display: none;
   }
-
   .rail {
     position: sticky;
     top: 0;
@@ -158,12 +129,10 @@ function closeDrawer(): void {
     flex-direction: column;
     overflow: hidden;
   }
-
   .rail-brand {
     padding: 18px 18px 16px;
     border-bottom: 1px solid var(--rail-border);
   }
-
   .brand-link,
   .mobile-brand {
     display: inline-flex;
@@ -176,12 +145,9 @@ function closeDrawer(): void {
     letter-spacing: 0.05em;
     text-transform: uppercase;
   }
-
   .brand-slash {
     color: #e06c42;
-    font-weight: 800;
   }
-
   .rail-scroll {
     flex: 1;
     overflow-y: auto;
@@ -190,13 +156,11 @@ function closeDrawer(): void {
     flex-direction: column;
     gap: 20px;
   }
-
   .rail-section {
     display: flex;
     flex-direction: column;
     gap: 3px;
   }
-
   .rail-heading {
     font-size: 11px;
     font-weight: 600;
@@ -205,7 +169,6 @@ function closeDrawer(): void {
     color: var(--rail-muted);
     padding: 4px 10px 6px;
   }
-
   .rail-item {
     display: flex;
     align-items: center;
@@ -217,29 +180,22 @@ function closeDrawer(): void {
     text-decoration: none;
     font-size: 13.5px;
     font-weight: 500;
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
   }
-
   .rail-item:hover {
     background: var(--rail-bg-hover);
-    color: #ffffff;
+    color: #fff;
   }
-
   .rail-item.active {
     background: var(--rail-bg-active);
-    color: #ffffff;
+    color: #fff;
     font-weight: 600;
   }
-
   .rail-item-left {
     display: inline-flex;
     align-items: center;
     gap: 9px;
     min-width: 0;
   }
-
   .rail-count {
     font-size: 11.5px;
     color: var(--rail-muted);
@@ -247,13 +203,11 @@ function closeDrawer(): void {
     padding: 1px 7px;
     border-radius: 99px;
   }
-
   .rail-world-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
   .rail-pip {
     width: 7px;
     height: 7px;
@@ -261,96 +215,56 @@ function closeDrawer(): void {
     background: rgba(255, 255, 255, 0.22);
     flex-shrink: 0;
   }
-
   .rail-pip.built {
     background: #56cbb2;
   }
-
+  .rail-pip.stale {
+    background: #f4a261;
+  }
   .rail-empty {
     margin: 4px 10px;
     font-size: 12.5px;
     color: var(--rail-muted);
   }
-
   .rail-skeleton {
     height: 30px;
     margin: 4px 8px;
     border-radius: 6px;
     background: rgba(255, 255, 255, 0.07);
   }
-
   .rail-skeleton.short {
     width: 68%;
   }
-
   .rail-footer {
     padding: 12px;
     border-top: 1px solid var(--rail-border);
   }
-
-  .provider-card {
-    display: block;
+  .mode-card {
     padding: 9px 10px;
     border-radius: 6px;
-    text-decoration: none;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.07);
-    transition: background var(--dur-fast) var(--ease-out);
   }
-
-  .provider-card:hover {
-    background: rgba(255, 255, 255, 0.1);
-  }
-
-  .provider-row {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    margin-bottom: 2px;
-  }
-
-  .provider-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--rail-muted);
-    flex-shrink: 0;
-  }
-
-  .provider-dot.ok {
-    background: #56cbb2;
-  }
-
-  .provider-model {
+  .mode-title {
     font-size: 12px;
     color: var(--rail-ink);
     font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-
-  .provider-meta {
+  .mode-meta {
     font-size: 11px;
     color: var(--rail-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding-left: 14px;
+    margin-top: 2px;
   }
-
   .main-column {
     min-width: 0;
     display: flex;
     flex-direction: column;
   }
-
   @media (max-width: 860px) {
     .studio-shell {
       grid-template-columns: 1fr;
       grid-template-rows: auto 1fr;
     }
-
     .mobile-bar {
       display: flex;
       align-items: center;
@@ -358,25 +272,22 @@ function closeDrawer(): void {
       padding: 12px 16px;
       background: var(--rail-bg);
       color: var(--rail-ink);
-      border-bottom: 1px solid #101b21;
       position: sticky;
       top: 0;
       z-index: 40;
     }
-
     .mobile-toggle {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
       width: 36px;
       height: 36px;
       border-radius: 6px;
       border: 1px solid rgba(255, 255, 255, 0.16);
       background: rgba(255, 255, 255, 0.06);
       color: var(--rail-ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       cursor: pointer;
     }
-
     .drawer-backdrop {
       display: block;
       position: fixed;
@@ -385,19 +296,14 @@ function closeDrawer(): void {
       background: rgba(15, 24, 30, 0.5);
       border: none;
     }
-
     .rail {
       position: fixed;
-      top: 0;
-      left: 0;
-      bottom: 0;
+      inset: 0 auto 0 0;
       width: 268px;
       z-index: 50;
       transform: translateX(-100%);
       transition: transform var(--dur-med) var(--ease-out);
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
     }
-
     .rail.open {
       transform: translateX(0);
     }

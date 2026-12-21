@@ -1,14 +1,21 @@
 {
   "name": "@zerostory/harness",
   "version": "0.1.0",
-  "private": true,
+  "license": "Apache-2.0",
   "type": "module",
+  "files": ["dist"],
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
     "@zerostory/engine": "workspace:*",
-    "@zerostory/schema": "workspace:*",
-    "playwright": "^1.51.0"
+    "@zerostory/schema": "workspace:*"
   }
 }

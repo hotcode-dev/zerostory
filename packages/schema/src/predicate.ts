@@ -70,49 +70,6 @@ export const PredicateSchema: z.ZodType<Predicate> = z.lazy(() =>
   ]),
 );
 
-export const Depth1PredicateSchema = z.discriminatedUnion("op", [
-  CmpPredicateSchema,
-  CmpPhasePredicateSchema,
-  HasFlagPredicateSchema,
-  HasItemPredicateSchema,
-  TickBetweenPredicateSchema,
-  z.object({
-    op: z.literal("and"),
-    predicates: z.array(LeafPredicateSchema).min(1),
-  }),
-  z.object({
-    op: z.literal("or"),
-    predicates: z.array(LeafPredicateSchema).min(1),
-  }),
-  z.object({
-    op: z.literal("not"),
-    predicate: LeafPredicateSchema,
-  }),
-]);
-
-export const Depth2PredicateSchema = z.discriminatedUnion("op", [
-  CmpPredicateSchema,
-  CmpPhasePredicateSchema,
-  HasFlagPredicateSchema,
-  HasItemPredicateSchema,
-  TickBetweenPredicateSchema,
-  z.object({
-    op: z.literal("and"),
-    predicates: z.array(Depth1PredicateSchema).min(1),
-  }),
-  z.object({
-    op: z.literal("or"),
-    predicates: z.array(Depth1PredicateSchema).min(1),
-  }),
-  z.object({
-    op: z.literal("not"),
-    predicate: Depth1PredicateSchema,
-  }),
-]);
-
-export const BoundedPredicateSchema = Depth2PredicateSchema;
-export type BoundedPredicate = z.infer<typeof BoundedPredicateSchema>;
-
 export const EffectSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("stat_delta"),

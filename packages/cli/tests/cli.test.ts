@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const REPO_ROOT = resolve(import.meta.dir, "../../..");
+const CLI_ENTRY = join(REPO_ROOT, "packages/cli/src/cli.ts");
+const tempDirs: string[] = [];
+
+function makeTemp(prefix = "zs-cli-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function runCli(args: string[], cwd = REPO_ROOT) {
+  const proc = Bun.spawnSync(["bun", "run", CLI_ENTRY, ...args], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    exitCode: proc.exitCode,
+    stdout: proc.stdout.toString("utf8"),
+    stderr: proc.stderr.toString("utf8"),
+  };
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("@zerostory/cli", () => {
+  test("schema --json returns valid JSON Schema for single and all registries", () => {
+    const res = runCli(["schema", "world", "--json"]);
+    expect(res.exitCode).toBe(0);
+    const parsed = JSON.parse(res.stdout) as {
+      type?: string;
+      properties?: Record<string, unknown>;
+    };
+    expect(parsed.type).toBe("object");
+    expect(parsed.properties?.slug).toBeDefined();
+
+    const allRes = runCli(["schema", "all", "--json"]);
+    expect(allRes.exitCode).toBe(0);
+    const all = JSON.parse(allRes.stdout) as Record<string, unknown>;
+    expect(Object.keys(all)).toEqual(
+      expect.arrayContaining([
+        "world",
+        "storylet",
+        "locale",
+        "identity",
+        "manifest",
+        "diagnostics",
+      ]),
+    );
+  });
+
+  test("init -> validate -> build works from /tmp with valid CliJsonEnvelope", () => {
+    const tmp = makeTemp();
+    const worldDir = join(tmp, "demo-world");
+
+    const initRes = runCli(["init", worldDir, "--template", "minimal", "--json"], tmp);
+    expect(initRes.exitCode).toBe(0);
+    const initEnv = JSON.parse(initRes.stdout) as {
+      ok: boolean;
+      command: string;
+      sourceSchemaVersion: number;
+    };
+    expect(initEnv.ok).toBe(true);
+    expect(initEnv.sourceSchemaVersion).toBe(1);
+
+    const valRes = runCli(["validate", worldDir, "--json"], tmp);
+    expect(valRes.exitCode).toBe(0);
+    const valEnv = JSON.parse(valRes.stdout) as {
+      ok: boolean;
+      worldHash: string;
+      summary: { errorCount: number };
+    };
+    expect(valEnv.ok).toBe(true);
+    expect(valEnv.worldHash).toMatch(/^[a-f0-9]{12}$/);
+    expect(valEnv.summary.errorCount).toBe(0);
+
+    const buildRes = runCli(["build", worldDir, "--json"], tmp);
+    expect(buildRes.exitCode).toBe(0);
+    expect(existsSync(join(worldDir, "dist/manifest.json"))).toBe(true);
+  });
+
+  test("exits 2 with valid JSON envelope on recipe.json-only legacy directory", () => {
+    const legacyDir = makeTemp("zs-legacy-");
+    writeFileSync(join(legacyDir, "recipe.json"), JSON.stringify({ slug: "old" }));
+
+    const res = runCli(["validate", legacyDir, "--json"], tmpdir());
+    expect(res.exitCode).toBe(2);
+    const env = JSON.parse(res.stdout) as { ok: boolean; diagnostics: Array<{ code: string }> };
+    expect(env.ok).toBe(false);
+    expect(env.diagnostics[0]?.code).toBe("LEGACY_RECIPE_ONLY");
+  });
+
+  test("--limit truncates diagnostics while preserving pre-truncation summary counts", () => {
+    const dir = makeTemp("zs-limit-");
+    mkdirSync(join(dir, "storylets/c1"), { recursive: true });
+    writeFileSync(
+      join(dir, "world.json"),
+      JSON.stringify({
+        sourceSchemaVersion: 1,
+        slug: "limit-test",
+        defaultLocale: "en",
+        locales: ["en"],
+        title: "Limit Test",
+        chunkStrategy: "single",
+        ticksPerPhase: 2,
+        maxPhase: 1,
+        chunks: [{ id: "c1" }],
+        stats: [{ id: "hp", label: "HP", initial: 50, min: 0, max: 100 }],
+        axes: [],
+        endings: [
+          {
+            id: "e1",
+            title: "End",
+            epilogue: "Done",
+            category: "rescue",
+            condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+            priority: 1,
+            bgTag: "missing_bg",
+          },
+        ],
+        fallbackEndingId: "e1",
+        archetypes: [{ id: "a1", title: "A1", priority: 1 }],
+      }),
+    );
+    for (let i = 1; i <= 5; i++) {
+      writeFileSync(
+        join(dir, `storylets/c1/s${i}.json`),
+        JSON.stringify({
+          id: `s${i}`,
+          bgTag: `missing_${i}`,
+          title: `Title ${i}`,
+          body: `Body ${i}`,
+          actions: [{ id: "a", label: "Act", outcomeText: "Ok", timeCost: 1, effects: [] }],
+        }),
+      );
+    }
+
+    const res = runCli(["validate", dir, "--limit", "2", "--json"]);
+    expect(res.exitCode).toBe(1);
+    const env = JSON.parse(res.stdout) as {
+      ok: boolean;
+      diagnostics: unknown[];
+      summary: { totalDiagnostics: number; truncated: boolean; errorCount: number };
+    };
+    expect(env.ok).toBe(false);
+    expect(env.diagnostics).toHaveLength(2);
+    expect(env.summary.truncated).toBe(true);
+    expect(env.summary.totalDiagnostics).toBeGreaterThan(2);
+    expect(env.summary.errorCount).toBeGreaterThan(0);
+  });
+
+  test("skills install writes SKILL.md and skips conflicting files unless --force", () => {
+    const destDir = makeTemp("zs-skill-");
+    const first = runCli(["skills", "install", "--target", destDir, "--json"]);
+    expect(first.exitCode).toBe(0);
+    const skillPath = join(destDir, "SKILL.md");
+    expect(existsSync(skillPath)).toBe(true);
+
+    writeFileSync(skillPath, "custom modified skill");
+    const conflict = runCli(["skills", "install", "--target", destDir, "--json"]);
+    expect(conflict.exitCode).toBe(0);
+    const conflictEnv = JSON.parse(conflict.stdout) as {
+      data: { skipped: string[] };
+      diagnostics: Array<{ code: string }>;
+    };
+    expect(conflictEnv.data.skipped).toContain(skillPath);
+    expect(conflictEnv.diagnostics.some((d) => d.code === "SKILL_CONFLICT_SKIPPED")).toBe(true);
+    expect(readFileSync(skillPath, "utf8")).toBe("custom modified skill");
+
+    const forced = runCli(["skills", "install", "--target", destDir, "--force", "--json"]);
+    expect(forced.exitCode).toBe(0);
+    expect(readFileSync(skillPath, "utf8")).toContain("ZeroStory World Authoring");
+  });
+});
