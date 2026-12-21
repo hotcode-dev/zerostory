@@ -324,6 +324,84 @@ describe("@zerostory/studio v2 server", () => {
       const warn = valJson.diagnostics.find((d) => d.code === "MISSING_CHARACTER_PACK");
       expect(warn).toBeDefined();
       expect(warn?.severity).toBe("warning");
+
+      // GET /world also returns current validator diagnostics
+      const missingDiag = (missing as { diagnostics?: Array<{ code: string; severity: string }> })
+        .diagnostics;
+      expect(missingDiag?.some((d) => d.code === "MISSING_CHARACTER_PACK")).toBe(true);
+    } finally {
+      srv.stop();
+    }
+  });
+
+  test("returns structured validator diagnostics instead of 500 on broken source files", async () => {
+    const root = makeTemp("zs-studio-broken-");
+    const worldDir = join(root, "lighthouse-copy");
+    cpSync(LIGHTHOUSE_DIR, worldDir, { recursive: true });
+
+    // 1. Corrupt a storylet JSON file -> STORYLET_PARSE_ERROR
+    writeFileSync(join(worldDir, "storylets/chunk_day1/broken.json"), "{ invalid json");
+
+    const srv = await startStudioServer({
+      rootDir: root,
+      port: 0,
+      previewPort: 0,
+      shellDir: SHELL_DIR,
+    });
+
+    try {
+      const cookie = await authCookie(srv.authUrl);
+
+      const worldRes = await fetch(`${srv.url}/api/projects/lighthouse-test/world`, {
+        headers: { Cookie: cookie },
+      });
+      expect(worldRes.status).toBe(200);
+      const worldJson = (await worldRes.json()) as {
+        diagnostics: Array<{ code: string; severity: string; message: string }>;
+      };
+      expect(worldJson.diagnostics.some((d) => d.code === "STORYLET_PARSE_ERROR")).toBe(true);
+
+      for (const action of ["validate", "build", "simulate"] as const) {
+        const res = await fetch(`${srv.url}/api/projects/lighthouse-test/${action}`, {
+          method: "POST",
+          headers: { Cookie: cookie, Origin: srv.url, "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as {
+          ok: boolean;
+          summary: { errorCount: number };
+          diagnostics: Array<{ code: string; severity: string }>;
+        };
+        expect(body.ok).toBe(false);
+        expect(body.summary.errorCount).toBeGreaterThanOrEqual(1);
+        expect(body.diagnostics.some((d) => d.code === "STORYLET_PARSE_ERROR")).toBe(true);
+      }
+
+      // 2. Break world.json schema so loadWorldSource throws -> WORLD_LOAD_ERROR (not 500)
+      const brokenWorld = JSON.parse(readFileSync(join(worldDir, "world.json"), "utf8")) as Record<
+        string,
+        unknown
+      >;
+      brokenWorld.maxPhase = -1;
+      writeFileSync(join(worldDir, "world.json"), JSON.stringify(brokenWorld, null, 2));
+
+      for (const action of ["validate", "build", "simulate"] as const) {
+        const res = await fetch(`${srv.url}/api/projects/lighthouse-test/${action}`, {
+          method: "POST",
+          headers: { Cookie: cookie, Origin: srv.url, "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as {
+          ok: boolean;
+          summary: { errorCount: number };
+          diagnostics: Array<{ code: string; severity: string }>;
+        };
+        expect(body.ok).toBe(false);
+        expect(body.summary.errorCount).toBe(1);
+        expect(body.diagnostics[0]?.code).toBe("WORLD_LOAD_ERROR");
+      }
     } finally {
       srv.stop();
     }

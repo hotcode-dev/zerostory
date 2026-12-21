@@ -2,6 +2,7 @@
 import { page } from "$app/state";
 import { ApiError, connectStudioEvents, studioApi } from "$lib/api";
 import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
+import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
@@ -46,6 +47,7 @@ let stale = $state(false);
 let conflictMsg = $state("");
 let errorMsg = $state("");
 let statusMsg = $state("");
+let statusOk = $state(true);
 let diagnostics = $state<HarnessDiagnostic[]>([]);
 let hasCharacterPack = $state(false);
 let characterPack = $state<AnyCharacterPackManifest | undefined>(undefined);
@@ -59,9 +61,6 @@ const currentSerialized = $derived(
   mode === "json" ? jsonText : draft ? JSON.stringify(draft, null, 2) : "",
 );
 const isDirty = $derived(savedSnapshot !== "" && currentSerialized !== savedSnapshot);
-
-const errorCount = $derived(diagnostics.filter((d) => d.severity === "error").length);
-const warningCount = $derived(diagnostics.filter((d) => d.severity === "warning").length);
 
 function cloneWorld(w: WorldSourceConfig): WorldSourceConfig {
   return structuredClone(w);
@@ -93,6 +92,7 @@ async function loadWorld(): Promise<void> {
     etag = res.etag;
     worldDir = res.dir;
     stale = res.stale;
+    diagnostics = res.diagnostics ?? [];
     hasCharacterPack = res.hasCharacterPack;
     characterPack = res.characterPack;
   } catch (err) {
@@ -172,6 +172,7 @@ async function handleSave(): Promise<boolean> {
     characterPack = res.characterPack;
     const errs = res.diagnostics.filter((d) => d.severity === "error").length;
     const warns = res.diagnostics.filter((d) => d.severity === "warning").length;
+    statusOk = errs === 0;
     statusMsg = `Saved world.json (${errs} error(s), ${warns} warning(s)).`;
     await workspace.refreshProjects();
     return true;
@@ -190,10 +191,6 @@ async function handleSave(): Promise<boolean> {
 
 async function runOp(kind: "validate" | "simulate" | "build"): Promise<void> {
   if (!slug) return;
-  if (isDirty) {
-    const saved = await handleSave();
-    if (!saved) return;
-  }
   runningOp = kind;
   errorMsg = "";
   statusMsg = "";
@@ -205,6 +202,7 @@ async function runOp(kind: "validate" | "simulate" | "build"): Promise<void> {
           ? await studioApi.simulate(slug, 250, 1)
           : await studioApi.build(slug, false);
     diagnostics = res.diagnostics;
+    statusOk = res.ok;
     statusMsg = `${kind}: ${res.ok ? "OK" : "FAILED"} (${res.summary.errorCount} err, ${res.summary.warningCount} warn)`;
     if (kind === "build" && res.ok) stale = false;
     await workspace.refreshProjects();
@@ -435,7 +433,15 @@ $effect(() => {
   return connectStudioEvents(
     current,
     (ev) => {
-      if (ev.type === "source_changed") stale = ev.stale;
+      if (ev.type === "source_changed") {
+        stale = ev.stale;
+        void studioApi
+          .validate(current)
+          .then((res) => {
+            diagnostics = res.diagnostics;
+          })
+          .catch(() => {});
+      }
       if (ev.type === "build_completed" && ev.ok) stale = false;
     },
     (conn) => {
@@ -511,13 +517,22 @@ $effect(() => {
     <div class="banner banner-danger" role="alert"><span>{errorMsg}</span></div>
   {/if}
   {#if statusMsg}
-    <div class="banner banner-success" role="status"><span>{statusMsg}</span></div>
+    <div
+      class="banner"
+      class:banner-success={statusOk}
+      class:banner-danger={!statusOk}
+      role={statusOk ? "status" : "alert"}
+    >
+      <span>{statusMsg}</span>
+    </div>
   {/if}
   {#if stale}
     <div class="banner banner-warning" role="status">
       <span>Source changes detected since last build. Run Build to refresh <code class="mono">dist/</code>.</span>
     </div>
   {/if}
+
+  <DiagnosticsPanel {diagnostics} />
 
   {#if loading}
     <section class="panel">
@@ -617,13 +632,25 @@ $effect(() => {
           <textarea
             class="textarea"
             rows="2"
-            bind:value={draft.authorNotes}
+            value={draft.authorNotes ?? ""}
+            oninput={(e) => {
+              if (!draft) return;
+              const val = (e.currentTarget as HTMLTextAreaElement).value;
+              draft.authorNotes = val === "" ? undefined : val;
+            }}
             placeholder="Brief premise or design intent for this world..."
           ></textarea>
         </label>
 
         <label class="toggle-row">
-          <input type="checkbox" bind:checked={draft.allowFreeText} />
+          <input
+            type="checkbox"
+            checked={Boolean(draft.allowFreeText)}
+            onchange={(e) => {
+              if (!draft) return;
+              draft.allowFreeText = (e.currentTarget as HTMLInputElement).checked;
+            }}
+          />
           <span>Allow free-text input</span>
           <span class="field-hint">(Warning: v2 ships no built-in free-text router)</span>
         </label>
@@ -819,7 +846,13 @@ $effect(() => {
                   <input class="input input-num tabular" type="number" step="1" bind:value={ending.priority} />
                 </label>
                 <label class="toggle-row compact">
-                  <input type="checkbox" bind:checked={ending.secret} />
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ending.secret)}
+                    onchange={(e) => {
+                      ending.secret = (e.currentTarget as HTMLInputElement).checked;
+                    }}
+                  />
                   <span>Secret</span>
                 </label>
               </div>
@@ -1013,7 +1046,14 @@ $effect(() => {
               </label>
             </div>
             <label class="toggle-row">
-              <input type="checkbox" bind:checked={draft.media.pixelated} />
+              <input
+                type="checkbox"
+                checked={Boolean(draft.media.pixelated)}
+                onchange={(e) => {
+                  if (!draft?.media) return;
+                  draft.media.pixelated = (e.currentTarget as HTMLInputElement).checked;
+                }}
+              />
               <span>Pixelated rendering</span>
             </label>
           {:else}
@@ -1087,7 +1127,12 @@ $effect(() => {
                 min="0"
                 max="1"
                 step="0.05"
-                bind:value={draft.qa.maxEndingShare}
+                value={draft.qa.maxEndingShare ?? ""}
+                oninput={(e) => {
+                  if (!draft?.qa) return;
+                  const num = Number.parseFloat((e.currentTarget as HTMLInputElement).value);
+                  draft.qa.maxEndingShare = Number.isFinite(num) ? num : undefined;
+                }}
               />
             </label>
             <label class="field">
@@ -1098,14 +1143,27 @@ $effect(() => {
                 min="0"
                 max="1"
                 step="0.01"
-                bind:value={draft.qa.dedupThreshold}
+                value={draft.qa.dedupThreshold ?? ""}
+                oninput={(e) => {
+                  if (!draft?.qa) return;
+                  const num = Number.parseFloat((e.currentTarget as HTMLInputElement).value);
+                  if (Number.isFinite(num)) draft.qa.dedupThreshold = num;
+                }}
               />
             </label>
           </div>
           <div style="margin-top: 12px; max-width: 240px;">
             <label class="field">
               <span class="field-label">i18n Profile</span>
-              <select class="select mono" bind:value={draft.qa.i18nProfile}>
+              <select
+                class="select mono"
+                value={draft.qa.i18nProfile ?? "generic"}
+                onchange={(e) => {
+                  if (!draft?.qa) return;
+                  draft.qa.i18nProfile = (e.currentTarget as HTMLSelectElement)
+                    .value as "generic" | "mobile-compact";
+                }}
+              >
                 <option value="generic">generic</option>
                 <option value="mobile-compact">mobile-compact</option>
               </select>
@@ -1144,7 +1202,15 @@ $effect(() => {
             <div class="grid-2">
               <label class="field">
                 <span class="field-label">Default Mood</span>
-                <select class="select mono" bind:value={draft.character.defaultMood}>
+                <select
+                  class="select mono"
+                  value={draft.character.defaultMood ?? "neutral"}
+                  onchange={(e) => {
+                    if (!draft?.character) return;
+                    draft.character.defaultMood = (e.currentTarget as HTMLSelectElement)
+                      .value as CharacterMood;
+                  }}
+                >
                   {#each CHARACTER_MOODS as mood}
                     <option value={mood}>{mood}</option>
                   {/each}
@@ -1152,7 +1218,17 @@ $effect(() => {
               </label>
               <label class="field">
                 <span class="field-label">Pack Path (optional)</span>
-                <input class="input mono" type="text" bind:value={draft.character.packPath} placeholder="assets/characters" />
+                <input
+                  class="input mono"
+                  type="text"
+                  value={draft.character.packPath ?? ""}
+                  oninput={(e) => {
+                    if (!draft?.character) return;
+                    const val = (e.currentTarget as HTMLInputElement).value;
+                    draft.character.packPath = val === "" ? undefined : val;
+                  }}
+                  placeholder="assets/characters"
+                />
               </label>
             </div>
 
@@ -1232,13 +1308,28 @@ $effect(() => {
           {#if draft.identity}
             <label class="field">
               <span class="field-label">Weighting</span>
-              <select class="select mono" bind:value={draft.identity.weighting}>
+              <select
+                class="select mono"
+                value={draft.identity.weighting ?? "population"}
+                onchange={(e) => {
+                  if (!draft?.identity) return;
+                  draft.identity.weighting = (e.currentTarget as HTMLSelectElement)
+                    .value as "population" | "uniform";
+                }}
+              >
                 <option value="population">population</option>
                 <option value="uniform">uniform</option>
               </select>
             </label>
             <label class="toggle-row">
-              <input type="checkbox" bind:checked={draft.identity.enableProseTokens} />
+              <input
+                type="checkbox"
+                checked={Boolean(draft.identity.enableProseTokens)}
+                onchange={(e) => {
+                  if (!draft?.identity) return;
+                  draft.identity.enableProseTokens = (e.currentTarget as HTMLInputElement).checked;
+                }}
+              />
               <span>Enable prose tokens</span>
               <span class="field-hint"><code>{"{{persona.name}}"}</code></span>
             </label>
@@ -1271,34 +1362,6 @@ $effect(() => {
       <span>CLI:</span>
       <code>zerostory validate "{worldDir || slug}" --json</code>
     </div>
-  {/if}
-
-  {#if diagnostics.length > 0}
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Diagnostics</h2>
-        <div class="header-actions">
-          {#if errorCount > 0}
-            <span class="badge badge-danger tabular">{errorCount} err</span>
-          {/if}
-          {#if warningCount > 0}
-            <span class="badge badge-warning tabular">{warningCount} warn</span>
-          {/if}
-          <span class="badge tabular">{diagnostics.length}</span>
-        </div>
-      </div>
-      <div class="diag-list">
-        {#each diagnostics as d}
-          <div class="diag-row" class:error={d.severity === "error"}>
-            <span class="badge mono">{d.code}</span>
-            <span class="diag-msg">{d.message}</span>
-            {#if d.file}
-              <span class="diag-file mono">{d.file}{d.pointer ?? ""}</span>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    </section>
   {/if}
 </div>
 
@@ -1572,29 +1635,6 @@ $effect(() => {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
-  }
-  .diag-list {
-    display: flex;
-    flex-direction: column;
-  }
-  .diag-row {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--border-subtle);
-    font-size: 13px;
-    flex-wrap: wrap;
-  }
-  .diag-row.error {
-    background: rgba(178, 55, 38, 0.06);
-  }
-  .diag-msg {
-    flex: 1;
-  }
-  .diag-file {
-    font-size: 11.5px;
-    color: var(--ink-muted);
   }
 
   @media (max-width: 960px) {

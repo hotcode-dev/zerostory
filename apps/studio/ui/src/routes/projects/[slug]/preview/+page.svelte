@@ -2,11 +2,13 @@
 import { page } from "$app/state";
 import { type PreviewUrlResponse, studioApi } from "$lib/api";
 import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
+import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import type {
   AnyCharacterAssetManifest,
+  HarnessDiagnostic,
   WorldManifest,
   WorldSourceConfig,
 } from "@zerostory/schema";
@@ -23,6 +25,7 @@ let world = $state<WorldSourceConfig | null>(null);
 let characterPack = $state<AnyCharacterAssetManifest | null>(null);
 let building = $state(false);
 let errorMsg = $state("");
+let diagnostics = $state<HarnessDiagnostic[]>([]);
 
 const isDesktop = $derived(viewport === "desktop");
 const iframeSrc = $derived(
@@ -42,6 +45,9 @@ async function loadMeta(): Promise<void> {
     ]);
     urls = u;
     world = worldRes?.world ?? null;
+    if (worldRes?.diagnostics) {
+      diagnostics = worldRes.diagnostics;
+    }
 
     const res = await fetch(u.manifestUrl);
     if (res.ok) {
@@ -70,8 +76,13 @@ async function handleBuild(): Promise<void> {
   building = true;
   errorMsg = "";
   try {
-    await studioApi.build(slug, false);
+    const res = await studioApi.build(slug, false);
+    diagnostics = res.diagnostics;
     await workspace.refreshProjects();
+    if (!res.ok) {
+      errorMsg = `Build failed validation (${res.summary.errorCount} err, ${res.summary.warningCount} warn).`;
+      return;
+    }
     reloadKey++;
     await loadMeta();
   } catch (err) {
@@ -129,7 +140,12 @@ $effect(() => {
 
 <div class="page">
   {#if errorMsg}
-    <div class="banner banner-danger" role="alert"><span>{errorMsg}</span></div>
+    <div class="banner banner-danger diag-wrap" role="alert"><span>{errorMsg}</span></div>
+  {/if}
+  {#if diagnostics.length > 0}
+    <div class="diag-wrap">
+      <DiagnosticsPanel {diagnostics} />
+    </div>
   {/if}
 
   {#if !manifest && !project?.hasDist}
@@ -230,7 +246,8 @@ $effect(() => {
     font-size: 12px;
     color: var(--ink-muted);
   }
-  .stale-banner {
+  .stale-banner,
+  .diag-wrap {
     width: 100%;
     max-width: 1080px;
   }

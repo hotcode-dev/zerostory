@@ -1,9 +1,11 @@
 <script lang="ts">
 import { page } from "$app/state";
 import { studioApi } from "$lib/api";
+import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import type { HarnessDiagnostic } from "@zerostory/schema";
 
 const slug = $derived(page.params.slug ?? "");
 const project = $derived(workspace.findProject(slug));
@@ -11,12 +13,19 @@ let reloadKey = $state(0);
 let reportUrl = $state("");
 let simulating = $state(false);
 let errorMsg = $state("");
+let diagnostics = $state<HarnessDiagnostic[]>([]);
 
 async function loadUrl(): Promise<void> {
   if (!slug) return;
   try {
-    const res = await studioApi.getPreviewUrls(slug);
+    const [res, worldRes] = await Promise.all([
+      studioApi.getPreviewUrls(slug),
+      studioApi.getWorld(slug).catch(() => null),
+    ]);
     reportUrl = res.reportUrl;
+    if (worldRes?.diagnostics) {
+      diagnostics = worldRes.diagnostics;
+    }
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
   }
@@ -26,8 +35,12 @@ async function runSimulate(): Promise<void> {
   simulating = true;
   errorMsg = "";
   try {
-    await studioApi.simulate(slug, 250, 1);
+    const res = await studioApi.simulate(slug, 250, 1);
+    diagnostics = res.diagnostics;
     await workspace.refreshProjects();
+    if (!res.ok) {
+      errorMsg = `Simulation reported ${res.summary.errorCount} error(s) and ${res.summary.warningCount} warning(s).`;
+    }
     reloadKey++;
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
@@ -68,6 +81,7 @@ $effect(() => {
   {#if errorMsg}
     <div class="banner banner-danger" role="alert"><span>{errorMsg}</span></div>
   {/if}
+  <DiagnosticsPanel {diagnostics} />
   {#if !project?.hasReport}
     <section class="panel empty-panel">
       <Icon name="coverage" size={30} />

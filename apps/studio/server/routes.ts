@@ -386,6 +386,27 @@ function runValidationForWorld(worldDir: string) {
   return { loaded, staticRes, diagnostics };
 }
 
+function runValidationSafe(worldDir: string): {
+  loaded?: ReturnType<typeof loadWorldSource>;
+  staticRes?: ReturnType<typeof validateWorldStatic>;
+  diagnostics: HarnessDiagnostic[];
+} {
+  try {
+    return runValidationForWorld(worldDir);
+  } catch (err) {
+    return {
+      diagnostics: [
+        {
+          severity: "error",
+          tier: 1,
+          code: "WORLD_LOAD_ERROR",
+          message: err instanceof Error ? err.message : String(err),
+        },
+      ],
+    };
+  }
+}
+
 function computeHtmlCspHeader(html: string, frameAncestorOrigin: string): string {
   const scriptHashes: string[] = [];
   const styleHashes: string[] = [];
@@ -534,6 +555,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         const parsed = JSON.parse(rawBytes.toString("utf8"));
         const staleInfo = computeStaleness(world.dir);
         const packInfo = inspectCharacterPack(world.dir, parsed);
+        const validation = runValidationSafe(world.dir);
         return jsonResponse(
           {
             world: parsed,
@@ -542,6 +564,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             sourceHash: staleInfo.worldHash,
             dir: world.dir,
             disambiguated: world.disambiguated,
+            diagnostics: validation.diagnostics,
             hasCharacterPack: packInfo.hasCharacterPack,
             ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
           },
@@ -644,9 +667,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       }
       ctx.activeWorldOps.add(world.slug);
       try {
-        const { loaded, diagnostics } = runValidationForWorld(world.dir);
+        const { loaded, diagnostics } = runValidationSafe(world.dir);
         const env = buildEnvelope("validate", world.dir, diagnostics, {
-          worldHash: loaded.worldHash,
+          worldHash: loaded?.worldHash,
         });
         ctx.hub.emit({
           type: "validation_completed",
@@ -685,7 +708,14 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
       ctx.activeWorldOps.add(world.slug);
       try {
-        const { loaded, staticRes } = runValidationForWorld(world.dir);
+        const { loaded, staticRes, diagnostics } = runValidationSafe(world.dir);
+        if (!loaded || !staticRes || diagnostics.some((d) => d.severity === "error")) {
+          const env = buildEnvelope("simulate", world.dir, diagnostics, {
+            worldHash: loaded?.worldHash,
+            okOverride: false,
+          });
+          return jsonResponse(env);
+        }
         const winBand = loaded.world.qa?.winRateBand;
         const mc = runMonteCarlo(loaded.bundle, {
           totalRuns: runs,
@@ -746,10 +776,10 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       ctx.activeWorldOps.add(world.slug);
       ctx.hub.emit({ type: "build_started", slug: world.slug, timestamp: Date.now() });
       try {
-        const { loaded, diagnostics } = runValidationForWorld(world.dir);
-        if (diagnostics.some((d) => d.severity === "error")) {
+        const { loaded, diagnostics } = runValidationSafe(world.dir);
+        if (!loaded || diagnostics.some((d) => d.severity === "error")) {
           const env = buildEnvelope("build", world.dir, diagnostics, {
-            worldHash: loaded.worldHash,
+            worldHash: loaded?.worldHash,
             okOverride: false,
           });
           ctx.hub.emit({

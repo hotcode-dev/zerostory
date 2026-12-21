@@ -43,6 +43,7 @@ export interface WorldResponse {
   sourceHash?: string;
   dir: string;
   disambiguated: boolean;
+  diagnostics?: HarnessDiagnostic[];
   hasCharacterPack: boolean;
   characterPack?: AnyCharacterPackManifest;
 }

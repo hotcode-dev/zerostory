@@ -1,17 +1,24 @@
 <script lang="ts">
 import { studioApi } from "$lib/api";
+import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import type { HarnessDiagnostic } from "@zerostory/schema";
 import { onMount } from "svelte";
 
 let busySlug = $state("");
 let feedback = $state("");
+let feedbackOk = $state(true);
+let lastDiagnostics = $state<HarnessDiagnostic[]>([]);
+let lastContext = $state("");
 let error = $state("");
 
 async function runAction(slug: string, kind: "validate" | "simulate" | "build"): Promise<void> {
   busySlug = `${slug}:${kind}`;
   error = "";
   feedback = "";
+  lastDiagnostics = [];
+  lastContext = "";
   try {
     const res =
       kind === "validate"
@@ -19,7 +26,10 @@ async function runAction(slug: string, kind: "validate" | "simulate" | "build"):
         : kind === "simulate"
           ? await studioApi.simulate(slug, 250, 1)
           : await studioApi.build(slug, false);
+    feedbackOk = res.ok;
     feedback = `${slug} ${kind}: ${res.ok ? "OK" : "FAILED"} (${res.summary.errorCount} err, ${res.summary.warningCount} warn)`;
+    lastDiagnostics = res.diagnostics;
+    lastContext = `${slug} · ${kind}`;
     await workspace.refreshProjects();
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
@@ -48,11 +58,23 @@ onMount(() => {
   </header>
 
   {#if feedback}
-    <div class="banner banner-success" role="status"><span>{feedback}</span></div>
+    <div
+      class="banner"
+      class:banner-success={feedbackOk}
+      class:banner-danger={!feedbackOk}
+      role={feedbackOk ? "status" : "alert"}
+    >
+      <span>{feedback}</span>
+    </div>
   {/if}
   {#if error || workspace.projectsError}
     <div class="banner banner-danger" role="alert"><span>{error || workspace.projectsError}</span></div>
   {/if}
+  <DiagnosticsPanel
+    diagnostics={lastDiagnostics}
+    subtitle={lastContext}
+    onDismiss={() => (lastDiagnostics = [])}
+  />
 
   <section class="panel" aria-label="World inventory">
     <div class="panel-header">
