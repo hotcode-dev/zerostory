@@ -153,6 +153,94 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     }
   }, 30_000);
 
+  test("renders v2 layered character rig with anchor offsets, reactive rules, dossier portrait, and 1080x1920 card", async () => {
+    if (!browser || !preview) throw new Error("Setup missing");
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const failedRequests: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedRequests.push(`${res.url()} (HTTP ${res.status()})`);
+    });
+
+    try {
+      await page.goto(`${preview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".avatar-badge-static .character-rig .character-layer");
+
+      // Initial state (lantern=70, sanity=75, resolve=0, phase=1) renders 6 layers
+      const initialRig = await page.evaluate(async () => {
+        const imgs = Array.from(
+          document.querySelectorAll<HTMLImageElement>(
+            ".avatar-badge-static .character-rig .character-layer",
+          ),
+        );
+        await Promise.all(imgs.map((img) => img.decode().catch(() => undefined)));
+        return imgs.map((img) => ({
+          src: img.getAttribute("src") ?? "",
+          transform: img.style.transform,
+          loaded: img.complete && img.naturalWidth > 0,
+        }));
+      });
+      expect(initialRig).toHaveLength(6);
+      expect(initialRig.every((l) => l.loaded)).toBe(true);
+      expect(initialRig.some((l) => l.src.includes("bright_lantern.svg"))).toBe(true);
+      // Verify anchorFrom offsets produced CSS translate transforms
+      expect(initialRig.some((l) => l.transform.startsWith("translate("))).toBe(true);
+
+      // Click first action (s01_arrival action 1 adds resolve +1 -> activates stacked status_fx resolve_aura)
+      await page.locator(".action-btn[data-action-id]").first().click();
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(".avatar-badge-static .character-rig .character-layer")
+            .length === 7,
+      );
+      const afterChoiceSrcs = await page.evaluate(() =>
+        Array.from(
+          document.querySelectorAll<HTMLImageElement>(
+            ".avatar-badge-static .character-rig .character-layer",
+          ),
+        ).map((img) => img.getAttribute("src") ?? ""),
+      );
+      expect(afterChoiceSrcs.some((src) => src.includes("resolve_aura.svg"))).toBe(true);
+
+      // Open Keeper dossier and verify multi-layer rig renders there too
+      await page.locator('button[data-action="open-character-view"]').click();
+      await page.waitForSelector(".dossier-portrait .character-rig .character-layer");
+      const dossierCount = await page
+        .locator(".dossier-portrait .character-rig .character-layer")
+        .count();
+      expect(dossierCount).toBe(7);
+
+      // Return to story and play through to ending, verifying 1080x1920 card composites v2 rig
+      await page.locator('button[data-action="return-to-story"]').click();
+      for (let step = 0; step < 12; step++) {
+        if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
+        await page.locator(".action-btn[data-action-id]").first().click();
+        await page.waitForTimeout(80);
+      }
+      const cardImg = page.locator('img[data-card-ready="true"]');
+      await cardImg.waitFor({ state: "visible", timeout: 10_000 });
+      const cardStats = await page.evaluate(async () => {
+        const img = document.querySelector<HTMLImageElement>('img[data-card-ready="true"]');
+        if (!img) return null;
+        await img.decode();
+        return { width: img.naturalWidth, height: img.naturalHeight };
+      });
+      expect(cardStats).toEqual({ width: 1080, height: 1920 });
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(failedRequests).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
   test("card-renderer pure helpers enforce WCAG contrast and truncation", () => {
     expect(normalizeCardSurface(undefined)).toBe("#0B132B");
     const darkened = normalizeCardSurface(["#FFFFFF"]);

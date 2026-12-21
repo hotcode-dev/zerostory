@@ -137,12 +137,7 @@
     "dedupThreshold": 0.78
   },
   "character": {
-    "generator": {
-      "kind": "dicebear",
-      "styleId": "open-peeps",
-      "seed": "lighthouse-keeper",
-      "variants": 1
-    },
+    "packPath": "assets/characters",
     "defaultMood": "neutral",
     "moodRules": [
       {
@@ -161,7 +156,63 @@
         "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 75 }
       }
     ],
-    "ageStages": [{ "stage": "adult", "minPhase": 1 }]
+    "ageStages": [{ "stage": "adult", "minPhase": 1 }],
+    "rules": [
+      {
+        "slot": "lantern",
+        "part": "bright_lantern",
+        "priority": 10,
+        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 50 }
+      },
+      {
+        "slot": "lantern",
+        "part": "dim_lantern",
+        "priority": 20,
+        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 45 }
+      },
+      {
+        "slot": "lantern",
+        "hide": true,
+        "priority": 30,
+        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 20 }
+      },
+      {
+        "slot": "eyes",
+        "variant": "happy",
+        "priority": 10,
+        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 75 }
+      },
+      {
+        "slot": "eyes",
+        "variant": "stressed",
+        "priority": 20,
+        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 45 }
+      },
+      {
+        "slot": "eyes",
+        "variant": "distressed",
+        "priority": 30,
+        "condition": { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 35 }
+      },
+      {
+        "slot": "status_fx",
+        "part": "rain_spray",
+        "priority": 10,
+        "condition": { "op": "cmp_phase", "cmp": "gte", "value": 2 }
+      },
+      {
+        "slot": "status_fx",
+        "part": "resolve_aura",
+        "priority": 15,
+        "condition": { "op": "cmp", "target": "axis", "id": "resolve", "cmp": "gte", "value": 1 }
+      },
+      {
+        "slot": "status_fx",
+        "part": "stress_lines",
+        "priority": 20,
+        "condition": { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 55 }
+      }
+    ]
   },
   "identity": {
     "weighting": "population",

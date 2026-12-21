@@ -1,32 +1,65 @@
 {
-  "schemaVersion": 1,
-  "id": "lighthouse-test-dicebear",
+  "schemaVersion": 2,
+  "id": "lighthouse-keeper-rig",
   "format": "svg",
-  "width": 168,
-  "height": 168,
   "pixelated": false,
+  "canvas": { "width": 168, "height": 168 },
   "license": "CC0-1.0",
-  "entries": {
-    "adult_neutral": {
-      "path": "adult_neutral.svg"
-    },
-    "default": {
-      "path": "adult_neutral.svg"
-    },
-    "adult_happy": {
-      "path": "adult_happy.svg"
-    },
-    "adult_stressed": {
-      "path": "adult_stressed.svg"
-    },
-    "adult_distressed": {
-      "path": "adult_distressed.svg"
-    },
-    "adult_triumphant": {
-      "path": "adult_triumphant.svg"
-    },
-    "adult_dead": {
-      "path": "adult_dead.svg"
-    }
+  "slots": [
+    { "id": "backdrop", "z": 10 },
+    { "id": "coat", "z": 20 },
+    { "id": "head", "z": 30, "anchorFrom": "coat" },
+    { "id": "eyes", "z": 40, "anchorFrom": "head" },
+    { "id": "hat", "z": 50, "anchorFrom": "head" },
+    { "id": "lantern", "z": 60, "optional": true, "anchorFrom": "coat" },
+    { "id": "status_fx", "z": 70, "optional": true, "stack": true }
+  ],
+  "parts": {
+    "backdrop": [{ "id": "storm_sky", "path": "backdrop/storm_sky.svg" }],
+    "coat": [
+      {
+        "id": "yellow_slicker",
+        "path": "coat/yellow_slicker.svg",
+        "anchors": { "head": [0, -2], "lantern": [4, 2] }
+      },
+      {
+        "id": "navy_peacoat",
+        "path": "coat/navy_peacoat.svg",
+        "anchors": { "head": [0, -1], "lantern": [2, 3] }
+      }
+    ],
+    "head": [
+      {
+        "id": "keeper_a",
+        "path": "head/keeper_a.svg",
+        "anchors": { "eyes": [0, 0], "hat": [0, -4] }
+      },
+      {
+        "id": "keeper_b",
+        "path": "head/keeper_b.svg",
+        "anchors": { "eyes": [0, 1], "hat": [0, -3] }
+      }
+    ],
+    "eyes": [
+      {
+        "id": "steady",
+        "path": "eyes/steady.svg",
+        "variants": {
+          "happy": "eyes/steady_happy.svg",
+          "stressed": "eyes/steady_stressed.svg",
+          "distressed": "eyes/steady_distressed.svg"
+        }
+      }
+    ],
+    "hat": [{ "id": "souwester", "path": "hat/souwester.svg" }],
+    "lantern": [
+      { "id": "bright_lantern", "path": "lantern/bright_lantern.svg" },
+      { "id": "dim_lantern", "path": "lantern/dim_lantern.svg" }
+    ],
+    "status_fx": [
+      { "id": "rain_spray", "path": "status_fx/rain_spray.svg" },
+      { "id": "stress_lines", "path": "status_fx/stress_lines.svg" },
+      { "id": "resolve_aura", "path": "status_fx/resolve_aura.svg" }
+    ]
   }
 }
