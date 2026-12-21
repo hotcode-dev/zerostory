@@ -90,6 +90,8 @@
     "ui.age.adult": "abcf0f136c1ed0ddcaf5ef1a97717e36b81f63b7f639d50c2c154f087060e191",
     "ui.age.elder": "dad61913b18d2c1603c3ddee07c8c99e768d9ab2dc2ed59af0304f3c24838a9f",
     "ui.age.young": "548674f78c8db9628b4934f6bcf16eb53052bb00f38a66b8f454d7ea2f76c841",
+    "ui.audio_mute": "1690e4488fc2e83bb404f31eaae18a1ac8fe4546e5a73c4212ec71887bfd290b",
+    "ui.audio_unmute": "c68b1dc6f1f9db12b4983b65f9b7f842a6c5acc9222332d8f3557b69d40f1eb1",
     "ui.character_btn": "7cc943b2ded12c38a61c6da1aba5b5ce13b561acc23a95b3df121765c5e5af20",
     "ui.default_archetype": "185e31dab15e7fa2dd9241a68fd6f5c92a6961fee85f8656adc7bcbacb95e3d1",
     "ui.dossier_heading": "3e355f7a8f9f319c36173ecefec46ddddb891546742553c85b4d8e6622aa959b",

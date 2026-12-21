@@ -17,6 +17,8 @@
     "ui.retry_btn": "Retry",
     "ui.share_btn": "Save Card",
     "ui.play_again_btn": "Play Again",
+    "ui.audio_mute": "Mute audio",
+    "ui.audio_unmute": "Unmute audio",
     "ui.dossier_heading": "Keeper Dossier",
     "ui.empty_notes": "No milestones logged yet.",
     "ui.nav_story": "Story",
@@ -55,6 +57,7 @@
       "category": "rescue",
       "priority": 1,
       "bgTag": "lantern_room",
+      "audioTag": "beacon_victory",
       "archetypeId": "steady_keeper",
       "condition": {
         "op": "and",
@@ -72,6 +75,7 @@
       "category": "death",
       "priority": 2,
       "bgTag": "rocky_base",
+      "audioTag": "blackout_loss",
       "archetypeId": "watchman",
       "condition": {
         "op": "or",
@@ -88,6 +92,7 @@
       "category": "death",
       "priority": 10,
       "bgTag": "rocky_base",
+      "audioTag": "blackout_loss",
       "archetypeId": "watchman",
       "condition": { "op": "cmp_phase", "cmp": "gte", "value": 3 }
     }
@@ -110,6 +115,20 @@
   "media": {
     "sceneAspect": { "width": 1, "height": 1, "tolerance": 0.05 },
     "pixelated": false
+  },
+  "audio": {
+    "generator": {
+      "kind": "synth",
+      "seed": "lighthouse-mock-audio",
+      "sampleRate": 22050,
+      "tracks": [
+        { "tag": "storm_ambient", "preset": "storm", "durationSec": 2.4, "loop": true },
+        { "tag": "lantern_hum", "preset": "hum", "durationSec": 2.0, "loop": true },
+        { "tag": "choice_click", "preset": "click", "loop": false },
+        { "tag": "beacon_victory", "preset": "victory", "loop": false },
+        { "tag": "blackout_loss", "preset": "failure", "loop": false }
+      ]
+    }
   },
   "qa": {
     "winRateBand": [0.15, 0.85],

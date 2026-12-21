@@ -202,12 +202,16 @@ export function bundleWorldAssets(
         const rawBuf = readFileSync(absPath);
         const probed = probeAudioBuffer(rawBuf, format, media.maxAudioBytes);
         const outPath = `assets/audio/${fileName}`;
+        const loop =
+          world.audio?.tracks?.[tag]?.loop ??
+          world.audio?.generator?.tracks.find((t) => t.tag === tag)?.loop;
         assets[tag] = {
           kind: "audio",
           path: outPath,
           format: probed.format,
           bytes: probed.bytes,
           sha256: sha256Hex(rawBuf),
+          ...(loop !== undefined ? { loop } : {}),
         };
         files.set(outPath, rawBuf);
       } catch (err) {

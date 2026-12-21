@@ -6,6 +6,7 @@ import {
   resolveAvatarAssetPath,
 } from "@zerostory/engine";
 import type { AvatarAssetManifest, AvatarResolvedState } from "@zerostory/schema";
+import { createAudioPlayer } from "./audio-player.ts";
 import {
   type AvatarCardSource,
   normalizeCardSurface,
@@ -98,6 +99,12 @@ const ICON_BOOK = [
 ];
 const ICON_USER = ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M5 20a7 7 0 0 1 14 0"];
 const ICON_CHEVRON = ["M9 6l6 6-6 6"];
+const ICON_AUDIO_ON = [
+  "M11 5L6 9H2v6h4l5 4V5z",
+  "M15.54 8.46a5 5 0 0 1 0 7.07",
+  "M19.07 4.93a10 10 0 0 1 0 14.14",
+];
+const ICON_AUDIO_OFF = ["M11 5L6 9H2v6h4l5 4V5z", "M23 9l-6 6", "M17 9l6 6"];
 
 async function boot(): Promise<void> {
   const rootEl = document.getElementById("app");
@@ -145,6 +152,7 @@ async function boot(): Promise<void> {
   let avatarFailed = false;
 
   const ui = (key: string) => session.translateUi(key);
+  const audio = createAudioPlayer(storage);
   const randomSeed = () => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
 
   function resolveAvatarEntry(state: AvatarResolvedState): AvatarCardSource | undefined {
@@ -218,6 +226,23 @@ async function boot(): Promise<void> {
     }
     row1.appendChild(idCluster);
 
+    const controls = createEl("div", "ledger-controls");
+    if (view.hasAudioAssets) {
+      const muted = audio.isMuted();
+      const muteBtn = createEl("button", muted ? "audio-btn is-muted" : "audio-btn");
+      muteBtn.type = "button";
+      muteBtn.dataset.action = "toggle-audio";
+      muteBtn.dataset.muted = String(muted);
+      muteBtn.setAttribute("aria-pressed", String(muted));
+      muteBtn.setAttribute("aria-label", muted ? ui("ui.audio_unmute") : ui("ui.audio_mute"));
+      muteBtn.appendChild(createIconSvg(muted ? ICON_AUDIO_OFF : ICON_AUDIO_ON, "audio-icon"));
+      muteBtn.addEventListener("click", () => {
+        audio.toggleMute();
+        render(session.getView());
+      });
+      controls.appendChild(muteBtn);
+    }
+
     const localeBar = createEl("div", "locale-bar");
     for (const loc of view.availableLocales) {
       const btn = createEl(
@@ -231,7 +256,8 @@ async function boot(): Promise<void> {
       btn.addEventListener("click", () => void handleSwitchLocale(loc));
       localeBar.appendChild(btn);
     }
-    row1.appendChild(localeBar);
+    controls.appendChild(localeBar);
+    row1.appendChild(controls);
     ledger.appendChild(row1);
 
     const phaseRow = createEl("div", "phase-row");
@@ -519,6 +545,12 @@ async function boot(): Promise<void> {
   function render(view: SessionView): void {
     document.documentElement.lang = view.locale;
     document.title = view.worldTitle;
+    root.dataset.audioMuted = String(audio.isMuted());
+    if (view.hasAudioAssets) {
+      root.dataset.audioBgm = audio.getActiveBgmUrl() ?? "";
+    } else {
+      delete root.dataset.audioBgm;
+    }
     if (view.palette && view.palette.length > 0) {
       root.style.setProperty("--bg", normalizeCardSurface(view.palette));
       if (view.palette[1]) root.style.setProperty("--teal", view.palette[1]);
@@ -537,6 +569,8 @@ async function boot(): Promise<void> {
 
   async function handleChoice(actionId: string): Promise<void> {
     if (busy) return;
+    const matchedAction = session.getView().currentStorylet?.actions.find((a) => a.id === actionId);
+    audio.playSfx(matchedAction?.sfxUrl);
     busy = true;
     errorMessage = null;
     retryHandler = null;
@@ -545,6 +579,7 @@ async function boot(): Promise<void> {
       const nextView = await session.choose({ kind: "button", actionId });
       storage.setItem(saveKey, session.getSerializedState());
       busy = false;
+      audio.syncScene(nextView);
       render(nextView);
     } catch {
       busy = false;
@@ -578,11 +613,13 @@ async function boot(): Promise<void> {
     retryHandler = null;
     activeTab = "story";
     clearCardCache();
+    audio.reset();
     try {
       storage.removeItem(saveKey);
       const nextView = await session.reset(randomSeed());
       storage.setItem(saveKey, session.getSerializedState());
       busy = false;
+      audio.syncScene(nextView);
       render(nextView);
     } catch {
       busy = false;
@@ -591,7 +628,9 @@ async function boot(): Promise<void> {
     }
   }
 
-  render(session.getView());
+  const initialView = session.getView();
+  audio.syncScene(initialView);
+  render(initialView);
 }
 
 void boot();

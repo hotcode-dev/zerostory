@@ -10,6 +10,8 @@
   "ui.retry_btn": "ลองใหม่",
   "ui.share_btn": "บันทึกการ์ด",
   "ui.play_again_btn": "เล่นอีกครั้ง",
+  "ui.audio_mute": "ปิดเสียง",
+  "ui.audio_unmute": "เปิดเสียง",
   "ui.dossier_heading": "แฟ้มผู้ดูแลประภาคาร",
   "ui.empty_notes": "ยังไม่มีบันทึกสำคัญ",
   "ui.nav_story": "เรื่องราว",

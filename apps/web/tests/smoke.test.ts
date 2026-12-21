@@ -116,6 +116,43 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     }
   }, 30_000);
 
+  test("audio mute toggle is visible, persists across reload, and plays cleanly", async () => {
+    if (!browser || !preview) throw new Error("Setup missing");
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const failedRequests: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 400) failedRequests.push(`${res.url()} (HTTP ${res.status()})`);
+    });
+    try {
+      await page.goto(`${preview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
+      const muteBtn = page.locator('.audio-btn[data-action="toggle-audio"]');
+      await muteBtn.waitFor({ state: "visible" });
+      expect(await muteBtn.getAttribute("data-muted")).toBe("false");
+
+      await muteBtn.click();
+      expect(await muteBtn.getAttribute("data-muted")).toBe("true");
+
+      await page.reload({ waitUntil: "networkidle" });
+      await muteBtn.waitFor({ state: "visible" });
+      expect(await muteBtn.getAttribute("data-muted")).toBe("true");
+
+      await muteBtn.click();
+      expect(await muteBtn.getAttribute("data-muted")).toBe("false");
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(failedRequests).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
   test("card-renderer pure helpers enforce WCAG contrast and truncation", () => {
     expect(normalizeCardSurface(undefined)).toBe("#0B132B");
     const darkened = normalizeCardSurface(["#FFFFFF"]);

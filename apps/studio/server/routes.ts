@@ -387,13 +387,14 @@ export function handlePreviewHostRequest(req: Request, ctx: StudioContext): Resp
     if (!existsSync(join(distDir, "manifest.json"))) {
       return new Response("World dist/ not built yet", { status: 404 });
     }
-    const csp = `frame-ancestors ${frameAncestor}; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'`;
+    const csp = `frame-ancestors ${frameAncestor}; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'`;
     const res = serveVirtualPreviewRequest(url.pathname, {
       distDir,
       shellDir: ctx.shellDir,
       mountPrefix: `/preview/${slug}`,
       packBaseMeta: `/preview/${slug}/__pack__`,
       cspHeader: csp,
+      rangeHeader: req.headers.get("range"),
     });
     if (req.headers.get("origin") === frameAncestor) {
       const headers = new Headers(res.headers);

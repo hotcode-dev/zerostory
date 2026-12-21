@@ -1,3 +1,4 @@
+export * from "./audio.ts";
 export * from "./avatar.ts";
 export * from "./events.ts";
 export * from "./identity.ts";

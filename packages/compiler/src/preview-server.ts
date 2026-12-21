@@ -58,6 +58,7 @@ export function serveVirtualPreviewRequest(
     mountPrefix?: string;
     packBaseMeta?: string;
     cspHeader?: string;
+    rangeHeader?: string | null;
   },
 ): Response {
   const prefix = (options.mountPrefix ?? "").replace(/\/+$/, "");
@@ -89,8 +90,78 @@ export function serveVirtualPreviewRequest(
       const safeFile = confinePath(options.distDir, rel, "pack asset");
       if (!existsSync(safeFile))
         return new Response("Not Found", { status: 404, headers: baseHeaders });
-      return new Response(readFileSync(safeFile), {
-        headers: { ...baseHeaders, "Content-Type": getPreviewMimeType(safeFile) },
+      const buf = readFileSync(safeFile);
+      const contentType = getPreviewMimeType(safeFile);
+      const total = buf.byteLength;
+      const rangeHeader = options.rangeHeader?.trim();
+      if (rangeHeader) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+        if (!match || (match[1] === "" && match[2] === "") || total === 0) {
+          return new Response(null, {
+            status: 416,
+            headers: {
+              ...baseHeaders,
+              "Content-Range": `bytes */${total}`,
+              "Accept-Ranges": "bytes",
+            },
+          });
+        }
+        let start: number;
+        let end: number;
+        if (match[1] === "") {
+          const suffix = Number.parseInt(match[2] ?? "", 10);
+          if (!Number.isFinite(suffix) || suffix <= 0) {
+            return new Response(null, {
+              status: 416,
+              headers: {
+                ...baseHeaders,
+                "Content-Range": `bytes */${total}`,
+                "Accept-Ranges": "bytes",
+              },
+            });
+          }
+          start = Math.max(0, total - suffix);
+          end = total - 1;
+        } else {
+          start = Number.parseInt(match[1] ?? "", 10);
+          end = match[2] ? Number.parseInt(match[2], 10) : total - 1;
+          if (
+            !Number.isFinite(start) ||
+            !Number.isFinite(end) ||
+            start < 0 ||
+            start >= total ||
+            end < start
+          ) {
+            return new Response(null, {
+              status: 416,
+              headers: {
+                ...baseHeaders,
+                "Content-Range": `bytes */${total}`,
+                "Accept-Ranges": "bytes",
+              },
+            });
+          }
+          end = Math.min(end, total - 1);
+        }
+        const chunk = buf.subarray(start, end + 1);
+        return new Response(chunk, {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            "Content-Type": contentType,
+            "Accept-Ranges": "bytes",
+            "Content-Range": `bytes ${start}-${end}/${total}`,
+            "Content-Length": String(chunk.byteLength),
+          },
+        });
+      }
+      return new Response(buf, {
+        headers: {
+          ...baseHeaders,
+          "Content-Type": contentType,
+          "Accept-Ranges": "bytes",
+          "Content-Length": String(total),
+        },
       });
     }
 
@@ -131,6 +202,7 @@ export function createVirtualPreviewServer(
         mountPrefix: options.mountPrefix,
         packBaseMeta: options.packBaseMeta,
         cspHeader: options.cspHeader,
+        rangeHeader: req.headers.get("range"),
       });
     },
   });

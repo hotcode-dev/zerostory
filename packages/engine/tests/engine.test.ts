@@ -262,11 +262,34 @@ describe("@zerostory/engine", () => {
           sha256: SHA_A,
           loop: true,
         };
+        manifest.assets.click_sfx = {
+          kind: "audio",
+          path: "assets/audio/click.wav",
+          format: "wav",
+          bytes: 2048,
+          sha256: SHA_A,
+          loop: false,
+        };
         return {
           ok: true,
           status: 200,
           json: async () => manifest,
           text: async () => JSON.stringify(manifest),
+        };
+      }
+      if (rawUrl.includes("chunks/chunk-1.json") && res.ok) {
+        const chunk = (await res.json()) as StoryletChunk;
+        const first = chunk.storylets[0];
+        if (first) {
+          first.audioTag = "rain_loop";
+          first.sfxTag = "click_sfx";
+          if (first.actions[0]) first.actions[0].sfxTag = "click_sfx";
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => chunk,
+          text: async () => JSON.stringify(chunk),
         };
       }
       return res;
@@ -282,8 +305,25 @@ describe("@zerostory/engine", () => {
     expect(view.turnDelta).toBeNull();
     expect(view.uiPhaseLabel).toBe("ui.phase_label 1/2 • ui.turn_label 1");
     expect(view.axes.length).toBe(1);
+    expect(view.hasAudioAssets).toBe(true);
+    expect(view.currentStorylet?.audioTag).toBe("rain_loop");
+    expect(view.currentStorylet?.audioUrl).toContain("assets/audio/rain.ogg?v=");
+    expect(view.currentStorylet?.audioAsset?.loop).toBe(true);
+    expect(view.currentStorylet?.sfxTag).toBe("click_sfx");
+    expect(view.currentStorylet?.sfxUrl).toContain("assets/audio/click.wav?v=");
+    expect(view.currentStorylet?.actions[0]?.sfxTag).toBe("click_sfx");
+    expect(view.currentStorylet?.actions[0]?.sfxUrl).toContain("assets/audio/click.wav?v=");
     expect(requestedUrls.some((u) => u.includes("assets/beach_day.png"))).toBe(false);
     expect(requestedUrls.some((u) => u.includes("assets/audio/rain.ogg"))).toBe(false);
+    expect(requestedUrls.some((u) => u.includes("assets/audio/click.wav"))).toBe(false);
+
+    // Without audio assets, hasAudioAssets is false
+    const plain = await createGameSession({
+      packUrl: ".",
+      fetcher: createFixtureFetcher(),
+      seed: 42,
+    });
+    expect(plain.view.hasAudioAssets).toBe(false);
 
     const v2 = await session.choose({ kind: "button", actionId: "a1_search_wreck" });
     expect(v2.turnDelta?.addedItems).toContain("flare_gun");

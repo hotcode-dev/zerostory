@@ -249,6 +249,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
       bodyKey: "storylet.s1.body",
       bgTag: "beach_day",
       audioTag: "rain_loop",
+      sfxTag: "thunder_clap",
       isBeatCheckpoint: true,
       priority: 1,
       weight: 10,
@@ -260,6 +261,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
           labelKey: "storylet.s1.action.a1.label",
           outcomeTextKey: "storylet.s1.action.a1.outcome",
           timeCost: 4,
+          sfxTag: "choice_click",
           effects: [{ op: "stat_delta", stat: "health", delta: -5 }],
         },
       ],
@@ -470,5 +472,71 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
       expect(jsonSchema).not.toBeNull();
       expect(name.length).toBeGreaterThan(0);
     }
+  });
+
+  test("validates optional audio tracks, synth generator config, and sfxTag fields", () => {
+    const world = WorldSourceConfigSchema.safeParse({
+      sourceSchemaVersion: 1,
+      slug: "audio-world",
+      defaultLocale: "en",
+      locales: ["en"],
+      title: "Audio World",
+      chunkStrategy: "single",
+      ticksPerPhase: 3,
+      maxPhase: 1,
+      chunks: [{ id: "c1" }],
+      stats: [{ id: "hp", label: "HP", initial: 50, min: 0, max: 100 }],
+      endings: [
+        {
+          id: "e1",
+          title: "End",
+          epilogue: "Done",
+          category: "rescue",
+          priority: 1,
+          bgTag: "room",
+          audioTag: "victory_bgm",
+          sfxTag: "chime_sfx",
+          condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+        },
+      ],
+      fallbackEndingId: "e1",
+      audio: {
+        tracks: {
+          storm_loop: { loop: true },
+          victory_bgm: { loop: false },
+        },
+        generator: {
+          kind: "synth",
+          seed: "mock-seed",
+          tracks: [
+            { tag: "storm_loop", preset: "storm", durationSec: 2.4, loop: true },
+            { tag: "choice_click", preset: "click", loop: false },
+          ],
+        },
+      },
+    });
+    expect(world.success).toBe(true);
+    if (world.success) {
+      expect(world.data.audio?.generator?.sampleRate).toBe(22050);
+    }
+
+    expect(
+      StoryletSourceSchema.safeParse({
+        id: "s1",
+        bgTag: "room",
+        audioTag: "storm_loop",
+        sfxTag: "danger_sfx",
+        title: "Title",
+        body: "Body",
+        actions: [
+          {
+            id: "a1",
+            label: "Act",
+            outcomeText: "Ok",
+            sfxTag: "choice_click",
+          },
+        ],
+      }).success,
+    ).toBe(true);
   });
 });

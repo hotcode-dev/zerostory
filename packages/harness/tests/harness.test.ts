@@ -92,6 +92,39 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(res.diagnostics.find((d) => d.code === "UNKNOWN_AUDIO_TAG")?.file).toBe(
       "storylets/chunk-1/s_bad.json",
     );
+
+    // sfxTag validation on storylet, action, and ending + inspectEntity consumers
+    const sfxBundle = loadMiniIslandBundle();
+    sfxBundle.manifest.assets.click_sfx = {
+      kind: "audio",
+      path: "assets/audio/click_sfx.wav",
+      format: "wav",
+      bytes: 1024,
+      sha256: "a".repeat(64),
+      loop: false,
+    };
+    const firstChunk = sfxBundle.chunks["chunk-1"];
+    if (firstChunk?.storylets[0]) {
+      firstChunk.storylets[0].sfxTag = "click_sfx";
+      if (firstChunk.storylets[0].actions[0]) {
+        firstChunk.storylets[0].actions[0].sfxTag = "missing_action_sfx";
+      }
+      if (firstChunk.storylets[0].actions[1]) {
+        firstChunk.storylets[0].actions[1].sfxTag = "click_sfx";
+      }
+    }
+    if (sfxBundle.globalChunk.endings[0]) {
+      sfxBundle.globalChunk.endings[0].sfxTag = "missing_ending_sfx";
+    }
+    const sfxRes = validateWorldStatic(sfxBundle);
+    const sfxMissing = sfxRes.diagnostics.filter((d) => d.code === "UNKNOWN_AUDIO_TAG");
+    expect(sfxMissing.some((d) => d.message.includes("missing_action_sfx"))).toBe(true);
+    expect(sfxMissing.some((d) => d.message.includes("missing_ending_sfx"))).toBe(true);
+
+    const inspected = inspectEntity(sfxBundle, "click_sfx", "audioTag");
+    expect(inspected.ok).toBe(true);
+    expect(inspected.consumers.some((c) => c.startsWith("storylet:"))).toBe(true);
+    expect(inspected.consumers.some((c) => c.includes("#action:"))).toBe(true);
   });
 
   test("inspectEntity resolves producers/consumers and reports ambiguity", () => {

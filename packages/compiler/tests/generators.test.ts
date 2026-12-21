@@ -9,6 +9,9 @@ import {
 } from "@zerostory/schema";
 import { generateDicebearAvatars } from "../src/generators/dicebear-avatars.ts";
 import { generateIdentityPool } from "../src/generators/identity-pool.ts";
+import { generateSfxAssets, synthesizeWavBuffer } from "../src/generators/sfx-synth.ts";
+import { bundleWorldAssets } from "../src/media/asset-bundler.ts";
+import { probeAudioBuffer } from "../src/media/image-probe.ts";
 
 const tempDirs: string[] = [];
 
@@ -86,5 +89,56 @@ describe("generators", () => {
     expect(parsed.countries.map((c) => c.code)).toEqual(["TH", "JP"]);
     expect(parsed.jobs.en?.length).toBeGreaterThan(0);
     expect(parsed.jobs.th?.length).toBeGreaterThan(0);
+  });
+
+  test("synthesizeWavBuffer is deterministic and passes WAV magic-byte probe", () => {
+    const a = synthesizeWavBuffer({ preset: "storm", seed: "seed-1", durationSec: 0.4 });
+    const b = synthesizeWavBuffer({ preset: "storm", seed: "seed-1", durationSec: 0.4 });
+    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
+    const probed = probeAudioBuffer(Buffer.from(a), "wav", 5_242_880);
+    expect(probed.format).toBe("wav");
+    expect(probed.bytes).toBe(a.byteLength);
+
+    const click = synthesizeWavBuffer({ preset: "click", seed: "seed-1" });
+    expect(probeAudioBuffer(Buffer.from(click), "wav", 5_242_880).format).toBe("wav");
+  });
+
+  test("generateSfxAssets supports batch and single-track modes and bundler propagates loop", () => {
+    const dir = makeTemp();
+    const world = WorldSourceConfigSchema.parse({
+      ...sampleWorld(),
+      audio: {
+        tracks: { rain_bg: { loop: false } },
+        generator: {
+          kind: "synth",
+          seed: "mock-seed",
+          sampleRate: 16000,
+          tracks: [
+            { tag: "rain_bg", preset: "rain", durationSec: 0.3, loop: true },
+            { tag: "ui_click", preset: "click", loop: false },
+          ],
+        },
+      },
+    });
+
+    const batch = generateSfxAssets(dir, world);
+    expect(batch.files).toHaveLength(2);
+    expect(existsSync(join(dir, "assets/audio/rain_bg.wav"))).toBe(true);
+
+    const single = generateSfxAssets(dir, world, {
+      tag: "win_stinger",
+      preset: "victory",
+      durationSec: 0.3,
+      loop: false,
+    });
+    expect(single.files[0]?.tag).toBe("win_stinger");
+    expect(existsSync(join(dir, "assets/audio/win_stinger.wav"))).toBe(true);
+
+    const bundled = bundleWorldAssets(dir, world);
+    const rainEntry = bundled.assets.rain_bg;
+    const clickEntry = bundled.assets.ui_click;
+    // audio.tracks overrides generator loop
+    expect(rainEntry?.kind === "audio" && rainEntry.loop).toBe(false);
+    expect(clickEntry?.kind === "audio" && clickEntry.loop).toBe(false);
   });
 });

@@ -3,7 +3,7 @@
 ## Visual Direction
 
 **Cartographic Atlas Workbench** (`Operate` mode, `seed:6b8863dc27d656fb`).
-A calm, high-contrast local authoring workbench built on warm parchment working surfaces (`#F4F2EC` / `#FAF8F4`) anchored by a deep Atlantic-slate navigation rail (`#18262E`). The persistent **World Stage Meridian** (`Recipe → Forge Run → Coverage → 9:16 Preview`) in each world's sticky header unifies stage navigation and live artifact readiness (`Built`, `Report Ready`).
+A calm, high-contrast local authoring workbench built on warm parchment working surfaces (`#F4F2EC` / `#FAF8F4`) anchored by a deep Atlantic-slate navigation rail (`#18262E`). The persistent **World Stage Meridian** (`World Config → Coverage → Preview`) in each world's sticky header unifies stage navigation and live artifact readiness (`Built`, `Report Ready`, `Stale`).
 
 ## Color Tokens
 
@@ -22,7 +22,7 @@ Defined in `ui/src/lib/styles/tokens.css`:
 | Muted Ink | `--ink-muted` | `#5c6e78` | Helper text, slugs, placeholders |
 | Primary Accent | `--accent` | `#c25228` | Primary actions, focus rings, caret |
 | Success | `--success` | `#1f7a68` | Valid schema, built status, pass gates |
-| Warning | `--warning` | `#9a6508` | Unsaved state, retries, reconnecting WS |
+| Warning | `--warning` | `#9a6508` | Unsaved state, stale build, SSE reconnect |
 | Danger | `--danger` | `#b83227` | Validation errors, cancel run, failures |
 
 ## Typography & Surfaces
@@ -35,10 +35,10 @@ Defined in `ui/src/lib/styles/tokens.css`:
 ## Layout & Responsive Architecture
 
 - **Desktop (`>=861px`):** Two-zone shell (`248px` sticky Atlantic-slate rail + fluid parchment workspace). Project routes pin `WorldMeridian` at the top of the main column.
-- **Mobile (`<=860px`):** Rail collapses into a sticky Atlantic-slate top bar with a slide-over drawer (`268px`); `WorldMeridian` stage track stays horizontally scrollable with full touch targets; multi-column recipe and settings forms stack cleanly to a single column.
+- **Mobile (`<=860px`):** Rail collapses into a sticky Atlantic-slate top bar with a slide-over drawer (`268px`); `WorldMeridian` stage track stays horizontally scrollable with full touch targets; multi-column config forms stack cleanly to a single column.
 
 ## Shared Components
 
 - `ui/src/lib/components/Icon.svelte` — Consistent `1.8px`-stroke inline SVG icon vocabulary.
-- `ui/src/lib/components/WorldMeridian.svelte` — Sticky project header with breadcrumb, 4-stage workflow bar, readiness pips, and contextual actions slot.
-- `ui/src/lib/stores/workspace.svelte.ts` — Shared Svelte 5 reactive workspace store keeping the rail's world list, build pips, and provider status synchronized across routes.
+- `ui/src/lib/components/WorldMeridian.svelte` — Sticky project header with breadcrumb, 3-stage workflow bar, readiness pips, and contextual actions slot.
+- `ui/src/lib/stores/workspace.svelte.ts` — Shared Svelte 5 reactive workspace store keeping the rail's world list and build pips synchronized across routes.

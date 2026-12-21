@@ -398,6 +398,22 @@ export function validateWorldStatic(
         ),
       );
     }
+    if (ending.sfxTag && !audioTags.has(ending.sfxTag)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_AUDIO_TAG",
+            entityId: ending.id,
+            message: `Ending "${ending.id}" references unknown sfxTag "${ending.sfxTag}".`,
+            hint: `Add assets/audio/${ending.sfxTag}.{mp3,ogg,wav} or remove sfxTag.`,
+          },
+          `ending:${ending.id}`,
+          provenance,
+        ),
+      );
+    }
     if (!defaultKeys.has(ending.titleKey)) {
       diagnostics.push(
         attachProv(
@@ -476,6 +492,24 @@ export function validateWorldStatic(
             chunkId: storylet.chunkId,
             message: `Storylet "${storylet.id}" references unknown audioTag "${storylet.audioTag}".`,
             hint: `Add assets/audio/${storylet.audioTag}.{mp3,ogg,wav} or remove audioTag.`,
+          },
+          pKey,
+          provenance,
+        ),
+      );
+    }
+    if (storylet.sfxTag && !audioTags.has(storylet.sfxTag)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_AUDIO_TAG",
+            storyletId: storylet.id,
+            entityId: storylet.id,
+            chunkId: storylet.chunkId,
+            message: `Storylet "${storylet.id}" references unknown sfxTag "${storylet.sfxTag}".`,
+            hint: `Add assets/audio/${storylet.sfxTag}.{mp3,ogg,wav} or remove sfxTag.`,
           },
           pKey,
           provenance,
@@ -608,6 +642,24 @@ export function validateWorldStatic(
               chunkId: storylet.chunkId,
               locale: bundle.manifest.defaultLocale,
               message: `Missing locale key "${action.outcomeTextKey}".`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      if (action.sfxTag && !audioTags.has(action.sfxTag)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_AUDIO_TAG",
+              storyletId: storylet.id,
+              entityId: action.id,
+              chunkId: storylet.chunkId,
+              message: `Action "${action.id}" in storylet "${storylet.id}" references unknown sfxTag "${action.sfxTag}".`,
+              hint: `Add assets/audio/${action.sfxTag}.{mp3,ogg,wav} or remove sfxTag.`,
             },
             pKey,
             provenance,
@@ -931,9 +983,15 @@ export function inspectEntity(
     for (const s of allStorylets) if (s.bgTag === id) consumers.add(`storylet:${s.id}`);
     for (const e of bundle.globalChunk.endings) if (e.bgTag === id) consumers.add(`ending:${e.id}`);
   } else if (chosenKind === "audioTag") {
-    for (const s of allStorylets) if (s.audioTag === id) consumers.add(`storylet:${s.id}`);
-    for (const e of bundle.globalChunk.endings)
-      if (e.audioTag === id) consumers.add(`ending:${e.id}`);
+    for (const s of allStorylets) {
+      if (s.audioTag === id || s.sfxTag === id) consumers.add(`storylet:${s.id}`);
+      for (const a of s.actions) {
+        if (a.sfxTag === id) consumers.add(`storylet:${s.id}#action:${a.id}`);
+      }
+    }
+    for (const e of bundle.globalChunk.endings) {
+      if (e.audioTag === id || e.sfxTag === id) consumers.add(`ending:${e.id}`);
+    }
   } else if (chosenKind === "stat" || chosenKind === "axis") {
     for (const s of allStorylets) {
       if (s.condition) {

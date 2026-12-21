@@ -19,7 +19,7 @@ my-world/
   identity-pool.json              # Optional persona pool (generated or hand-edited)
   assets/scenes/<bgTag>.<ext>     # 1:1 scene art (.svg, .png, .webp, .jpeg)
   assets/avatars/pack.json        # Avatar manifest + static images
-  assets/audio/<audioTag>.<ext>   # Reserved audio slot (.mp3, .ogg, .wav)
+  assets/audio/<audioTag>.<ext>   # Audio assets (.mp3, .ogg, .wav) for BGM/SFX
 ```
 
 - Keep default-locale prose **inline** in `world.json` and `storylets/`. Do **not** create `locales/<defaultLocale>/`.
@@ -78,11 +78,14 @@ my-world/
 
 - **Default scene aspect ratio is `1:1`** (`tolerance: 0.05`). Square art matches PixelLab and standard AI image generators and fits the `1080x1920` result card's `1080x1080` square stage without cropping.
 - Set `"pixelated": true` in `media` or avatar entries for crisp pixel art (`image-rendering: pixelated`).
+- **Audio (`audioTag` & `sfxTag`):** Supply real `.mp3`, `.ogg`, or `.wav` assets under `assets/audio/<tag>.<ext>` (for production worlds, generated with dedicated sound tools such as ElevenLabs or sound libraries, parallel to PixelLab for images). Set `audioTag` on storylets/endings for scene BGM (persists across silent storylets; fades out on endings without `audioTag`) and `sfxTag` on actions/storylets/endings for one-shot SFX. Override looping per track via `audio.tracks.<tag>.loop` in `world.json`.
 - SVGs are strictly sanitized (no `<script>`, `<foreignObject>`, event handlers, `<!DOCTYPE>`, external URLs, or inline `style`). Raster images are header-probed for bounds.
-- Optional deterministic generators (require `optionalDependencies` installed):
+- Optional deterministic generators (placeholder/mock/test assets; `avatars`/`identity` require `optionalDependencies` installed, `sfx` is zero-dependency):
   ```sh
   zerostory generate avatars [worldDir] --json
   zerostory generate identity [worldDir] --json
+  zerostory generate sfx [worldDir] --json                                   # Uses world.json audio.generator
+  zerostory generate sfx [worldDir] --preset storm --tag storm_bg --json     # Mock/test single .wav track
   ```
 - Install this skill into an agent harness anytime:
   ```sh

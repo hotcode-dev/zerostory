@@ -342,6 +342,7 @@ export function loadWorldSource(
               labelKey,
               outcomeTextKey,
               timeCost: a.timeCost,
+              ...(a.sfxTag ? { sfxTag: a.sfxTag } : {}),
               ...(a.condition ? { condition: a.condition } : {}),
               effects: a.effects,
             };
@@ -354,6 +355,7 @@ export function loadWorldSource(
             bodyKey: `storylet.${src.id}.body`,
             bgTag: src.bgTag,
             ...(src.audioTag ? { audioTag: src.audioTag } : {}),
+            ...(src.sfxTag ? { sfxTag: src.sfxTag } : {}),
             ...(src.condition ? { condition: src.condition } : {}),
             isBeatCheckpoint: src.isBeatCheckpoint,
             priority: src.priority,
@@ -530,6 +532,7 @@ export function loadWorldSource(
       epilogueKey: `ending.${e.id}.epilogue`,
       bgTag: e.bgTag,
       ...(e.audioTag ? { audioTag: e.audioTag } : {}),
+      ...(e.sfxTag ? { sfxTag: e.sfxTag } : {}),
       ...(e.archetypeId ? { archetypeId: e.archetypeId } : {}),
     })),
     fallbackEndingId: world.fallbackEndingId,

@@ -48,6 +48,9 @@ export interface ActionView {
   id: string;
   label: string;
   timeCost: number;
+  sfxTag?: string;
+  sfxUrl?: string;
+  sfxAsset?: AudioAssetManifestEntry;
 }
 
 export interface StoryletView {
@@ -59,7 +62,11 @@ export interface StoryletView {
   bgUrl: string;
   bgAsset?: AssetManifestEntry;
   audioTag?: string;
+  audioUrl?: string;
   audioAsset?: AudioAssetManifestEntry;
+  sfxTag?: string;
+  sfxUrl?: string;
+  sfxAsset?: AudioAssetManifestEntry;
   actions: ActionView[];
 }
 
@@ -72,7 +79,11 @@ export interface EndingView {
   bgUrl: string;
   bgAsset?: AssetManifestEntry;
   audioTag?: string;
+  audioUrl?: string;
   audioAsset?: AudioAssetManifestEntry;
+  sfxTag?: string;
+  sfxUrl?: string;
+  sfxAsset?: AudioAssetManifestEntry;
 }
 
 export interface ResultCardPayload {
@@ -120,6 +131,7 @@ export interface SessionView {
   lastOutcomeText: string | null;
   ending: EndingView | null;
   isGameOver: boolean;
+  hasAudioAssets: boolean;
   resultCardPayload: ResultCardPayload | null;
   avatarState?: AvatarResolvedState;
   persona?: ResolvedPersonaView;
@@ -501,6 +513,8 @@ export class GameSession {
     );
     const milestones = state.milestones.map((key) => this.loader.tryTranslate(key, state) ?? key);
 
+    const hasAudioAssets = Object.values(manifest.assets).some((a) => a.kind === "audio");
+
     let storyletView: StoryletView | null = null;
     if (this.currentStorylet) {
       const visibleActions = this.currentStorylet.actions
@@ -509,6 +523,13 @@ export class GameSession {
           id: a.id,
           label: this.loader.translate(a.labelKey, state, persona),
           timeCost: a.timeCost,
+          ...(a.sfxTag
+            ? {
+                sfxTag: a.sfxTag,
+                sfxUrl: this.loader.getAssetUrl(a.sfxTag),
+                sfxAsset: this.loader.getAudioAsset(a.sfxTag),
+              }
+            : {}),
         }));
 
       storyletView = {
@@ -522,7 +543,15 @@ export class GameSession {
         ...(this.currentStorylet.audioTag
           ? {
               audioTag: this.currentStorylet.audioTag,
+              audioUrl: this.loader.getAssetUrl(this.currentStorylet.audioTag),
               audioAsset: this.loader.getAudioAsset(this.currentStorylet.audioTag),
+            }
+          : {}),
+        ...(this.currentStorylet.sfxTag
+          ? {
+              sfxTag: this.currentStorylet.sfxTag,
+              sfxUrl: this.loader.getAssetUrl(this.currentStorylet.sfxTag),
+              sfxAsset: this.loader.getAudioAsset(this.currentStorylet.sfxTag),
             }
           : {}),
         actions: visibleActions,
@@ -542,7 +571,15 @@ export class GameSession {
         ...(this.currentEnding.audioTag
           ? {
               audioTag: this.currentEnding.audioTag,
+              audioUrl: this.loader.getAssetUrl(this.currentEnding.audioTag),
               audioAsset: this.loader.getAudioAsset(this.currentEnding.audioTag),
+            }
+          : {}),
+        ...(this.currentEnding.sfxTag
+          ? {
+              sfxTag: this.currentEnding.sfxTag,
+              sfxUrl: this.loader.getAssetUrl(this.currentEnding.sfxTag),
+              sfxAsset: this.loader.getAudioAsset(this.currentEnding.sfxTag),
             }
           : {}),
       };
@@ -576,6 +613,7 @@ export class GameSession {
         : null,
       ending: endingView,
       isGameOver: this.currentEnding !== null,
+      hasAudioAssets,
       resultCardPayload: this.getResultCardPayload(),
       avatarState,
       persona,

@@ -1,6 +1,7 @@
 {
   "id": "s07_oil_leak",
   "bgTag": "generator_room",
+  "audioTag": "lantern_hum",
   "isBeatCheckpoint": true,
   "priority": 10,
   "weight": 1,

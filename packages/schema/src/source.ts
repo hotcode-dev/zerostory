@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AudioConfigSchema } from "./audio.ts";
 import { AvatarConfigSchema } from "./avatar.ts";
 import { IdentityConfigSchema } from "./identity.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
@@ -56,6 +57,7 @@ export const SourceEndingSchema = z.object({
   priority: z.number().int(),
   bgTag: EntityIdSchema,
   audioTag: EntityIdSchema.optional(),
+  sfxTag: EntityIdSchema.optional(),
   archetypeId: EntityIdSchema.optional(),
 });
 export type SourceEnding = z.infer<typeof SourceEndingSchema>;
@@ -119,6 +121,7 @@ export const WorldSourceConfigSchema = z
     archetypes: z.array(SourceArchetypeSchema).default([]),
     palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
     media: SceneMediaConfigSchema.optional(),
+    audio: AudioConfigSchema.optional(),
     qa: WorldQaConfigSchema.optional(),
     avatar: AvatarConfigSchema.optional(),
     identity: IdentityConfigSchema.optional(),
@@ -155,6 +158,7 @@ export const StoryletActionSourceSchema = z.object({
   label: z.string().min(1),
   outcomeText: z.string().min(1),
   timeCost: z.number().int().min(0).default(1),
+  sfxTag: EntityIdSchema.optional(),
   condition: PredicateSchema.optional(),
   effects: z.array(EffectSchema).default([]),
 });
@@ -164,6 +168,7 @@ export const StoryletSourceSchema = z.object({
   id: EntityIdSchema,
   bgTag: EntityIdSchema,
   audioTag: EntityIdSchema.optional(),
+  sfxTag: EntityIdSchema.optional(),
   condition: PredicateSchema.optional(),
   isBeatCheckpoint: z.boolean().default(false),
   priority: z.number().int().default(0),

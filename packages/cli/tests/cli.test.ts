@@ -178,4 +178,58 @@ describe("@zerostory/cli", () => {
     expect(forced.exitCode).toBe(0);
     expect(readFileSync(skillPath, "utf8")).toContain("ZeroStory World Authoring");
   });
+
+  test("generate sfx supports single-track flags, batch world.json mode, and exits 2 on invalid preset/missing config", () => {
+    const tmp = makeTemp("zs-sfx-");
+    const worldDir = join(tmp, "audio-world");
+    expect(runCli(["init", worldDir, "--template", "minimal", "--json"], tmp).exitCode).toBe(0);
+
+    // Missing config and no flags -> exit 2
+    const missing = runCli(["generate", "sfx", worldDir, "--json"], tmp);
+    expect(missing.exitCode).toBe(2);
+
+    // Invalid preset -> exit 2
+    const invalid = runCli(
+      ["generate", "sfx", worldDir, "--preset", "laser_beam", "--tag", "fx", "--json"],
+      tmp,
+    );
+    expect(invalid.exitCode).toBe(2);
+
+    // Single-track mode -> exit 0
+    const single = runCli(
+      [
+        "generate",
+        "sfx",
+        worldDir,
+        "--preset",
+        "click",
+        "--tag",
+        "ui_click",
+        "--seed",
+        "s1",
+        "--loop=false",
+        "--json",
+      ],
+      tmp,
+    );
+    expect(single.exitCode).toBe(0);
+    expect(existsSync(join(worldDir, "assets/audio/ui_click.wav"))).toBe(true);
+
+    // Batch mode via world.json audio.generator
+    const worldPath = join(worldDir, "world.json");
+    const world = JSON.parse(readFileSync(worldPath, "utf8")) as Record<string, unknown>;
+    world.audio = {
+      generator: {
+        kind: "synth",
+        seed: "batch-seed",
+        sampleRate: 16000,
+        tracks: [{ tag: "wind_bg", preset: "wind", durationSec: 0.3, loop: true }],
+      },
+    };
+    writeFileSync(worldPath, JSON.stringify(world, null, 2));
+
+    const batch = runCli(["generate", "sfx", worldDir, "--json"], tmp);
+    expect(batch.exitCode).toBe(0);
+    expect(existsSync(join(worldDir, "assets/audio/wind_bg.wav"))).toBe(true);
+  });
 });

@@ -151,6 +151,20 @@ describe("exporter & preview-server", () => {
 
       const travRes = await fetch(`${srv.url}/__pack__/..%2Fworld.json`);
       expect(travRes.status).toBe(403);
+
+      // Byte-range requests for audio/media streaming
+      expect(manifestRes.headers.get("accept-ranges")).toBe("bytes");
+      const rangeRes = await fetch(`${srv.url}/__pack__/manifest.json`, {
+        headers: { Range: "bytes=0-15" },
+      });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get("content-range")).toMatch(/^bytes 0-15\/\d+$/);
+      expect((await rangeRes.arrayBuffer()).byteLength).toBe(16);
+
+      const badRangeRes = await fetch(`${srv.url}/__pack__/manifest.json`, {
+        headers: { Range: "bytes=999999-1000000" },
+      });
+      expect(badRangeRes.status).toBe(416);
     } finally {
       srv.stop();
     }

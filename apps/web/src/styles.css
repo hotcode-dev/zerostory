@@ -142,6 +142,37 @@ button:focus-visible {
   text-overflow: ellipsis;
 }
 
+.ledger-controls {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.audio-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: var(--paper-sunk);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.audio-btn.is-muted {
+  color: var(--ink-muted);
+}
+
+.audio-icon {
+  width: 16px;
+  height: 16px;
+}
+
 .locale-bar {
   display: flex;
   flex: 0 0 auto;

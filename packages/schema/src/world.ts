@@ -24,6 +24,7 @@ export const ActionSchema = z.object({
   labelKey: z.string().min(1),
   outcomeTextKey: z.string().min(1),
   timeCost: z.number().int().min(0),
+  sfxTag: EntityIdSchema.optional(),
   condition: PredicateSchema.optional(),
   effects: z.array(EffectSchema),
 });
@@ -36,6 +37,7 @@ export const StoryletSchema = z.object({
   bodyKey: z.string().min(1),
   bgTag: EntityIdSchema,
   audioTag: EntityIdSchema.optional(),
+  sfxTag: EntityIdSchema.optional(),
   condition: PredicateSchema.optional(),
   isBeatCheckpoint: z.boolean(),
   priority: z.number().int(),
@@ -60,6 +62,7 @@ export const EndingSchema = z.object({
   epilogueKey: z.string().min(1),
   bgTag: EntityIdSchema,
   audioTag: EntityIdSchema.optional(),
+  sfxTag: EntityIdSchema.optional(),
   archetypeId: EntityIdSchema.optional(),
 });
 export type Ending = z.infer<typeof EndingSchema>;
