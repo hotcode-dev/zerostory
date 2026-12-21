@@ -7,7 +7,6 @@
       "devDependencies": {
         "@biomejs/biome": "^1.9.4",
         "@types/bun": "^1.2.0",
-        "playwright": "^1.51.0",
         "typescript": "^5.8.0",
       },
     },
@@ -91,18 +90,6 @@
       "optionalPeers": [
         "@zerostory/schema",
       ],
-    },
-    "packages/forge": {
-      "name": "@zerostory/forge",
-      "version": "0.1.0",
-      "dependencies": {
-        "@faker-js/faker": "^10.6.0",
-        "@zerostory/engine": "workspace:*",
-        "@zerostory/harness": "workspace:*",
-        "@zerostory/schema": "workspace:*",
-        "fast-xml-parser": "^4.5.0",
-        "zod": "^4.0.0",
-      },
     },
     "packages/harness": {
       "name": "@zerostory/harness",
@@ -292,8 +279,6 @@
     "@zerostory/compiler": ["@zerostory/compiler@workspace:packages/compiler"],
 
     "@zerostory/engine": ["@zerostory/engine@workspace:packages/engine"],
-
-    "@zerostory/forge": ["@zerostory/forge@workspace:packages/forge"],
 
     "@zerostory/harness": ["@zerostory/harness@workspace:packages/harness"],
 
