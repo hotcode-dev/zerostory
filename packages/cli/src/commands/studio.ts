@@ -21,7 +21,12 @@ export async function runStudio(argv: ReadonlyArray<string>): Promise<number> {
         port: number;
         shellDir?: string;
         noOpen?: boolean;
-      }) => Promise<{ stop?: () => void }>;
+      }) => Promise<{
+        url?: string;
+        authUrl?: string;
+        previewOrigin?: string;
+        stop?: () => void;
+      }>;
     };
     if (typeof mod.startStudioServer !== "function") {
       throw new Error("@zerostory/studio does not export startStudioServer.");
@@ -32,7 +37,34 @@ export async function runStudio(argv: ReadonlyArray<string>): Promise<number> {
     } catch {
       shellDir = undefined;
     }
-    await mod.startStudioServer({ rootDir, port, shellDir, noOpen });
+    const handle = await mod.startStudioServer({ rootDir, port, shellDir, noOpen });
+    if (handle.url) {
+      process.stdout.write(`ZeroStory Studio running at ${handle.url}\n`);
+    }
+    if (handle.previewOrigin) {
+      process.stdout.write(`Cookie-free preview host at ${handle.previewOrigin}\n`);
+    }
+    if (handle.authUrl) {
+      process.stdout.write(`Open this launch URL to authenticate:\n  ${handle.authUrl}\n`);
+    }
+    if (!noOpen && handle.authUrl && process.platform === "darwin") {
+      try {
+        Bun.spawn(["open", handle.authUrl], { stdout: "ignore", stderr: "ignore" });
+      } catch {
+        // Ignore browser open failure
+      }
+    }
+
+    await new Promise<void>((resolve) => {
+      process.once("SIGINT", () => {
+        handle.stop?.();
+        resolve();
+      });
+      process.once("SIGTERM", () => {
+        handle.stop?.();
+        resolve();
+      });
+    });
     return 0;
   } catch (err) {
     return emitUsageOrRuntimeError("studio", rootDir, err, false);

@@ -1,0 +1,68 @@
+{
+  "id": "d1_s01",
+  "bgTag": "beach_day",
+  "isBeatCheckpoint": true,
+  "priority": 1,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 1 (01): Cracked canteen by the coral shelf",
+  "body": "During Landfall, you spot a cracked canteen near the coral shelf under a glaring noon haze, surrounded by washed wreckage along the shoreline.",
+  "actions": [
+    {
+      "id": "salvage",
+      "label": "Harvest carefully",
+      "outcomeText": "You brace your footing and tuck away what remains usable. The cracked canteen pays off on day 1.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 12
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 2
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        },
+        {
+          "op": "add_milestone",
+          "milestoneKey": "m.made_camp"
+        }
+      ]
+    },
+    {
+      "id": "scout",
+      "label": "Push past and scout",
+      "outcomeText": "You leave the spot untouched and gain a wider view of the terrain. You keep moving past the coral shelf.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

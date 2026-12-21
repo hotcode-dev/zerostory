@@ -1,0 +1,64 @@
+{
+  "id": "d6_s20",
+  "bgTag": "camp_dusk",
+  "isBeatCheckpoint": false,
+  "priority": 6,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 6 (20): Barnacle scraper by the coral shelf",
+  "body": "During Offshore Lights, you spot a barnacle scraper near the coral shelf as sunlight slices sideways through haze, surrounded by horizon haze along the shoreline.",
+  "actions": [
+    {
+      "id": "salvage",
+      "label": "Harvest carefully",
+      "outcomeText": "You brace your footing and tuck away what remains usable. The barnacle scraper pays off on day 6.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "scout",
+      "label": "Push past and scout",
+      "outcomeText": "You leave the spot untouched and gain a wider view of the terrain. You keep moving past the coral shelf.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "id": "d5_s04",
+  "bgTag": "cliff_ridge",
+  "isBeatCheckpoint": false,
+  "priority": 5,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 5 (04): Flint cobble by the pandanus thicket",
+  "body": "During Signal Craft, you spot a flint cobble near the pandanus thicket before the squall bends the palms, surrounded by dry driftwood along the shoreline.",
+  "actions": [
+    {
+      "id": "reinforce",
+      "label": "Lash it securely",
+      "outcomeText": "Tight square knots hold firm against the shifting breeze. The flint cobble pays off on day 5.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "strip",
+      "label": "Strip it for tinder",
+      "outcomeText": "You gather crisp fibers for the signal stack above the beach. You keep moving past the pandanus thicket.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

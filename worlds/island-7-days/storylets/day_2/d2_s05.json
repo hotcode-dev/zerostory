@@ -1,0 +1,64 @@
+{
+  "id": "d2_s05",
+  "bgTag": "jungle_edge",
+  "isBeatCheckpoint": false,
+  "priority": 6,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 2 (05): Ceramic jar shard by the kelp channel",
+  "body": "During Fresh Water, you spot a ceramic jar shard near the kelp channel under a glaring noon haze, surrounded by rainwater catch along the shoreline.",
+  "actions": [
+    {
+      "id": "pry",
+      "label": "Pry loose the catch",
+      "outcomeText": "Salt-crusted wood gives way, exposing dry material underneath. The ceramic jar shard pays off on day 2.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 12
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 2
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "reroute",
+      "label": "Skirt the slippery edge",
+      "outcomeText": "Choosing longer footing keeps your knees intact and energy steady. You keep moving past the kelp channel.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

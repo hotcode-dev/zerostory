@@ -1,0 +1,64 @@
+{
+  "id": "d5_s14",
+  "bgTag": "jungle_edge",
+  "isBeatCheckpoint": false,
+  "priority": 5,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 5 (14): Frayed nylon coil by the salt pan",
+  "body": "During Signal Craft, you spot a frayed nylon coil near the salt pan as crabs scatter sideways into burrows, surrounded by dry driftwood along the shoreline.",
+  "actions": [
+    {
+      "id": "pry",
+      "label": "Pry loose the catch",
+      "outcomeText": "Salt-crusted wood gives way, exposing dry material underneath. The frayed nylon coil pays off on day 5.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "reroute",
+      "label": "Skirt the slippery edge",
+      "outcomeText": "Choosing longer footing keeps your knees intact and energy steady. You keep moving past the salt pan.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

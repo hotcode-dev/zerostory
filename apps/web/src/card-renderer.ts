@@ -395,21 +395,9 @@ export async function renderResultCardPng(
   return new File([blob], `zerostory-${payload.endingId}.png`, { type: "image/png" });
 }
 
-export function shareResultCard(file: File): void {
-  const nav = navigator as Navigator & {
-    canShare?: (data: { files?: File[] }) => boolean;
-    share?: (data: { files?: File[]; title?: string }) => Promise<void>;
-  };
-  if (typeof nav.canShare === "function" && typeof nav.share === "function") {
-    try {
-      if (nav.canShare({ files: [file] })) {
-        void nav.share({ files: [file], title: file.name });
-        return;
-      }
-    } catch {
-      // Fall through
-    }
-  }
+let shareInFlight = false;
+
+function downloadResultCard(file: File): void {
   const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
@@ -418,4 +406,37 @@ export function shareResultCard(file: File): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export function shareResultCard(file: File): void {
+  const nav = navigator as Navigator & {
+    canShare?: (data: { files?: File[] }) => boolean;
+    share?: (data: { files?: File[]; title?: string }) => Promise<void>;
+  };
+  if (typeof nav.canShare === "function" && typeof nav.share === "function") {
+    if (shareInFlight) {
+      return;
+    }
+    try {
+      if (nav.canShare({ files: [file] })) {
+        shareInFlight = true;
+        nav
+          .share({ files: [file], title: file.name })
+          .catch((err: unknown) => {
+            const name = err instanceof Error ? err.name : "";
+            if (name !== "AbortError") {
+              downloadResultCard(file);
+            }
+          })
+          .finally(() => {
+            shareInFlight = false;
+          });
+        return;
+      }
+    } catch {
+      shareInFlight = false;
+      // Fall through to direct download
+    }
+  }
+  downloadResultCard(file);
 }

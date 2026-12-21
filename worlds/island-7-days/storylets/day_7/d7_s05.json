@@ -1,0 +1,64 @@
+{
+  "id": "d7_s05",
+  "bgTag": "camp_dusk",
+  "isBeatCheckpoint": false,
+  "priority": 6,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 7 (05): Sealed ration packet by the bamboo terrace",
+  "body": "During Last Tide, you spot a sealed ration packet near the bamboo terrace after a distant thunderhead rumbles, surrounded by morning swell along the shoreline.",
+  "actions": [
+    {
+      "id": "signal",
+      "label": "Add it to the beacon",
+      "outcomeText": "Your ridge stack rises higher, ready to throw pale smoke on demand. The sealed ration packet pays off on day 7.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 12
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 2
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "rest",
+      "label": "Patch boots and rest",
+      "outcomeText": "Ten quiet minutes ease the ache in your calves and shoulders. You keep moving past the bamboo terrace.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

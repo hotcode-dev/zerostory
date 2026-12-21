@@ -1,0 +1,64 @@
+{
+  "id": "d2_s06",
+  "bgTag": "rocky_cove",
+  "isBeatCheckpoint": false,
+  "priority": 2,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 2 (06): Cracked canteen by the scree gully",
+  "body": "During Fresh Water, you spot a cracked canteen near the scree gully beneath a bruised violet cloudbank, surrounded by rainwater catch along the shoreline.",
+  "actions": [
+    {
+      "id": "salvage",
+      "label": "Harvest carefully",
+      "outcomeText": "You brace your footing and tuck away what remains usable. The cracked canteen pays off on day 2.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "scout",
+      "label": "Push past and scout",
+      "outcomeText": "You leave the spot untouched and gain a wider view of the terrain. You keep moving past the scree gully.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

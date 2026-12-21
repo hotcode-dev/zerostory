@@ -1,0 +1,64 @@
+{
+  "id": "d3_s04",
+  "bgTag": "cliff_ridge",
+  "isBeatCheckpoint": false,
+  "priority": 5,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 3 (04): Frayed nylon coil by the windward point",
+  "body": "During Inland Ridge, you spot a frayed nylon coil near the windward point amid the sharp tang of crushed ginger, surrounded by volcanic trail along the shoreline.",
+  "actions": [
+    {
+      "id": "pry",
+      "label": "Pry loose the catch",
+      "outcomeText": "Salt-crusted wood gives way, exposing dry material underneath. The frayed nylon coil pays off on day 3.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "reroute",
+      "label": "Skirt the slippery edge",
+      "outcomeText": "Choosing longer footing keeps your knees intact and energy steady. You keep moving past the windward point.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

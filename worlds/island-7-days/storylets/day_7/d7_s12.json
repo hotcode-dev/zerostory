@@ -1,0 +1,64 @@
+{
+  "id": "d7_s12",
+  "bgTag": "reef_low_tide",
+  "isBeatCheckpoint": false,
+  "priority": 3,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 7 (12): Dry hibiscus bark by the oyster ledge",
+  "body": "During Last Tide, you spot a dry hibiscus bark near the oyster ledge before the squall bends the palms, surrounded by morning swell along the shoreline.",
+  "actions": [
+    {
+      "id": "pry",
+      "label": "Pry loose the catch",
+      "outcomeText": "Salt-crusted wood gives way, exposing dry material underneath. The dry hibiscus bark pays off on day 7.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "reroute",
+      "label": "Skirt the slippery edge",
+      "outcomeText": "Choosing longer footing keeps your knees intact and energy steady. You keep moving past the oyster ledge.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

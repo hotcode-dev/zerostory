@@ -1,0 +1,64 @@
+{
+  "id": "d3_s15",
+  "bgTag": "rocky_cove",
+  "isBeatCheckpoint": false,
+  "priority": 6,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 3 (15): Split bamboo pole by the basalt overhang",
+  "body": "During Inland Ridge, you spot a split bamboo pole near the basalt overhang during a breathless pocket of heat, surrounded by volcanic trail along the shoreline.",
+  "actions": [
+    {
+      "id": "signal",
+      "label": "Add it to the beacon",
+      "outcomeText": "Your ridge stack rises higher, ready to throw pale smoke on demand. The split bamboo pole pays off on day 3.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 12
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "rest",
+      "label": "Patch boots and rest",
+      "outcomeText": "Ten quiet minutes ease the ache in your calves and shoulders. You keep moving past the basalt overhang.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

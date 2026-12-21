@@ -1,0 +1,64 @@
+{
+  "id": "d2_s14",
+  "bgTag": "camp_dusk",
+  "isBeatCheckpoint": false,
+  "priority": 5,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 2 (14): Rusted tin lid by the fern shelf",
+  "body": "During Fresh Water, you spot a rusted tin lid near the fern shelf before the squall bends the palms, surrounded by rainwater catch along the shoreline.",
+  "actions": [
+    {
+      "id": "filter",
+      "label": "Catch the runoff",
+      "outcomeText": "Slow, clear drops collect into a cool pool you can drink. The rusted tin lid pays off on day 2.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -11
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "mark",
+      "label": "Mark the landmark",
+      "outcomeText": "A notched cairn ensures you can find this clearing again after dark. You keep moving past the fern shelf.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "id": "d1_s16",
+  "bgTag": "cliff_ridge",
+  "isBeatCheckpoint": false,
+  "priority": 2,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 1 (16): Frayed nylon coil by the sandbar lip",
+  "body": "During Landfall, you spot a frayed nylon coil near the sandbar lip when the trade wind suddenly reverses, surrounded by washed wreckage along the shoreline.",
+  "actions": [
+    {
+      "id": "climb",
+      "label": "Climb for bearings",
+      "outcomeText": "From the higher ledge, the horizon opens toward the shipping lane. The frayed nylon coil pays off on day 1.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "shelter",
+      "label": "Wait in the lee",
+      "outcomeText": "You conserve strength out of the wind until the gust dies down. You keep moving past the sandbar lip.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "id": "d6_s04",
+  "bgTag": "beach_day",
+  "isBeatCheckpoint": false,
+  "priority": 5,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 6 (04): Cracked canteen by the limestone fissure",
+  "body": "During Offshore Lights, you spot a cracked canteen near the limestone fissure as salt spray crusts your forearms, surrounded by horizon haze along the shoreline.",
+  "actions": [
+    {
+      "id": "filter",
+      "label": "Catch the runoff",
+      "outcomeText": "Slow, clear drops collect into a cool pool you can drink. The cracked canteen pays off on day 6.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "mark",
+      "label": "Mark the landmark",
+      "outcomeText": "A notched cairn ensures you can find this clearing again after dark. You keep moving past the limestone fissure.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "id": "d2_s13",
+  "bgTag": "cliff_ridge",
+  "isBeatCheckpoint": false,
+  "priority": 4,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 2 (13): Woven palm frond by the brackish pool",
+  "body": "During Fresh Water, you spot a woven palm frond near the brackish pool when loose gravel shifts underfoot, surrounded by rainwater catch along the shoreline.",
+  "actions": [
+    {
+      "id": "reinforce",
+      "label": "Lash it securely",
+      "outcomeText": "Tight square knots hold firm against the shifting breeze. The woven palm frond pays off on day 2.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 12
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 2
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "strip",
+      "label": "Strip it for tinder",
+      "outcomeText": "You gather crisp fibers for the signal stack above the beach. You keep moving past the brackish pool.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

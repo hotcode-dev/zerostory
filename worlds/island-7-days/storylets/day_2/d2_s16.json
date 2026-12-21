@@ -1,0 +1,64 @@
+{
+  "id": "d2_s16",
+  "bgTag": "beach_day",
+  "isBeatCheckpoint": false,
+  "priority": 2,
+  "weight": 1,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "title": "Day 2 (16): Hollow reed stalk by the shell bank",
+  "body": "During Fresh Water, you spot a hollow reed stalk near the shell bank while gulls quarrel over kelp strands, surrounded by rainwater catch along the shoreline.",
+  "actions": [
+    {
+      "id": "signal",
+      "label": "Add it to the beacon",
+      "outcomeText": "Your ridge stack rises higher, ready to throw pale smoke on demand. The hollow reed stalk pays off on day 2.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -5
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": 1
+        }
+      ]
+    },
+    {
+      "id": "rest",
+      "label": "Patch boots and rest",
+      "outcomeText": "Ten quiet minutes ease the ache in your calves and shoulders. You keep moving past the shell bank.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": -9
+        },
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 6
+        },
+        {
+          "op": "axis_delta",
+          "axis": "cautious_bold",
+          "delta": -1
+        }
+      ]
+    }
+  ]
+}

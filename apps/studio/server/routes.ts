@@ -388,13 +388,24 @@ export function handlePreviewHostRequest(req: Request, ctx: StudioContext): Resp
       return new Response("World dist/ not built yet", { status: 404 });
     }
     const csp = `frame-ancestors ${frameAncestor}; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'`;
-    return serveVirtualPreviewRequest(url.pathname, {
+    const res = serveVirtualPreviewRequest(url.pathname, {
       distDir,
       shellDir: ctx.shellDir,
       mountPrefix: `/preview/${slug}`,
       packBaseMeta: `/preview/${slug}/__pack__`,
       cspHeader: csp,
     });
+    if (req.headers.get("origin") === frameAncestor) {
+      const headers = new Headers(res.headers);
+      headers.set("Access-Control-Allow-Origin", frameAncestor);
+      headers.set("Vary", "Origin");
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    }
+    return res;
   }
 
   const reportMatch = url.pathname.match(/^\/report\/([^/]+)$/);

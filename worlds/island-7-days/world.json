@@ -2,56 +2,282 @@
   "sourceSchemaVersion": 1,
   "slug": "island-7-days",
   "defaultLocale": "en",
-  "locales": ["en", "th"],
+  "locales": [
+    "en",
+    "th"
+  ],
   "title": "7-Day Deserted Island Survival",
-  "authorNotes": "Starter world.json awaiting external-agent authoring via skills/zerostory/SKILL.md.",
+  "authorNotes": "Dogfood 150-storylet world authored via skills/zerostory/SKILL.md to stress-test validation latency, bridgeBrief diagnostics, and i18n parity.",
   "allowFreeText": false,
+  "uiLabels": {
+    "ui.phase_label": "Day",
+    "ui.turn_label": "Watch",
+    "ui.key_milestones": "Survival Log",
+    "ui.default_archetype": "Castaway",
+    "ui.free_text_disabled": "Choose one of the survival actions below.",
+    "ui.invalid_action": "That action is not available right now.",
+    "ui.character_btn": "Survivor",
+    "ui.retry_btn": "Retry",
+    "ui.share_btn": "Save Card",
+    "ui.play_again_btn": "Play Again",
+    "ui.dossier_heading": "Survivor Dossier",
+    "ui.empty_notes": "No milestones logged yet.",
+    "ui.nav_story": "Story",
+    "ui.nav_character": "Survivor",
+    "ui.mood.neutral": "Steady",
+    "ui.mood.happy": "Hopeful",
+    "ui.mood.stressed": "Weary",
+    "ui.mood.distressed": "Strained",
+    "ui.mood.triumphant": "Rescued",
+    "ui.mood.dead": "Lost",
+    "ui.age.young": "Fresh",
+    "ui.age.adult": "Hardened",
+    "ui.age.elder": "Weathered"
+  },
   "chunkStrategy": "by_day",
   "ticksPerPhase": 4,
   "maxPhase": 7,
   "chunks": [
-    { "id": "day_1" },
-    { "id": "day_2" },
-    { "id": "day_3" },
-    { "id": "day_4" },
-    { "id": "day_5" },
-    { "id": "day_6" },
-    { "id": "day_7" }
+    {
+      "id": "day_1",
+      "prefetchNext": [
+        "day_2"
+      ]
+    },
+    {
+      "id": "day_2",
+      "prefetchNext": [
+        "day_3"
+      ]
+    },
+    {
+      "id": "day_3",
+      "prefetchNext": [
+        "day_4"
+      ]
+    },
+    {
+      "id": "day_4",
+      "prefetchNext": [
+        "day_5"
+      ]
+    },
+    {
+      "id": "day_5",
+      "prefetchNext": [
+        "day_6"
+      ]
+    },
+    {
+      "id": "day_6",
+      "prefetchNext": [
+        "day_7"
+      ]
+    },
+    {
+      "id": "day_7",
+      "prefetchNext": false
+    }
   ],
   "stats": [
-    { "id": "health", "label": "Health", "initial": 85, "min": 0, "max": 100 },
-    { "id": "water", "label": "Water", "initial": 80, "min": 0, "max": 100 }
+    {
+      "id": "health",
+      "label": "Health",
+      "initial": 80,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "id": "water",
+      "label": "Water",
+      "initial": 75,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "id": "signal",
+      "label": "Signal",
+      "initial": 15,
+      "min": 0,
+      "max": 100
+    }
   ],
   "axes": [
-    { "id": "cautious_bold", "label": "Cautious vs Bold", "initial": 0, "min": -100, "max": 100 }
+    {
+      "id": "cautious_bold",
+      "label": "Cautious vs Bold",
+      "initial": 0,
+      "min": -20,
+      "max": 20
+    }
+  ],
+  "milestones": [
+    {
+      "id": "made_camp",
+      "label": "Built First Shelter"
+    },
+    {
+      "id": "fresh_water",
+      "label": "Secured Clean Water"
+    },
+    {
+      "id": "beacon_lit",
+      "label": "Raised the Signal Stack"
+    }
   ],
   "endings": [
     {
       "id": "ending_rescue",
       "title": "Signal Seen",
-      "epilogue": "A passing vessel spots your signal fire and turns toward the cove.",
+      "epilogue": "A passing vessel spots your smoke plume over the cliff ridge and turns steadily toward the cove.",
       "category": "rescue",
       "priority": 1,
+      "bgTag": "cliff_ridge",
+      "archetypeId": "beacon_keeper",
+      "condition": {
+        "op": "and",
+        "predicates": [
+          {
+            "op": "cmp_phase",
+            "cmp": "gte",
+            "value": 8
+          },
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "signal",
+            "cmp": "gte",
+            "value": 55
+          },
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "health",
+            "cmp": "gte",
+            "value": 30
+          }
+        ]
+      }
+    },
+    {
+      "id": "ending_radio_miracle",
+      "title": "Channel Sixteen Answer",
+      "epilogue": "Your salvaged marine transceiver crackles alive through the static and a patrol boat answers before dusk.",
+      "category": "rescue",
+      "priority": 2,
       "bgTag": "beach_day",
-      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 8 }
+      "archetypeId": "tinkerer",
+      "condition": {
+        "op": "and",
+        "predicates": [
+          {
+            "op": "has_flag",
+            "flag": "radio_fixed"
+          },
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "water",
+            "cmp": "gte",
+            "value": 25
+          }
+        ]
+      }
     },
     {
       "id": "ending_lost",
       "title": "Lost on the Reef",
-      "epilogue": "The island claims another quiet tide.",
+      "epilogue": "The tide swallows the last footprints along the spit as the island falls silent.",
       "category": "death",
       "priority": 10,
-      "bgTag": "beach_day",
-      "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 0 }
+      "bgTag": "rocky_cove",
+      "archetypeId": "survivor",
+      "condition": {
+        "op": "or",
+        "predicates": [
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "health",
+            "cmp": "lte",
+            "value": 0
+          },
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "water",
+            "cmp": "lte",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "ending_wait_out",
+      "title": "Another Quiet Tide",
+      "epilogue": "You outlast the seventh night with enough water to endure, watching the empty horizon for tomorrow.",
+      "category": "secret",
+      "priority": 20,
+      "bgTag": "camp_dusk",
+      "archetypeId": "survivor",
+      "condition": {
+        "op": "cmp_phase",
+        "cmp": "gte",
+        "value": 8
+      }
     }
   ],
-  "fallbackEndingId": "ending_lost",
-  "archetypes": [{ "id": "survivor", "title": "Island Survivor", "priority": 1 }],
+  "fallbackEndingId": "ending_wait_out",
+  "archetypes": [
+    {
+      "id": "beacon_keeper",
+      "title": "Beacon Builder",
+      "priority": 1,
+      "condition": {
+        "op": "cmp",
+        "target": "axis",
+        "id": "cautious_bold",
+        "cmp": "gte",
+        "value": 3
+      }
+    },
+    {
+      "id": "tinkerer",
+      "title": "Wreck Tinkerer",
+      "priority": 2,
+      "condition": {
+        "op": "has_flag",
+        "flag": "radio_fixed"
+      }
+    },
+    {
+      "id": "survivor",
+      "title": "Island Survivor",
+      "priority": 10
+    }
+  ],
+  "palette": [
+    "#0F2C3F",
+    "#1E88A8",
+    "#40916C",
+    "#E8C99B",
+    "#FF9F1C",
+    "#5D576B"
+  ],
   "media": {
-    "sceneAspect": { "width": 1, "height": 1, "tolerance": 0.05 }
+    "sceneAspect": {
+      "width": 1,
+      "height": 1,
+      "tolerance": 0.05
+    },
+    "pixelated": false
   },
   "qa": {
-    "winRateBand": [0.2, 0.8],
+    "winRateBand": [
+      0.15,
+      0.85
+    ],
+    "maxEndingShare": 0.85,
     "i18nProfile": "generic",
     "dedupThreshold": 0.78
   }
