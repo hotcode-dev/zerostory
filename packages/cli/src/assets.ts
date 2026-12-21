@@ -22,7 +22,7 @@ export function resolveSkillFilePath(): string {
 export function resolveWebShellDir(): string {
   const here = import.meta.dir;
   return resolveCandidate(
-    [resolve(here, "../assets/web-shell"), resolve(here, "../../../apps/web/dist-shell")],
+    [resolve(here, "../../../apps/web/dist-shell"), resolve(here, "../assets/web-shell")],
     "apps/web/dist-shell (run bun run build:web)",
   );
 }
