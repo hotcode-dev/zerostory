@@ -128,8 +128,8 @@ function revertChanges(): void {
   statusMsg = "Reverted unsaved changes.";
 }
 
-async function handleSave(): Promise<void> {
-  if (!slug || !etag) return;
+async function handleSave(): Promise<boolean> {
+  if (!slug || !etag) return false;
   errorMsg = "";
   conflictMsg = "";
   statusMsg = "";
@@ -140,18 +140,18 @@ async function handleSave(): Promise<void> {
       rawCandidate = JSON.parse(jsonText);
     } catch (err) {
       errorMsg = `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`;
-      return;
+      return false;
     }
   } else if (draft) {
     rawCandidate = draft;
   } else {
-    return;
+    return false;
   }
 
   const parsed = WorldSourceConfigSchema.safeParse(rawCandidate);
   if (!parsed.success) {
     errorMsg = `Validation failed: ${formatZodError(parsed.error.issues)}`;
-    return;
+    return false;
   }
 
   saving = true;
@@ -165,6 +165,7 @@ async function handleSave(): Promise<void> {
     const warns = res.diagnostics.filter((d) => d.severity === "warning").length;
     statusMsg = `Saved world.json (${errs} error(s), ${warns} warning(s)).`;
     await workspace.refreshProjects();
+    return true;
   } catch (err) {
     if (err instanceof ApiError && err.status === 412) {
       conflictMsg =
@@ -172,6 +173,7 @@ async function handleSave(): Promise<void> {
     } else {
       errorMsg = err instanceof Error ? err.message : String(err);
     }
+    return false;
   } finally {
     saving = false;
   }
@@ -179,6 +181,10 @@ async function handleSave(): Promise<void> {
 
 async function runOp(kind: "validate" | "simulate" | "build"): Promise<void> {
   if (!slug) return;
+  if (isDirty) {
+    const saved = await handleSave();
+    if (!saved) return;
+  }
   runningOp = kind;
   errorMsg = "";
   statusMsg = "";
@@ -1172,6 +1178,9 @@ $effect(() => {
                 Edit rules in JSON
               </button>
             </div>
+            <span class="field-hint">
+              Requires a character pack in <code class="mono">{draft.character.packPath || "assets/characters"}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) to render in Preview.
+            </span>
           {:else}
             <p class="empty-note">Disabled. Enable to configure mood/rig rules, age stages, and character packs.</p>
           {/if}

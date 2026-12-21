@@ -255,5 +255,93 @@
     "maxEndingShare": 0.85,
     "i18nProfile": "generic",
     "dedupThreshold": 0.78
+  },
+  "character": {
+    "packPath": "assets/characters",
+    "defaultMood": "neutral",
+    "moodRules": [
+      {
+        "mood": "distressed",
+        "priority": 10,
+        "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 35 }
+      },
+      {
+        "mood": "stressed",
+        "priority": 5,
+        "condition": { "op": "cmp", "target": "stat", "id": "water", "cmp": "lte", "value": 45 }
+      },
+      {
+        "mood": "happy",
+        "priority": 2,
+        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 45 }
+      }
+    ],
+    "ageStages": [
+      { "stage": "young", "minPhase": 1 },
+      { "stage": "adult", "minPhase": 3 },
+      { "stage": "elder", "minPhase": 6 }
+    ],
+    "rules": [
+      {
+        "slot": "headwear",
+        "part": "bandana",
+        "priority": 10,
+        "condition": {
+          "op": "or",
+          "predicates": [
+            { "op": "cmp_phase", "cmp": "gte", "value": 3 },
+            { "op": "cmp", "target": "axis", "id": "cautious_bold", "cmp": "gte", "value": 2 }
+          ]
+        }
+      },
+      {
+        "slot": "gear",
+        "part": "signal_flare",
+        "priority": 10,
+        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 35 }
+      },
+      {
+        "slot": "gear",
+        "part": "salvaged_radio",
+        "priority": 20,
+        "condition": { "op": "has_flag", "flag": "radio_fixed" }
+      },
+      {
+        "slot": "eyes",
+        "variant": "hopeful",
+        "priority": 10,
+        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 45 }
+      },
+      {
+        "slot": "eyes",
+        "variant": "weary",
+        "priority": 20,
+        "condition": { "op": "cmp", "target": "stat", "id": "water", "cmp": "lte", "value": 45 }
+      },
+      {
+        "slot": "eyes",
+        "variant": "strained",
+        "priority": 30,
+        "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 35 }
+      },
+      {
+        "slot": "status_fx",
+        "part": "bandage",
+        "priority": 10,
+        "condition": { "op": "cmp", "target": "stat", "id": "health", "cmp": "lte", "value": 55 }
+      },
+      {
+        "slot": "status_fx",
+        "part": "dehydration",
+        "priority": 15,
+        "condition": { "op": "cmp", "target": "stat", "id": "water", "cmp": "lte", "value": 40 }
+      },
+      {
+        "slot": "status_fx",
+        "part": "smoke_plume",
+        "priority": 20,
+        "condition": { "op": "cmp", "target": "stat", "id": "signal", "cmp": "gte", "value": 55 }
+      }
+    ]
   }
 }

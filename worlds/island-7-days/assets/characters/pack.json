@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 2,
+  "id": "island-survivor-rig",
+  "format": "svg",
+  "pixelated": false,
+  "canvas": { "width": 168, "height": 168 },
+  "license": "CC0-1.0",
+  "slots": [
+    { "id": "backdrop", "z": 10 },
+    { "id": "outfit", "z": 20 },
+    { "id": "head", "z": 30, "anchorFrom": "outfit" },
+    { "id": "eyes", "z": 40, "anchorFrom": "head" },
+    { "id": "headwear", "z": 50, "optional": true, "anchorFrom": "head" },
+    { "id": "gear", "z": 60, "optional": true, "anchorFrom": "outfit" },
+    { "id": "status_fx", "z": 70, "optional": true, "stack": true }
+  ],
+  "parts": {
+    "backdrop": [{ "id": "island_sky", "path": "backdrop/island_sky.svg" }],
+    "outfit": [
+      {
+        "id": "torn_shirt",
+        "path": "outfit/torn_shirt.svg",
+        "anchors": { "head": [0, -2], "gear": [3, 2] }
+      },
+      {
+        "id": "windbreaker",
+        "path": "outfit/windbreaker.svg",
+        "anchors": { "head": [0, -1], "gear": [2, 2] }
+      }
+    ],
+    "head": [
+      {
+        "id": "survivor_a",
+        "path": "head/survivor_a.svg",
+        "anchors": { "eyes": [0, 0], "headwear": [0, -3] }
+      },
+      {
+        "id": "survivor_b",
+        "path": "head/survivor_b.svg",
+        "anchors": { "eyes": [0, 1], "headwear": [0, -2] }
+      }
+    ],
+    "eyes": [
+      {
+        "id": "focused",
+        "path": "eyes/focused.svg",
+        "variants": {
+          "hopeful": "eyes/focused_hopeful.svg",
+          "weary": "eyes/focused_weary.svg",
+          "strained": "eyes/focused_strained.svg"
+        }
+      }
+    ],
+    "headwear": [{ "id": "bandana", "path": "headwear/bandana.svg" }],
+    "gear": [
+      { "id": "signal_flare", "path": "gear/signal_flare.svg" },
+      { "id": "salvaged_radio", "path": "gear/salvaged_radio.svg" }
+    ],
+    "status_fx": [
+      { "id": "bandage", "path": "status_fx/bandage.svg" },
+      { "id": "dehydration", "path": "status_fx/dehydration.svg" },
+      { "id": "smoke_plume", "path": "status_fx/smoke_plume.svg" }
+    ]
+  }
+}
