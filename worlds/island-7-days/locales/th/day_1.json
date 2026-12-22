@@ -130,5 +130,11 @@
   "storylet.d1_s22.action.climb.label": "ดำเนินการอย่างระมัดระวัง",
   "storylet.d1_s22.action.climb.outcome": "คุณเก็บเกี่ยวทรัพยากรได้สำเร็จ",
   "storylet.d1_s22.action.shelter.label": "หลบพักและสำรวจต่อ",
-  "storylet.d1_s22.action.shelter.outcome": "คุณรักษาแรงไว้เพื่อเดินต่ออย่างปลอดภัย"
+  "storylet.d1_s22.action.shelter.outcome": "คุณรักษาแรงไว้เพื่อเดินต่ออย่างปลอดภัย",
+  "storylet.d1_npc_fire.title": "แบ่งกองไฟกับ {{npc.name}}",
+  "storylet.d1_npc_fire.body": "เมื่อลมทะเลแรกพัดผ่านอ่าว {{npc.name}} ({{npc.trait}}) คุกเข่าข้างวงหินชื้นและเสนอช่วยผลัดกันเฝ้ายาม",
+  "storylet.d1_npc_fire.action.split_watch.label": "ผลัดกันเฝ้ายามกับ {{npc.name}}",
+  "storylet.d1_npc_fire.action.split_watch.outcome": "คุณช่วยกันสุมกาบมะพร้าวแห้งและผลัดกันมองเส้นขอบฟ้า ทั้งกำลังกายและความไว้ใจต่างเพิ่มขึ้น",
+  "storylet.d1_npc_fire.action.work_alone.label": "กลบถ่านไฟแล้วพักผ่อน",
+  "storylet.d1_npc_fire.action.work_alone.outcome": "คุณบอกให้ {{npc.name}} พักผ่อนก่อน ส่วนคุณคอยคุมไฟให้อ่อนและถนอมแรง"
 }

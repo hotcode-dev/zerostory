@@ -1,0 +1,59 @@
+{
+  "id": "d1_npc_fire",
+  "bgTag": "camp_dusk",
+  "isBeatCheckpoint": false,
+  "priority": 5,
+  "weight": 2,
+  "cooldownTurns": 0,
+  "repeatable": false,
+  "targetNpc": {
+    "category": "friend",
+    "status": "alive",
+    "pick": "highest_affinity"
+  },
+  "title": "Shared Ember with {{npc.name}}",
+  "body": "As the first salt wind settles over the cove, {{npc.name}} ({{npc.trait}}) kneels beside a ring of damp stones and offers to split the watch.",
+  "actions": [
+    {
+      "id": "split_watch",
+      "label": "Split the watch with {{npc.name}}",
+      "outcomeText": "You stack dry husks together and take turns scanning the horizon. Both your strength and trust grow.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "npc_delta",
+          "target": "$active",
+          "affinityDelta": 10
+        },
+        {
+          "op": "stat_delta",
+          "stat": "signal",
+          "delta": 6
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 3
+        }
+      ]
+    },
+    {
+      "id": "work_alone",
+      "label": "Bank the coals and rest",
+      "outcomeText": "You tell {{npc.name}} to get some sleep while you keep the embers low and conserve energy.",
+      "timeCost": 1,
+      "effects": [
+        {
+          "op": "stat_delta",
+          "stat": "water",
+          "delta": 4
+        },
+        {
+          "op": "stat_delta",
+          "stat": "health",
+          "delta": 2
+        }
+      ]
+    }
+  ]
+}

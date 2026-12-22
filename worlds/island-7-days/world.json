@@ -19,7 +19,11 @@
     "ui.dossier_heading": "Survivor Dossier",
     "ui.empty_notes": "No milestones logged yet.",
     "ui.nav_story": "Story",
+    "ui.nav_cast": "Cast",
     "ui.nav_character": "Survivor",
+    "ui.cast_heading": "Island Companions",
+    "ui.cast_budget": "Social",
+    "ui.cooldown_label": "Cooldown",
     "ui.mood.neutral": "Steady",
     "ui.mood.happy": "Hopeful",
     "ui.mood.stressed": "Weary",
@@ -95,6 +99,73 @@
       "max": 20
     }
   ],
+  "cast": {
+    "maxCastSize": 4,
+    "maxSocialActionsPerPhase": 2,
+    "namePools": {
+      "survivors": {
+        "en": ["Maya", "Kenji", "Tomas"],
+        "th": ["มายา", "เคนจิ", "โทมัส"]
+      },
+      "strays": {
+        "en": ["Drift", "Coral", "Patch"],
+        "th": ["ดริฟต์", "คอรัล", "แพตช์"]
+      }
+    },
+    "traitPool": {
+      "en": ["Resourceful", "Steady", "Sharp-Eyed"],
+      "th": ["ช่างพลิกแพลง", "สุขุม", "สายตาคม"]
+    },
+    "templates": [
+      {
+        "id": "fellow_castaway",
+        "category": "friend",
+        "role": "Fellow Castaway",
+        "initialCount": 1,
+        "initialAffinity": 55,
+        "namePoolId": "survivors",
+        "traitCount": 1
+      },
+      {
+        "id": "island_dog",
+        "category": "pet",
+        "role": "Stray Island Dog",
+        "initialCount": 1,
+        "initialAffinity": 65,
+        "namePoolId": "strays",
+        "traitCount": 1
+      }
+    ],
+    "actions": [
+      {
+        "id": "check_in",
+        "label": "Check In",
+        "outcomeText": "{{npc.name}} trades stories by the tide line and helps steady your resolve.",
+        "categories": ["friend"],
+        "cooldownPhases": 1,
+        "affinityDelta": 10,
+        "effects": [{ "op": "stat_delta", "stat": "health", "delta": 2 }]
+      },
+      {
+        "id": "tend_beacon",
+        "label": "Tend Beacon Together",
+        "outcomeText": "{{npc.name}} gathers dry driftwood for the signal stack.",
+        "categories": ["friend"],
+        "cooldownPhases": 2,
+        "affinityDelta": 8,
+        "effects": [{ "op": "stat_delta", "stat": "signal", "delta": 3 }]
+      },
+      {
+        "id": "pat_stray",
+        "label": "Share Water",
+        "outcomeText": "{{npc.name}} curls beside your shelter and keeps quiet watch over the cove.",
+        "categories": ["pet"],
+        "cooldownPhases": 1,
+        "affinityDelta": 12,
+        "effects": [{ "op": "stat_delta", "stat": "health", "delta": 3 }]
+      }
+    ]
+  },
   "milestones": [
     {
       "id": "made_camp",
