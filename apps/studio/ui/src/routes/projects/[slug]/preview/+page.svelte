@@ -35,6 +35,10 @@ const sceneEntries = $derived(
   manifest ? Object.entries(manifest.assets).filter(([, a]) => a.kind === "image") : [],
 );
 const availableLocales = $derived(manifest?.locales ?? ["en"]);
+const unboundedStats = $derived((world?.stats ?? []).filter((s) => s.max === undefined));
+const hasLifeSimSummary = $derived(
+  Boolean(world?.cast || (world?.items && world.items.length > 0) || unboundedStats.length > 0),
+);
 
 async function loadMeta(): Promise<void> {
   if (!slug) return;
@@ -177,8 +181,8 @@ $effect(() => {
         {/if}
       </div>
 
-      {#if (characterPack && world && urls) || sceneEntries.length > 0}
-        <aside class="preview-sidebar" aria-label="Rig preview and compiled scene assets">
+      {#if (characterPack && world && urls) || hasLifeSimSummary || sceneEntries.length > 0}
+        <aside class="preview-sidebar" aria-label="Rig preview, life-sim config, and compiled scene assets">
           {#if characterPack && world && urls}
             <CharacterRigPreview
               {world}
@@ -186,6 +190,80 @@ $effect(() => {
               packBaseUrl="{urls.previewUrl}__pack__"
               cacheBust={manifest?.worldHash ?? reloadKey}
             />
+          {/if}
+
+          {#if hasLifeSimSummary && world}
+            <div class="panel life-sim-card">
+              <div class="panel-header">
+                <h2>Life-Sim Config</h2>
+                <a class="btn btn-ghost btn-sm" href="/projects/{slug}/recipe">Edit</a>
+              </div>
+              <div class="life-sim-body">
+                {#if unboundedStats.length > 0}
+                  <div class="life-sim-group">
+                    <span class="life-sim-label">Currency / Unbounded Stats</span>
+                    <div class="life-sim-chips">
+                      {#each unboundedStats as st}
+                        <span class="badge mono">{st.label} ({st.id}) · init {st.initial} · ∞</span>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+
+                {#if world.items && world.items.length > 0}
+                  <div class="life-sim-group">
+                    <div class="life-sim-head">
+                      <span class="life-sim-label">Items &amp; Shop</span>
+                      <span class="badge mono tabular">
+                        {world.items.length} · {world.maxItemActionsPerPhase ?? 4}/phase
+                      </span>
+                    </div>
+                    <ul class="life-sim-list">
+                      {#each world.items as item}
+                        <li class="life-sim-row">
+                          <span class="life-sim-name">{item.label}</span>
+                          <span class="badge mono">{item.kind}</span>
+                          {#if item.price}
+                            <span class="badge mono tabular">{item.price.amount} {item.price.stat}</span>
+                          {/if}
+                        </li>
+                      {/each}
+                    </ul>
+                  </div>
+                {/if}
+
+                {#if world.cast}
+                  <div class="life-sim-group">
+                    <div class="life-sim-head">
+                      <span class="life-sim-label">Cast</span>
+                      <span class="badge mono tabular">
+                        max {world.cast.maxCastSize} · {world.cast.maxSocialActionsPerPhase}/phase
+                      </span>
+                    </div>
+                    {#if world.cast.templates.length > 0}
+                      <ul class="life-sim-list">
+                        {#each world.cast.templates as tpl}
+                          <li class="life-sim-row">
+                            <span class="life-sim-name">{tpl.role}</span>
+                            <span class="badge mono">{tpl.category}</span>
+                            <span class="badge mono tabular">×{tpl.initialCount}</span>
+                          </li>
+                        {/each}
+                      </ul>
+                    {/if}
+                    {#if world.cast.actions.length > 0}
+                      <div class="life-sim-chips">
+                        {#each world.cast.actions as act}
+                          <span class="badge mono">
+                            {act.label}{act.affinityDelta ? ` (${act.affinityDelta > 0 ? `+${act.affinityDelta}` : act.affinityDelta})` : ""}
+                          </span>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            </div>
           {/if}
 
           {#if sceneEntries.length > 0}
@@ -302,5 +380,58 @@ $effect(() => {
     font-size: 11px;
     color: var(--ink-muted);
     margin-top: 4px;
+  }
+  .life-sim-card {
+    width: 100%;
+  }
+  .life-sim-body {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .life-sim-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .life-sim-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .life-sim-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+  }
+  .life-sim-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .life-sim-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  .life-sim-name {
+    flex: 1;
+    min-width: 80px;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+  .life-sim-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
   }
 </style>

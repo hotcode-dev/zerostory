@@ -15,6 +15,8 @@ import {
   type HarnessDiagnostic,
   IDENTITY_COUNTRY_CODES,
   type IdentityCountryCode,
+  type ItemKind,
+  type NpcCategory,
   type WorldSourceConfig,
   WorldSourceConfigSchema,
 } from "@zerostory/schema";
@@ -24,6 +26,8 @@ const slug = $derived(page.params.slug ?? "");
 type EditorMode = "form" | "json";
 
 const ENDING_CATEGORIES: EndingCategory[] = ["rescue", "death", "secret"];
+const ITEM_KINDS: ItemKind[] = ["keepsake", "consumable", "gift"];
+const NPC_CATEGORIES: NpcCategory[] = ["family", "friend", "partner", "pet"];
 const CHARACTER_MOODS: CharacterMood[] = [
   "neutral",
   "happy",
@@ -56,6 +60,7 @@ let sseConnected = $state(false);
 let newLocale = $state("");
 let newChunkId = $state("");
 let newColor = $state("#3A506B");
+let newNamePoolId = $state("");
 
 const currentSerialized = $derived(
   mode === "json" ? jsonText : draft ? JSON.stringify(draft, null, 2) : "",
@@ -299,6 +304,155 @@ function addItem(): void {
 function removeItem(index: number): void {
   if (!draft?.items) return;
   draft.items = draft.items.filter((_, i) => i !== index);
+}
+
+function toggleItemPrice(index: number, enabled: boolean): void {
+  const item = draft?.items?.[index];
+  if (!item || !draft) return;
+  if (enabled) {
+    const defaultStat =
+      draft.stats.find((s) => s.max === undefined)?.id ?? draft.stats[0]?.id ?? "money";
+    item.price = { stat: defaultStat, amount: 50 };
+  } else {
+    item.price = undefined;
+  }
+}
+
+// Cast helpers
+function toggleCast(enabled: boolean): void {
+  if (!draft) return;
+  if (enabled && !draft.cast) {
+    const defaultNames: Record<string, string[]> = {};
+    const defaultTraits: Record<string, string[]> = {};
+    for (const loc of draft.locales) {
+      defaultNames[loc] = ["Alex", "Sam"];
+      defaultTraits[loc] = ["Steady", "Warm"];
+    }
+    draft.cast = {
+      maxCastSize: 12,
+      maxSocialActionsPerPhase: 2,
+      namePools: { default_names: defaultNames },
+      traitPool: defaultTraits,
+      templates: [],
+      actions: [],
+    };
+  } else if (!enabled) {
+    draft.cast = undefined;
+  }
+}
+
+function addNamePool(): void {
+  if (!draft?.cast) return;
+  const id = newNamePoolId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "_");
+  if (!id || draft.cast.namePools[id]) return;
+  const pool: Record<string, string[]> = {};
+  for (const loc of draft.locales) {
+    pool[loc] = ["Name 1", "Name 2"];
+  }
+  draft.cast.namePools = { ...draft.cast.namePools, [id]: pool };
+  newNamePoolId = "";
+}
+
+function removeNamePool(poolId: string): void {
+  if (!draft?.cast) return;
+  const { [poolId]: _removed, ...rest } = draft.cast.namePools;
+  draft.cast.namePools = rest;
+}
+
+function updatePoolLocaleList(poolId: string, loc: string, raw: string): void {
+  if (!draft?.cast?.namePools[poolId]) return;
+  const values = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  draft.cast.namePools[poolId] = {
+    ...draft.cast.namePools[poolId],
+    [loc]: values.length > 0 ? values : ["Name"],
+  };
+}
+
+function toggleTraitPool(enabled: boolean): void {
+  if (!draft?.cast) return;
+  if (enabled && !draft.cast.traitPool) {
+    const pool: Record<string, string[]> = {};
+    for (const loc of draft.locales) {
+      pool[loc] = ["Kind", "Bold"];
+    }
+    draft.cast.traitPool = pool;
+  } else if (!enabled) {
+    draft.cast.traitPool = undefined;
+  }
+}
+
+function updateTraitLocaleList(loc: string, raw: string): void {
+  if (!draft?.cast?.traitPool) return;
+  const values = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  draft.cast.traitPool = {
+    ...draft.cast.traitPool,
+    [loc]: values,
+  };
+}
+
+function addNpcTemplate(): void {
+  if (!draft?.cast) return;
+  const nextIdx = draft.cast.templates.length + 1;
+  const firstPool = Object.keys(draft.cast.namePools)[0] ?? "default_names";
+  draft.cast.templates = [
+    ...draft.cast.templates,
+    {
+      id: `npc_${nextIdx}`,
+      category: "friend",
+      role: `Companion ${nextIdx}`,
+      initialCount: 1,
+      initialAffinity: 50,
+      namePoolId: firstPool,
+      traitCount: 1,
+    },
+  ];
+}
+
+function removeNpcTemplate(index: number): void {
+  if (!draft?.cast) return;
+  draft.cast.templates = draft.cast.templates.filter((_, i) => i !== index);
+}
+
+function addCastAction(): void {
+  if (!draft?.cast) return;
+  const nextIdx = draft.cast.actions.length + 1;
+  draft.cast.actions = [
+    ...draft.cast.actions,
+    {
+      id: `action_${nextIdx}`,
+      label: `Spend Time ${nextIdx}`,
+      outcomeText: "You share a quiet moment with {{npc.name}}.",
+      categories: ["family", "friend"],
+      cooldownPhases: 1,
+      affinityDelta: 10,
+      effects: [],
+    },
+  ];
+}
+
+function removeCastAction(index: number): void {
+  if (!draft?.cast) return;
+  draft.cast.actions = draft.cast.actions.filter((_, i) => i !== index);
+}
+
+function toggleCastActionCategory(actionIndex: number, cat: NpcCategory): void {
+  const action = draft?.cast?.actions[actionIndex];
+  if (!action) return;
+  if (action.categories.includes(cat)) {
+    if (action.categories.length <= 1) return;
+    action.categories = action.categories.filter((c) => c !== cat);
+  } else {
+    action.categories = [...action.categories, cat];
+  }
 }
 
 // Ending & Archetype helpers
@@ -952,27 +1106,162 @@ $effect(() => {
 
       <section class="panel">
         <div class="panel-header">
-          <h2>Items</h2>
-          <button type="button" class="btn btn-sm" onclick={addItem}>
-            <Icon name="plus" size={13} /> Add Item
-          </button>
+          <h2>Items &amp; Shop</h2>
+          <div class="header-actions">
+            <label class="inline-field">
+              <span class="field-label">Actions/phase</span>
+              <input
+                class="input input-num tabular"
+                type="number"
+                min="0"
+                max="20"
+                step="1"
+                placeholder="4"
+                value={draft.maxItemActionsPerPhase ?? ""}
+                oninput={(e) => {
+                  if (!draft) return;
+                  const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                  if (raw === "") {
+                    draft.maxItemActionsPerPhase = undefined;
+                  } else {
+                    const num = Number.parseInt(raw, 10);
+                    if (Number.isFinite(num)) draft.maxItemActionsPerPhase = num;
+                  }
+                }}
+              />
+            </label>
+            <button type="button" class="btn btn-sm" onclick={addItem}>
+              <Icon name="plus" size={13} /> Add Item
+            </button>
+          </div>
         </div>
         <div class="panel-body form-stack">
           {#if !draft.items || draft.items.length === 0}
             <p class="empty-note">No items configured.</p>
           {:else}
             {#each draft.items as item, i}
-              <div class="pair-row">
-                <input class="input mono" type="text" aria-label="Item {i + 1} ID" bind:value={item.id} />
-                <input class="input" type="text" aria-label="Item {i + 1} label" bind:value={item.label} />
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  aria-label="Remove item {item.id}"
-                  onclick={() => removeItem(i)}
-                >
-                  <Icon name="trash" size={14} />
-                </button>
+              <div class="ending-card">
+                <div class="ending-top">
+                  <input class="input input-compact mono" type="text" aria-label="Item {i + 1} ID" bind:value={item.id} />
+                  <input class="input" style="flex: 1; min-width: 120px;" type="text" aria-label="Item {i + 1} label" bind:value={item.label} />
+                  <select class="select select-compact mono" aria-label="Item {i + 1} kind" bind:value={item.kind}>
+                    {#each ITEM_KINDS as k}
+                      <option value={k}>{k}</option>
+                    {/each}
+                  </select>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    aria-label="Remove item {item.id}"
+                    onclick={() => removeItem(i)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+
+                <label class="field">
+                  <span class="field-label">Description (optional)</span>
+                  <input
+                    class="input"
+                    type="text"
+                    placeholder="Short description shown in Possessions & Shop..."
+                    value={item.description ?? ""}
+                    oninput={(e) => {
+                      const val = (e.currentTarget as HTMLInputElement).value;
+                      item.description = val === "" ? undefined : val;
+                    }}
+                  />
+                </label>
+
+                <div class="grid-3">
+                  <label class="field">
+                    <span class="field-label">Max Stack</span>
+                    <input
+                      class="input tabular"
+                      type="number"
+                      min="1"
+                      step="1"
+                      placeholder={item.kind === "keepsake" ? "1" : "99"}
+                      value={item.maxStack ?? ""}
+                      oninput={(e) => {
+                        const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                        if (raw === "") item.maxStack = undefined;
+                        else {
+                          const n = Number.parseInt(raw, 10);
+                          if (Number.isFinite(n) && n >= 1) item.maxStack = n;
+                        }
+                      }}
+                    />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Shop Limit/Run</span>
+                    <input
+                      class="input tabular"
+                      type="number"
+                      min="1"
+                      step="1"
+                      placeholder="∞"
+                      value={item.shopLimitPerRun ?? ""}
+                      oninput={(e) => {
+                        const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                        if (raw === "") item.shopLimitPerRun = undefined;
+                        else {
+                          const n = Number.parseInt(raw, 10);
+                          if (Number.isFinite(n) && n >= 1) item.shopLimitPerRun = n;
+                        }
+                      }}
+                    />
+                  </label>
+                  {#if item.kind === "gift"}
+                    <label class="field">
+                      <span class="field-label">Gift Affinity</span>
+                      <input
+                        class="input tabular"
+                        type="number"
+                        step="1"
+                        placeholder="10"
+                        value={item.giftAffinityDelta ?? ""}
+                        oninput={(e) => {
+                          const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                          if (raw === "") item.giftAffinityDelta = undefined;
+                          else {
+                            const n = Number(raw);
+                            if (Number.isFinite(n)) item.giftAffinityDelta = n;
+                          }
+                        }}
+                      />
+                    </label>
+                  {/if}
+                </div>
+
+                <div class="ending-top">
+                  <label class="toggle-row compact">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(item.price)}
+                      onchange={(e) => toggleItemPrice(i, (e.currentTarget as HTMLInputElement).checked)}
+                    />
+                    <span>Sold in Shop</span>
+                  </label>
+                  {#if item.price}
+                    <select class="select select-compact mono" aria-label="Item {i + 1} price stat" bind:value={item.price.stat}>
+                      {#each draft.stats as st}
+                        <option value={st.id}>{st.id}</option>
+                      {/each}
+                    </select>
+                    <input
+                      class="input input-num tabular"
+                      type="number"
+                      min="1"
+                      step="1"
+                      aria-label="Item {i + 1} price amount"
+                      bind:value={item.price.amount}
+                    />
+                  {/if}
+                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
+                    <Icon name="code" size={12} /> Effects ({(item.useEffects?.length ?? 0) + (item.giftEffects?.length ?? 0) + (item.onAcquire?.length ?? 0)})
+                  </button>
+                </div>
               </div>
             {/each}
           {/if}
@@ -1372,6 +1661,273 @@ $effect(() => {
         </div>
       </section>
     </div>
+
+    <!-- 9. Procedural Cast & Relationships (Opt-In) -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Procedural Cast &amp; Relationships (Opt-In)</h2>
+        <label class="toggle-row compact">
+          <input
+            type="checkbox"
+            checked={Boolean(draft.cast)}
+            onchange={(e) => toggleCast((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>Enable</span>
+        </label>
+      </div>
+      <div class="panel-body form-stack">
+        {#if draft.cast}
+          <div class="grid-3">
+            <label class="field">
+              <span class="field-label">Max Living Cast Size</span>
+              <input class="input tabular" type="number" min="1" max="24" step="1" bind:value={draft.cast.maxCastSize} />
+            </label>
+            <label class="field">
+              <span class="field-label">Social Actions / Phase</span>
+              <input class="input tabular" type="number" min="0" max="20" step="1" bind:value={draft.cast.maxSocialActionsPerPhase} />
+            </label>
+            <div class="field" style="justify-content: flex-end;">
+              <label class="toggle-row">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.cast.traitPool)}
+                  onchange={(e) => toggleTraitPool((e.currentTarget as HTMLInputElement).checked)}
+                />
+                <span>Enable Trait Pool</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Name Pools -->
+          <div class="sub-list">
+            <div class="sub-list-header">
+              <span class="field-label">Name Pools (comma-separated, equal length per locale)</span>
+              <div class="inline-add">
+                <input
+                  class="input input-compact mono"
+                  type="text"
+                  placeholder="keepers"
+                  bind:value={newNamePoolId}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addNamePool();
+                    }
+                  }}
+                />
+                <button type="button" class="btn btn-sm" onclick={addNamePool}>
+                  <Icon name="plus" size={13} /> Add Pool
+                </button>
+              </div>
+            </div>
+            {#each Object.entries(draft.cast.namePools) as [poolId, localeMap]}
+              <div class="ending-card">
+                <div class="ending-top">
+                  <span class="badge mono">{poolId}</span>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    aria-label="Remove pool {poolId}"
+                    onclick={() => removeNamePool(poolId)}
+                  >
+                    <Icon name="trash" size={13} />
+                  </button>
+                </div>
+                <div class="grid-2">
+                  {#each draft.locales as loc}
+                    <label class="field">
+                      <span class="field-label mono">{loc} ({(localeMap[loc] ?? []).length})</span>
+                      <input
+                        class="input"
+                        type="text"
+                        value={(localeMap[loc] ?? []).join(", ")}
+                        onchange={(e) => updatePoolLocaleList(poolId, loc, (e.currentTarget as HTMLInputElement).value)}
+                      />
+                    </label>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </div>
+
+          <!-- Trait Pool -->
+          {#if draft.cast.traitPool}
+            <div class="sub-list">
+              <span class="field-label">Trait Pool (comma-separated, equal length per locale)</span>
+              <div class="grid-2">
+                {#each draft.locales as loc}
+                  <label class="field">
+                    <span class="field-label mono">{loc} ({(draft.cast.traitPool[loc] ?? []).length})</span>
+                    <input
+                      class="input"
+                      type="text"
+                      value={(draft.cast.traitPool[loc] ?? []).join(", ")}
+                      onchange={(e) => updateTraitLocaleList(loc, (e.currentTarget as HTMLInputElement).value)}
+                    />
+                  </label>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          <!-- NPC Templates -->
+          <div class="sub-list">
+            <div class="sub-list-header">
+              <span class="field-label">NPC Templates ({draft.cast.templates.length})</span>
+              <button type="button" class="btn btn-sm" onclick={addNpcTemplate}>
+                <Icon name="plus" size={13} /> Add Template
+              </button>
+            </div>
+            {#if draft.cast.templates.length === 0}
+              <p class="empty-note">No NPC templates configured.</p>
+            {:else}
+              {#each draft.cast.templates as tpl, i}
+                <div class="ending-card">
+                  <div class="ending-top">
+                    <input class="input input-compact mono" type="text" aria-label="Template {i + 1} ID" bind:value={tpl.id} />
+                    <input class="input" style="flex: 1; min-width: 120px;" type="text" aria-label="Template {i + 1} role" bind:value={tpl.role} />
+                    <select class="select select-compact mono" aria-label="Template {i + 1} category" bind:value={tpl.category}>
+                      {#each NPC_CATEGORIES as cat}
+                        <option value={cat}>{cat}</option>
+                      {/each}
+                    </select>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      aria-label="Remove template {tpl.id}"
+                      onclick={() => removeNpcTemplate(i)}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                  <div class="grid-4">
+                    <label class="field">
+                      <span class="field-label">Name Pool</span>
+                      <select class="select mono" bind:value={tpl.namePoolId}>
+                        {#each Object.keys(draft.cast.namePools) as poolId}
+                          <option value={poolId}>{poolId}</option>
+                        {/each}
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Initial Count</span>
+                      <input class="input tabular" type="number" min="0" max="6" step="1" bind:value={tpl.initialCount} />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Initial Affinity</span>
+                      <input class="input tabular" type="number" min="0" max="100" step="1" bind:value={tpl.initialAffinity} />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Trait Count</span>
+                      <input class="input tabular" type="number" min="0" max="3" step="1" bind:value={tpl.traitCount} />
+                    </label>
+                  </div>
+                </div>
+              {/each}
+            {/if}
+          </div>
+
+          <!-- Cast Actions -->
+          <div class="sub-list">
+            <div class="sub-list-header">
+              <span class="field-label">Relationship Actions ({draft.cast.actions.length})</span>
+              <div class="header-actions">
+                <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
+                  <Icon name="code" size={13} /> Edit effects in JSON
+                </button>
+                <button type="button" class="btn btn-sm" onclick={addCastAction}>
+                  <Icon name="plus" size={13} /> Add Action
+                </button>
+              </div>
+            </div>
+            {#if draft.cast.actions.length === 0}
+              <p class="empty-note">No relationship actions configured.</p>
+            {:else}
+              {#each draft.cast.actions as act, i}
+                <div class="ending-card">
+                  <div class="ending-top">
+                    <input class="input input-compact mono" type="text" aria-label="Cast action {i + 1} ID" bind:value={act.id} />
+                    <input class="input" style="flex: 1; min-width: 120px;" type="text" aria-label="Cast action {i + 1} label" bind:value={act.label} />
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      aria-label="Remove cast action {act.id}"
+                      onclick={() => removeCastAction(i)}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                  <label class="field">
+                    <span class="field-label">Outcome Text</span>
+                    <input class="input" type="text" bind:value={act.outcomeText} />
+                  </label>
+                  <div class="grid-4">
+                    <div class="field">
+                      <span class="field-label">Categories</span>
+                      <div class="country-grid">
+                        {#each NPC_CATEGORIES as cat}
+                          <button
+                            type="button"
+                            class="country-chip mono"
+                            class:selected={act.categories.includes(cat)}
+                            onclick={() => toggleCastActionCategory(i, cat)}
+                          >
+                            {cat}
+                          </button>
+                        {/each}
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span class="field-label">Cooldown (Phases)</span>
+                      <input class="input tabular" type="number" min="0" step="1" bind:value={act.cooldownPhases} />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Affinity Delta</span>
+                      <input
+                        class="input tabular"
+                        type="number"
+                        step="1"
+                        placeholder="0"
+                        value={act.affinityDelta ?? ""}
+                        oninput={(e) => {
+                          const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                          if (raw === "") act.affinityDelta = undefined;
+                          else {
+                            const n = Number(raw);
+                            if (Number.isFinite(n)) act.affinityDelta = n;
+                          }
+                        }}
+                      />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Max Uses / Run</span>
+                      <input
+                        class="input tabular"
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="∞"
+                        value={act.maxUsesPerRun ?? ""}
+                        oninput={(e) => {
+                          const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                          if (raw === "") act.maxUsesPerRun = undefined;
+                          else {
+                            const n = Number.parseInt(raw, 10);
+                            if (Number.isFinite(n) && n >= 1) act.maxUsesPerRun = n;
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {:else}
+          <p class="empty-note">Disabled. Enable to add procedural family, friends, partners, pets, and active relationship actions (adds a 3rd Cast tab in the web shell).</p>
+        {/if}
+      </div>
+    </section>
 
     <div class="cli-hint mono">
       <span>CLI:</span>
