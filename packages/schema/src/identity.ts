@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkEqualLocaleArrayLengths } from "./primitives.ts";
 
 export const IDENTITY_COUNTRY_CODES = [
   "TH",
@@ -39,35 +40,6 @@ export const IdentityConfigSchema = z.object({
   enableProseTokens: z.boolean().default(false),
 });
 export type IdentityConfig = z.infer<typeof IdentityConfigSchema>;
-
-function checkEqualLocaleArrayLengths(
-  record: Record<string, string[]>,
-  fieldName: string,
-  ctx: z.RefinementCtx,
-  pathPrefix: (string | number)[],
-): void {
-  const entries = Object.entries(record);
-  if (entries.length === 0) {
-    ctx.addIssue({
-      code: "custom",
-      path: pathPrefix,
-      message: `${fieldName} must include at least one locale.`,
-    });
-    return;
-  }
-  const first = entries[0];
-  if (!first) return;
-  const [refLocale, refList] = first;
-  for (const [locale, list] of entries) {
-    if (list.length !== refList.length) {
-      ctx.addIssue({
-        code: "custom",
-        path: [...pathPrefix, locale],
-        message: `${fieldName}["${locale}"] length (${list.length}) must match ${fieldName}["${refLocale}"] length (${refList.length}).`,
-      });
-    }
-  }
-}
 
 export const IdentityPoolCountrySchema = z
   .object({

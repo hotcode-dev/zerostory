@@ -81,7 +81,7 @@ describe("v2 character rig bundler E2E (lighthouse-test)", () => {
 
     // Resolve initial state (lantern: 70, sanity: 75, resolve: 0, phase: 1)
     const initialState: GameState = {
-      schemaVersion: 1,
+      schemaVersion: 4,
       worldHash: exported.worldHash,
       seed: 42,
       rngState: 42,
@@ -91,7 +91,7 @@ describe("v2 character rig bundler E2E (lighthouse-test)", () => {
       stats: { lantern: 70, sanity: 75 },
       axes: { resolve: 0 },
       flags: [],
-      inventory: [],
+      inventory: {},
       visitedStorylets: {},
       milestones: [],
       loadedChunkIds: ["chunk_day1"],

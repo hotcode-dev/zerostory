@@ -27,7 +27,7 @@ afterEach(() => {
 
 function sampleWorld() {
   return WorldSourceConfigSchema.parse({
-    sourceSchemaVersion: 1,
+    sourceSchemaVersion: 2,
     slug: "gen-world",
     title: "Gen World",
     defaultLocale: "en",

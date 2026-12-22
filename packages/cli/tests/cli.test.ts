@@ -68,7 +68,7 @@ describe("@zerostory/cli", () => {
       sourceSchemaVersion: number;
     };
     expect(initEnv.ok).toBe(true);
-    expect(initEnv.sourceSchemaVersion).toBe(1);
+    expect(initEnv.sourceSchemaVersion).toBe(2);
 
     const valRes = runCli(["validate", worldDir, "--json"], tmp);
     expect(valRes.exitCode).toBe(0);
@@ -103,7 +103,7 @@ describe("@zerostory/cli", () => {
     writeFileSync(
       join(dir, "world.json"),
       JSON.stringify({
-        sourceSchemaVersion: 1,
+        sourceSchemaVersion: 2,
         slug: "limit-test",
         defaultLocale: "en",
         locales: ["en"],

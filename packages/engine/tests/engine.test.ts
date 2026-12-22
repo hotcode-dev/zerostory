@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { GlobalChunk, IdentityPool, Storylet, WorldManifest } from "@zerostory/schema";
+import type {
+  GameState,
+  GlobalChunk,
+  IdentityPool,
+  Storylet,
+  StoryletChunk,
+  WorldManifest,
+} from "@zerostory/schema";
 import {
   ChunkLoader,
   DeterministicButtonRouter,
@@ -13,6 +20,7 @@ import {
   createInitialState,
   deriveCharacterSeed,
   deserializeState,
+  dispatchOffStoryletCommand,
   evaluateArchetype,
   evaluateEnding,
   evaluatePredicate,
@@ -23,10 +31,12 @@ import {
   resolveCharacterRig,
   resolveCharacterState,
   resolvePersonaView,
+  rollInitialCast,
   rollPersonaIndices,
   selectNextStorylet,
   selectTopMilestones,
   serializeState,
+  spawnNpcFromTemplate,
 } from "../src/index.ts";
 
 const FIXTURE_DIR = resolve(import.meta.dir, "fixtures/mini-island");
@@ -108,7 +118,7 @@ describe("@zerostory/engine", () => {
       phase: 2,
       tick: 8,
       flags: ["camp_ready"],
-      inventory: ["flare_gun"],
+      inventory: { flare_gun: 2 },
     };
 
     expect(
@@ -120,6 +130,8 @@ describe("@zerostory/engine", () => {
     expect(evaluatePredicate({ op: "cmp_phase", cmp: "gt", value: 1 }, state)).toBe(true);
     expect(evaluatePredicate({ op: "has_flag", flag: "camp_ready" }, state)).toBe(true);
     expect(evaluatePredicate({ op: "has_item", item: "flare_gun" }, state)).toBe(true);
+    expect(evaluatePredicate({ op: "has_item", item: "flare_gun", minQty: 2 }, state)).toBe(true);
+    expect(evaluatePredicate({ op: "has_item", item: "flare_gun", minQty: 3 }, state)).toBe(false);
     expect(evaluatePredicate({ op: "tick_between", min: 6, max: 10 }, state)).toBe(true);
   });
 
@@ -202,13 +214,13 @@ describe("@zerostory/engine", () => {
     expect(ok.state.seed).toBe(99);
 
     const wrongVersion = deserializeState(
-      serializeState({ ...valid, schemaVersion: 2 }),
+      JSON.stringify({ ...valid, schemaVersion: 3 }),
       globalChunk,
       manifest,
       5,
     );
     expect(wrongVersion.wasReset).toBe(true);
-    expect(wrongVersion.hydrationStatus).toBe("reset_world_changed");
+    expect(wrongVersion.hydrationStatus).toBe("invalid");
 
     const wrongHash = deserializeState(
       serializeState({ ...valid, worldHash: "old-hash" }),
@@ -327,8 +339,8 @@ describe("@zerostory/engine", () => {
     expect(plain.view.hasAudioAssets).toBe(false);
 
     const v2 = await session.choose({ kind: "button", actionId: "a1_search_wreck" });
-    expect(v2.turnDelta?.addedItems).toContain("flare_gun");
-    expect(v2.inventory).toContain("flare_gun");
+    expect(v2.turnDelta?.inventoryDeltas.flare_gun).toBe(1);
+    expect(v2.inventoryItems.some((i) => i.id === "flare_gun" && i.qty === 1)).toBe(true);
     expect(store.has("zerostory:save:mini-island")).toBe(true);
 
     // Restoring from storage returns "restored"
@@ -409,7 +421,7 @@ describe("@zerostory/engine", () => {
     expect(v1.currentStorylet?.id).toBe("s1_shore");
 
     const v2 = await session.choose({ kind: "button", actionId: "a1_search_wreck" });
-    expect(v2.state.inventory).toContain("flare_gun");
+    expect(v2.state.inventory.flare_gun).toBe(1);
 
     const nextActionId = v2.currentStorylet?.actions[0]?.id as string;
     const v3 = await session.choose({ kind: "button", actionId: nextActionId });
@@ -571,5 +583,285 @@ describe("@zerostory/engine", () => {
     expect(jaView.country).toBe("日本");
     const fallbackView = resolvePersonaView(p1, pool, "fr", "ja");
     expect(fallbackView.country).toBe("日本");
+  });
+
+  test("unbounded stats, cast RNG isolation, living-only maxCastSize, off-storylet reducer, and reload stability", () => {
+    const manifest: WorldManifest = {
+      schemaVersion: 4,
+      worldHash: "lifesim-v4",
+      slug: "lifesim",
+      defaultLocale: "en",
+      locales: ["en"],
+      chunkStrategy: "single",
+      initialChunkId: "c1",
+      allowFreeText: false,
+      enableProseTokens: false,
+      defaultSceneAspect: { width: 1, height: 1 },
+      chunks: {
+        c1: {
+          chunkId: "c1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: [],
+        },
+      },
+      assets: {},
+    };
+
+    const globalChunk: GlobalChunk = {
+      schemaVersion: 4,
+      worldHash: "lifesim-v4",
+      ticksPerPhase: 3,
+      maxPhase: 3,
+      maxItemActionsPerPhase: 3,
+      stats: [
+        { id: "energy", labelKey: "stat.energy", initial: 50, min: 0, max: 100 },
+        { id: "money", labelKey: "stat.money", initial: 600, min: 0 },
+      ],
+      axes: [],
+      items: [
+        {
+          id: "coffee",
+          labelKey: "item.coffee",
+          kind: "consumable",
+          maxStack: 5,
+          price: { stat: "money", amount: 50 },
+          useEffects: [{ op: "stat_delta", stat: "energy", delta: 20 }],
+        },
+        {
+          id: "flowers",
+          labelKey: "item.flowers",
+          kind: "gift",
+          maxStack: 5,
+          price: { stat: "money", amount: 40 },
+          giftAffinityDelta: 15,
+        },
+        {
+          id: "sedan_car",
+          labelKey: "item.sedan_car",
+          kind: "keepsake",
+          price: { stat: "money", amount: 500 },
+          shopLimitPerRun: 1,
+          onAcquire: [{ op: "set_flag", flag: "has_car" }],
+        },
+      ],
+      cast: {
+        maxCastSize: 2,
+        maxSocialActionsPerPhase: 2,
+        namePoolSizes: { people: 3, pets: 2 },
+        traitPoolSize: 2,
+        templates: [
+          {
+            id: "mother",
+            category: "family",
+            roleKey: "cast.role.mother",
+            initialCount: 1,
+            initialAffinity: 60,
+            namePoolId: "people",
+            traitCount: 1,
+          },
+          {
+            id: "dog",
+            category: "pet",
+            roleKey: "cast.role.dog",
+            initialCount: 1,
+            initialAffinity: 70,
+            namePoolId: "pets",
+            traitCount: 1,
+          },
+        ],
+        actions: [
+          {
+            id: "visit",
+            labelKey: "cast.action.visit.label",
+            outcomeTextKey: "cast.action.visit.outcome",
+            categories: ["family"],
+            cooldownPhases: 1,
+            affinityDelta: 10,
+            effects: [{ op: "stat_delta", stat: "energy", delta: -5 }],
+          },
+        ],
+      },
+      endings: [
+        {
+          id: "end_done",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 4 },
+          titleKey: "e.t",
+          epilogueKey: "e.e",
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_done",
+      archetypes: [],
+      globalStorylets: [],
+    };
+
+    const storylet: Storylet = {
+      id: "s1",
+      chunkId: "c1",
+      titleKey: "t",
+      bodyKey: "b",
+      bgTag: "bg",
+      targetNpc: { category: "family", status: "alive", pick: "highest_affinity" },
+      isBeatCheckpoint: false,
+      priority: 1,
+      weight: 1,
+      cooldownTurns: 0,
+      repeatable: true,
+      actions: [
+        {
+          id: "ok",
+          labelKey: "l",
+          outcomeTextKey: "o",
+          timeCost: 1,
+          effects: [{ op: "stat_delta", stat: "money", delta: 1000 }],
+        },
+      ],
+    };
+
+    // Unbounded stat clamping & domain-isolated cast RNG
+    const castConfig = globalChunk.cast;
+    if (!castConfig) throw new Error("Expected castConfig");
+    const state0 = createInitialState(globalChunk, manifest, 42);
+    expect(state0.rngState).toBe(42);
+    expect(Object.keys(state0.cast ?? {})).toEqual(["npc_0", "npc_1"]);
+    const castCopy = rollInitialCast(42, castConfig);
+    expect(state0.cast).toEqual(castCopy.cast);
+
+    const { nextState: richState } = applyEffects(
+      state0,
+      [
+        { op: "stat_delta", stat: "money", delta: 5000 },
+        { op: "stat_delta", stat: "energy", delta: 500 },
+      ],
+      0,
+      globalChunk,
+    );
+    expect(richState.stats.money).toBe(5600); // Unbounded!
+    expect(richState.stats.energy).toBe(100); // Bounded!
+
+    // Living-only maxCastSize: at maxCastSize=2, spawn is no-op; once one departs, spawn succeeds
+    const blockedSpawn = spawnNpcFromTemplate(state0, castConfig, "dog");
+    expect(blockedSpawn.npc).toBeNull();
+    const { nextState: afterDepart } = applyEffects(
+      state0,
+      [{ op: "npc_status", target: "npc_1", status: "departed" }],
+      0,
+      globalChunk,
+    );
+    const allowedSpawn = spawnNpcFromTemplate(afterDepart, castConfig, "dog");
+    expect(allowedSpawn.npc).not.toBeNull();
+    expect(allowedSpawn.npc?.id).toBe("npc_2");
+
+    // Select targetNpc storylet
+    const match = selectNextStorylet(state0, [storylet]);
+    expect(match.storylet?.id).toBe("s1");
+    expect(match.activeNpcId).toBe("npc_0");
+    let st: GameState = {
+      ...state0,
+      currentStoryletId: match.storylet?.id,
+      activeNpcId: match.activeNpcId,
+    };
+
+    // Buy keepsake: deducts money, fires onAcquire once, enforces shopLimitPerRun
+    const buyCar = dispatchOffStoryletCommand(
+      st,
+      { kind: "buy_item", itemId: "sedan_car" },
+      globalChunk,
+      storylet,
+    );
+    expect(buyCar.ok).toBe(true);
+    if (!buyCar.ok) throw new Error("expected ok");
+    expect(buyCar.nextState.stats.money).toBe(100);
+    expect(buyCar.nextState.inventory.sedan_car).toBe(1);
+    expect(buyCar.nextState.flags).toContain("has_car");
+    expect(buyCar.traceToken).toBe("shop:buy:sedan_car");
+    st = buyCar.nextState;
+
+    const buyCarAgain = dispatchOffStoryletCommand(
+      st,
+      { kind: "buy_item", itemId: "sedan_car" },
+      globalChunk,
+      storylet,
+    );
+    expect(buyCarAgain.ok).toBe(false);
+    if (!buyCarAgain.ok) expect(buyCarAgain.reason).toBe("run_limit_reached");
+
+    // Buy flowers & gift to npc_0 (uses social budget, no cooldown)
+    const buyFlowers = dispatchOffStoryletCommand(
+      st,
+      { kind: "buy_item", itemId: "flowers" },
+      globalChunk,
+      storylet,
+    );
+    expect(buyFlowers.ok).toBe(true);
+    if (!buyFlowers.ok) throw new Error("expected ok");
+    st = buyFlowers.nextState;
+
+    const visitRes = dispatchOffStoryletCommand(
+      st,
+      { kind: "cast_action", npcId: "npc_0", actionId: "visit" },
+      globalChunk,
+      storylet,
+    );
+    expect(visitRes.ok).toBe(true);
+    if (!visitRes.ok) throw new Error("expected ok");
+    expect(visitRes.nextState.cast?.npc_0?.affinity).toBe(70);
+    expect(visitRes.turnDelta.castDeltas.npc_0).toBe(10);
+    st = visitRes.nextState;
+
+    // Second visit in same phase blocked by cooldown
+    const visitCooldown = dispatchOffStoryletCommand(
+      st,
+      { kind: "cast_action", npcId: "npc_0", actionId: "visit" },
+      globalChunk,
+      storylet,
+    );
+    expect(visitCooldown.ok).toBe(false);
+    if (!visitCooldown.ok) expect(visitCooldown.reason).toBe("action_on_cooldown");
+
+    // Gift flowers uses 2nd social action
+    const giftRes = dispatchOffStoryletCommand(
+      st,
+      { kind: "gift_item", npcId: "npc_0", itemId: "flowers" },
+      globalChunk,
+      storylet,
+    );
+    expect(giftRes.ok).toBe(true);
+    if (!giftRes.ok) throw new Error("expected ok");
+    expect(giftRes.nextState.cast?.npc_0?.affinity).toBe(85);
+    expect(giftRes.nextState.inventory.flowers).toBeUndefined();
+    st = giftRes.nextState;
+
+    // 3rd social action rejected by social_budget_exhausted
+    const budgetHit = dispatchOffStoryletCommand(
+      st,
+      { kind: "cast_action", npcId: "npc_0", actionId: "visit" },
+      globalChunk,
+      storylet,
+    );
+    expect(budgetHit.ok).toBe(false);
+    if (!budgetHit.ok) expect(budgetHit.reason).toBe("social_budget_exhausted");
+
+    // Softlock guard rejects off-storylet command that invalidates currentStorylet.condition
+    const gatedStorylet: Storylet = {
+      ...storylet,
+      condition: { op: "cmp", target: "stat", id: "money", cmp: "gte", value: 60 },
+    };
+    const buyCoffeeSoftlock = dispatchOffStoryletCommand(
+      st,
+      { kind: "buy_item", itemId: "coffee" },
+      globalChunk,
+      gatedStorylet,
+    );
+    expect(buyCoffeeSoftlock.ok).toBe(false);
+    if (!buyCoffeeSoftlock.ok) expect(buyCoffeeSoftlock.reason).toBe("softlock_guard");
+
+    // Safe-key validation rejects __proto__ in inventory/cast/runActionCounts
+    const pollutedInv = JSON.parse(
+      JSON.stringify({ ...st, inventory: JSON.parse('{"__proto__": 1}') }),
+    );
+    expect(isValidGameState(pollutedInv)).toBe(false);
   });
 });

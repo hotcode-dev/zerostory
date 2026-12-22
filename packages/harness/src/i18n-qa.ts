@@ -96,7 +96,10 @@ function isShortLabelKey(key: string): boolean {
     key.startsWith("arch.") ||
     key.startsWith("ui.") ||
     key.startsWith("m.") ||
-    key.startsWith("item.")
+    (key.startsWith("item.") && !key.endsWith(".desc")) ||
+    key.startsWith("cast.role.") ||
+    key.startsWith("cast.pool.") ||
+    key.startsWith("cast.trait.")
   );
 }
 

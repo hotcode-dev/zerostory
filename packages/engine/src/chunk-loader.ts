@@ -11,7 +11,7 @@ import type {
   StoryletChunk,
   WorldManifest,
 } from "@zerostory/schema";
-import { interpolateText } from "./interpolate.ts";
+import { type InterpolationContext, interpolateText } from "./interpolate.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -21,7 +21,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function assertWorldManifest(raw: unknown): WorldManifest {
   if (
     !isRecord(raw) ||
-    raw.schemaVersion !== 3 ||
+    raw.schemaVersion !== 4 ||
     typeof raw.worldHash !== "string" ||
     typeof raw.initialChunkId !== "string" ||
     typeof raw.defaultLocale !== "string" ||
@@ -29,7 +29,7 @@ function assertWorldManifest(raw: unknown): WorldManifest {
     !isRecord(raw.chunks) ||
     !isRecord(raw.assets)
   ) {
-    throw new Error("Invalid WorldManifest payload (expected schemaVersion 3)");
+    throw new Error("Invalid WorldManifest payload (expected schemaVersion 4)");
   }
   return raw as unknown as WorldManifest;
 }
@@ -37,12 +37,12 @@ function assertWorldManifest(raw: unknown): WorldManifest {
 function assertGlobalChunk(raw: unknown): GlobalChunk {
   if (
     !isRecord(raw) ||
-    raw.schemaVersion !== 3 ||
+    raw.schemaVersion !== 4 ||
     typeof raw.worldHash !== "string" ||
     typeof raw.ticksPerPhase !== "number" ||
     !Array.isArray(raw.endings)
   ) {
-    throw new Error("Invalid GlobalChunk payload (expected schemaVersion 3)");
+    throw new Error("Invalid GlobalChunk payload (expected schemaVersion 4)");
   }
   return raw as unknown as GlobalChunk;
 }
@@ -527,7 +527,11 @@ export class ChunkLoader {
     return this.characterPack;
   }
 
-  tryTranslate(key: string, state?: GameState, persona?: ResolvedPersonaView): string | undefined {
+  tryTranslate(
+    key: string,
+    state?: GameState,
+    context?: InterpolationContext | ResolvedPersonaView,
+  ): string | undefined {
     const localeMap = this.localeChunks.get(this.currentLocale);
     let raw: string | undefined;
     if (localeMap) {
@@ -541,14 +545,18 @@ export class ChunkLoader {
     if (raw === undefined) {
       return undefined;
     }
-    return state ? interpolateText(raw, state, undefined, persona) : raw;
+    return state ? interpolateText(raw, state, undefined, context) : raw;
   }
 
-  translate(key: string, state?: GameState, persona?: ResolvedPersonaView): string {
-    const translated = this.tryTranslate(key, state, persona);
+  translate(
+    key: string,
+    state?: GameState,
+    context?: InterpolationContext | ResolvedPersonaView,
+  ): string {
+    const translated = this.tryTranslate(key, state, context);
     if (translated !== undefined) {
       return translated;
     }
-    return state ? interpolateText(key, state, undefined, persona) : key;
+    return state ? interpolateText(key, state, undefined, context) : key;
   }
 }

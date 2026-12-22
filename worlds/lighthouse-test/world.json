@@ -1,5 +1,5 @@
 {
-  "sourceSchemaVersion": 1,
+  "sourceSchemaVersion": 2,
   "slug": "lighthouse-test",
   "defaultLocale": "en",
   "locales": ["en", "th"],
@@ -22,7 +22,17 @@
     "ui.dossier_heading": "Keeper Dossier",
     "ui.empty_notes": "No milestones logged yet.",
     "ui.nav_story": "Story",
+    "ui.nav_cast": "Crew",
     "ui.nav_character": "Keeper",
+    "ui.cast_heading": "Lighthouse Crew",
+    "ui.cast_budget": "Social",
+    "ui.give_gift": "Give Gift",
+    "ui.possessions_heading": "Possessions",
+    "ui.shop_heading": "Supply Locker",
+    "ui.use_item": "Use",
+    "ui.buy_item": "Buy",
+    "ui.cooldown_label": "Cooldown",
+    "ui.empty_inventory": "No possessions yet.",
     "ui.mood.neutral": "Steady",
     "ui.mood.happy": "Hopeful",
     "ui.mood.stressed": "Tense",
@@ -42,9 +52,107 @@
   ],
   "stats": [
     { "id": "lantern", "label": "Lantern", "initial": 70, "min": 0, "max": 100 },
-    { "id": "sanity", "label": "Sanity", "initial": 75, "min": 0, "max": 100 }
+    { "id": "sanity", "label": "Sanity", "initial": 75, "min": 0, "max": 100 },
+    { "id": "money", "label": "Stipend", "initial": 150, "min": 0 }
   ],
   "axes": [{ "id": "resolve", "label": "Resolve", "initial": 0, "min": -10, "max": 10 }],
+  "maxItemActionsPerPhase": 3,
+  "items": [
+    {
+      "id": "thermos_tea",
+      "label": "Thermos Tea",
+      "description": "Hot spiced tea that steadies frayed nerves.",
+      "kind": "consumable",
+      "maxStack": 5,
+      "price": { "stat": "money", "amount": 30 },
+      "useEffects": [{ "op": "stat_delta", "stat": "sanity", "delta": 8 }]
+    },
+    {
+      "id": "spiced_biscuits",
+      "label": "Spiced Biscuits",
+      "description": "A tin of ginger biscuits welcome on any watch.",
+      "kind": "gift",
+      "maxStack": 5,
+      "price": { "stat": "money", "amount": 25 },
+      "giftAffinityDelta": 15
+    },
+    {
+      "id": "brass_spyglass",
+      "label": "Brass Spyglass",
+      "description": "A salt-scarred telescope for scanning the reef.",
+      "kind": "keepsake",
+      "price": { "stat": "money", "amount": 80 },
+      "shopLimitPerRun": 1,
+      "onAcquire": [{ "op": "stat_delta", "stat": "sanity", "delta": 5 }]
+    }
+  ],
+  "cast": {
+    "maxCastSize": 6,
+    "maxSocialActionsPerPhase": 2,
+    "namePools": {
+      "keepers": {
+        "en": ["Clara", "Owen", "Nora"],
+        "th": ["คลาร่า", "โอเว่น", "นอร่า"]
+      },
+      "hounds": {
+        "en": ["Barnacle", "Scout"],
+        "th": ["บาร์นาเคิล", "สเกาต์"]
+      }
+    },
+    "traitPool": {
+      "en": ["Steady", "Sharp-Eyed", "Warmhearted"],
+      "th": ["สุขุม", "สายตาคม", "อบอุ่น"]
+    },
+    "templates": [
+      {
+        "id": "sister",
+        "category": "family",
+        "role": "Sister on Shore",
+        "initialCount": 1,
+        "initialAffinity": 65,
+        "namePoolId": "keepers",
+        "traitCount": 1
+      },
+      {
+        "id": "harbor_mate",
+        "category": "friend",
+        "role": "Harbor Mate",
+        "initialCount": 1,
+        "initialAffinity": 55,
+        "namePoolId": "keepers",
+        "traitCount": 1
+      },
+      {
+        "id": "watch_dog",
+        "category": "pet",
+        "role": "Lighthouse Hound",
+        "initialCount": 1,
+        "initialAffinity": 75,
+        "namePoolId": "hounds",
+        "traitCount": 1
+      }
+    ],
+    "actions": [
+      {
+        "id": "radio_check",
+        "label": "Radio Check-In",
+        "outcomeText": "{{npc.name}} answers through the storm static, lifting your spirits.",
+        "categories": ["family", "friend"],
+        "cooldownPhases": 1,
+        "affinityDelta": 10,
+        "effects": [{ "op": "stat_delta", "stat": "sanity", "delta": 3 }]
+      },
+      {
+        "id": "pat_hound",
+        "label": "Share Warmth",
+        "outcomeText": "{{npc.name}} leans against your boots beside the stove.",
+        "categories": ["pet"],
+        "cooldownPhases": 1,
+        "affinityDelta": 12,
+        "effects": [{ "op": "stat_delta", "stat": "sanity", "delta": 4 }]
+      }
+    ]
+  },
   "milestones": [
     { "id": "first_watch", "label": "Held the First Watch" },
     { "id": "storm_held", "label": "Braced the Eye Wall" }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EntityIdSchema } from "./world.ts";
+import { EntityIdSchema } from "./primitives.ts";
 
 export const AudioSfxPresetSchema = z.enum([
   "rain",

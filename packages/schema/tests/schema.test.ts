@@ -3,7 +3,9 @@ import { z } from "zod";
 import {
   AnyCharacterPackManifestSchema,
   AssetManifestEntrySchema,
+  AtomicEffectSchema,
   BridgeBriefSchema,
+  CastConfigSchema,
   CharacterAssetManifestSchema,
   CharacterConfigSchema,
   CharacterPackManifestSchema,
@@ -17,16 +19,21 @@ import {
   I18nLockSchema,
   IdentityConfigSchema,
   IdentityPoolSchema,
+  ItemDefinitionSchema,
   LocaleChunkSchema,
+  OffStoryletCommandSchema,
   PersonaIndicesSchema,
   PlayerInputSchema,
   PredicateSchema,
   ReplayTraceSchema,
+  ReplayTurnSchema,
   RouteResultSchema,
   SCHEMA_REGISTRY,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
   SceneMediaConfigSchema,
+  SourceCastConfigSchema,
+  SourceItemDefinitionSchema,
   StoryletChunkSchema,
   StoryletSourceSchema,
   StudioEventSchema,
@@ -34,10 +41,10 @@ import {
   WorldSourceConfigSchema,
 } from "../src/index.ts";
 
-describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
+describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
   test("exports expected schema versions", () => {
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(SOURCE_SCHEMA_VERSION).toBe(1);
+    expect(SCHEMA_VERSION).toBe(4);
+    expect(SOURCE_SCHEMA_VERSION).toBe(2);
     expect(ChunkStrategySchema.safeParse("single").success).toBe(true);
   });
 
@@ -79,7 +86,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
 
   test("validates WorldSourceConfigSchema invariants", () => {
     const validWorld = {
-      sourceSchemaVersion: 1,
+      sourceSchemaVersion: 2,
       slug: "lighthouse-test",
       defaultLocale: "en",
       locales: ["en", "th"],
@@ -210,7 +217,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
     ).toBe(true);
 
     const manifest = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       worldHash: "abc123def456",
       slug: "mini-island",
       defaultLocale: "en",
@@ -242,7 +249,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
       identityPool: { path: "assets/identity-pool.json" },
     };
     expect(WorldManifestSchema.safeParse(manifest).success).toBe(true);
-    expect(WorldManifestSchema.safeParse({ ...manifest, schemaVersion: 2 }).success).toBe(false);
+    expect(WorldManifestSchema.safeParse({ ...manifest, schemaVersion: 3 }).success).toBe(false);
 
     const storylet = {
       id: "s1",
@@ -273,7 +280,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
     ).toBe(true);
 
     const globalChunk = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       worldHash: "abc123def456",
       ticksPerPhase: 24,
       maxPhase: 7,
@@ -440,8 +447,8 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
         ok: true,
         command: "validate",
         cliVersion: "0.1.0",
-        sourceSchemaVersion: 1,
-        runtimeSchemaVersion: 3,
+        sourceSchemaVersion: 2,
+        runtimeSchemaVersion: 4,
         worldDir: "/tmp/world",
         worldHash: "abc123def456",
         summary: {
@@ -473,7 +480,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
         turn: 1,
         stats: { health: 100 },
         axes: {},
-        inventory: [],
+        inventory: { oil_can: 2 },
         flags: [],
         visitedStorylets: {},
         milestones: [],
@@ -498,7 +505,7 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
 
   test("validates optional audio tracks, synth generator config, and sfxTag fields", () => {
     const world = WorldSourceConfigSchema.safeParse({
-      sourceSchemaVersion: 1,
+      sourceSchemaVersion: 2,
       slug: "audio-world",
       defaultLocale: "en",
       locales: ["en"],
@@ -560,5 +567,304 @@ describe("@zerostory/schema (v2 / SCHEMA_VERSION 3)", () => {
         ],
       }).success,
     ).toBe(true);
+  });
+
+  test("validates unbounded stats vs bounded axes, items, cast, atomic effects, and off-storylet replay turns", () => {
+    // Unbounded stat valid in WorldSourceConfigSchema; unbounded axis rejected
+    const baseWorld = {
+      sourceSchemaVersion: 2,
+      slug: "life-sim-test",
+      defaultLocale: "en",
+      locales: ["en", "th"],
+      title: "Life Sim Test",
+      chunkStrategy: "single",
+      ticksPerPhase: 4,
+      maxPhase: 2,
+      maxItemActionsPerPhase: 3,
+      chunks: [{ id: "c1" }],
+      stats: [
+        { id: "health", label: "Health", initial: 80, min: 0, max: 100 },
+        { id: "money", label: "Money", initial: 250, min: 0 },
+      ],
+      axes: [{ id: "bold", label: "Bold", initial: 0, min: -100, max: 100 }],
+      items: [
+        {
+          id: "coffee",
+          label: "Coffee",
+          description: "Restores energy.",
+          kind: "consumable",
+          maxStack: 10,
+          price: { stat: "money", amount: 50 },
+          useEffects: [{ op: "stat_delta", stat: "health", delta: 10 }],
+        },
+        {
+          id: "sedan_car",
+          label: "Sedan",
+          kind: "keepsake",
+          price: { stat: "money", amount: 500 },
+          shopLimitPerRun: 1,
+          onAcquire: [{ op: "set_flag", flag: "owns_car" }],
+        },
+      ],
+      cast: {
+        maxCastSize: 8,
+        maxSocialActionsPerPhase: 2,
+        namePools: {
+          thai_names: { en: ["Somchai", "Nida"], th: ["สมชาย", "นิดา"] },
+        },
+        traitPool: { en: ["Kind", "Stubborn"], th: ["ใจดี", "ดื้อรั้น"] },
+        templates: [
+          {
+            id: "mother",
+            category: "family",
+            role: "Mother",
+            initialCount: 1,
+            initialAffinity: 70,
+            namePoolId: "thai_names",
+            traitCount: 1,
+          },
+        ],
+        actions: [
+          {
+            id: "visit",
+            label: "Visit",
+            outcomeText: "You spent time together.",
+            categories: ["family"],
+            cooldownPhases: 1,
+            affinityDelta: 10,
+            effects: [{ op: "stat_delta", stat: "health", delta: 5 }],
+          },
+        ],
+      },
+      endings: [
+        {
+          id: "e1",
+          title: "End",
+          epilogue: "Done",
+          category: "rescue",
+          priority: 1,
+          bgTag: "room",
+          condition: { op: "cmp_phase", cmp: "gte", value: 2 },
+        },
+      ],
+      fallbackEndingId: "e1",
+    };
+
+    expect(WorldSourceConfigSchema.safeParse(baseWorld).success).toBe(true);
+    // Reject unbounded axis
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...baseWorld,
+        axes: [{ id: "bold", label: "Bold", initial: 0, min: -100 }],
+      }).success,
+    ).toBe(false);
+    // Reject initial < min on unbounded stat
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...baseWorld,
+        stats: [{ id: "money", label: "Money", initial: -10, min: 0 }],
+      }).success,
+    ).toBe(false);
+
+    // SourceCastConfigSchema locale parity check
+    expect(
+      SourceCastConfigSchema.safeParse({
+        ...baseWorld.cast,
+        namePools: {
+          thai_names: { en: ["Somchai", "Nida"], th: ["สมชาย"] },
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      SourceCastConfigSchema.safeParse({
+        ...baseWorld.cast,
+        traitPool: { en: ["Kind", "Stubborn"], th: ["ใจดี"] },
+      }).success,
+    ).toBe(false);
+
+    // Compiled CastConfigSchema & ItemDefinitionSchema
+    expect(
+      CastConfigSchema.safeParse({
+        maxCastSize: 12,
+        maxSocialActionsPerPhase: 2,
+        namePoolSizes: { thai_names: 2 },
+        traitPoolSize: 2,
+        templates: [
+          {
+            id: "mother",
+            category: "family",
+            roleKey: "cast.role.mother",
+            namePoolId: "thai_names",
+          },
+        ],
+        actions: [
+          {
+            id: "visit",
+            labelKey: "cast.action.visit.label",
+            outcomeTextKey: "cast.action.visit.outcome",
+            categories: ["family"],
+          },
+        ],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      ItemDefinitionSchema.safeParse({
+        id: "mango",
+        labelKey: "item.mango",
+        kind: "gift",
+        giftAffinityDelta: 15,
+        giftEffects: [{ op: "npc_delta", target: "$active", affinityDelta: 5 }],
+      }).success,
+    ).toBe(true);
+    expect(SourceItemDefinitionSchema.parse({ id: "oil_can", label: "Oil Can" }).kind).toBe(
+      "keepsake",
+    );
+
+    // AtomicEffectSchema accepts atomic effects, rejects non-atomic ones
+    expect(
+      AtomicEffectSchema.safeParse({ op: "npc_delta", target: "$active", affinityDelta: 5 })
+        .success,
+    ).toBe(true);
+    expect(AtomicEffectSchema.safeParse({ op: "advance_phase", delta: 1 }).success).toBe(false);
+    expect(AtomicEffectSchema.safeParse({ op: "add_item", item: "coffee", qty: 1 }).success).toBe(
+      false,
+    );
+    expect(AtomicEffectSchema.safeParse({ op: "npc_spawn", templateId: "mother" }).success).toBe(
+      false,
+    );
+    expect(
+      AtomicEffectSchema.safeParse({ op: "npc_status", target: "npc_0", status: "departed" })
+        .success,
+    ).toBe(false);
+
+    // Full EffectSchema accepts non-atomic effects
+    expect(EffectSchema.safeParse({ op: "add_item", item: "coffee", qty: 2 }).success).toBe(true);
+    expect(EffectSchema.safeParse({ op: "npc_spawn", templateId: "mother" }).success).toBe(true);
+    expect(
+      EffectSchema.safeParse({ op: "npc_status", target: "$active", status: "deceased" }).success,
+    ).toBe(true);
+
+    // Predicates: has_item minQty, npc_exists, npc_affinity
+    expect(PredicateSchema.safeParse({ op: "has_item", item: "coffee", minQty: 2 }).success).toBe(
+      true,
+    );
+    expect(
+      PredicateSchema.safeParse({
+        op: "npc_exists",
+        category: "family",
+        status: "alive",
+        minAffinity: 60,
+      }).success,
+    ).toBe(true);
+    expect(
+      PredicateSchema.safeParse({
+        op: "npc_affinity",
+        target: "$active",
+        cmp: "gte",
+        value: 80,
+      }).success,
+    ).toBe(true);
+
+    // OffStoryletCommandSchema
+    expect(
+      OffStoryletCommandSchema.safeParse({
+        kind: "cast_action",
+        npcId: "npc_0",
+        actionId: "visit",
+      }).success,
+    ).toBe(true);
+    expect(
+      OffStoryletCommandSchema.safeParse({ kind: "buy_item", itemId: "sedan_car" }).success,
+    ).toBe(true);
+
+    // ReplayTurnSchema off-storylet step
+    expect(
+      ReplayTurnSchema.safeParse({
+        kind: "off_storylet",
+        turn: 1,
+        phase: 1,
+        commandToken: "shop:buy:sedan_car",
+        predicateChecks: [],
+        statsAfter: { money: 0 },
+        axesAfter: {},
+      }).success,
+    ).toBe(true);
+
+    // GameStateSchema v4 record inventory + cast + budgets
+    expect(
+      GameStateSchema.safeParse({
+        schemaVersion: 4,
+        worldHash: "abc",
+        phase: 1,
+        tick: 0,
+        turn: 1,
+        stats: { money: 100 },
+        axes: {},
+        inventory: { coffee: 2 },
+        flags: [],
+        visitedStorylets: {},
+        milestones: [],
+        loadedChunkIds: ["c1"],
+        seed: 7,
+        rngState: 7,
+        currentStoryletId: "s1",
+        activeNpcId: "npc_0",
+        cast: {
+          npc_0: {
+            id: "npc_0",
+            templateId: "mother",
+            category: "family",
+            nameIndex: 0,
+            traitIndices: [0],
+            status: "alive",
+            affinity: 70,
+            joinedPhase: 1,
+            actionCooldowns: { visit: 1 },
+          },
+        },
+        castSpawnCount: 1,
+        phaseActionCounts: { phase: 1, socialUsed: 1, itemUsed: 0 },
+        runActionCounts: { "shop:sedan_car": 1 },
+      }).success,
+    ).toBe(true);
+
+    // Reject schemaVersion 3 and non-positive inventory qty
+    expect(
+      GameStateSchema.safeParse({
+        schemaVersion: 3,
+        worldHash: "abc",
+        phase: 1,
+        tick: 0,
+        turn: 1,
+        stats: {},
+        axes: {},
+        inventory: {},
+        flags: [],
+        visitedStorylets: {},
+        milestones: [],
+        loadedChunkIds: ["c1"],
+        seed: 1,
+        rngState: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      GameStateSchema.safeParse({
+        schemaVersion: 4,
+        worldHash: "abc",
+        phase: 1,
+        tick: 0,
+        turn: 1,
+        stats: {},
+        axes: {},
+        inventory: { coffee: 0 },
+        flags: [],
+        visitedStorylets: {},
+        milestones: [],
+        loadedChunkIds: ["c1"],
+        seed: 1,
+        rngState: 1,
+      }).success,
+    ).toBe(false);
   });
 });

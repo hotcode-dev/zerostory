@@ -219,6 +219,42 @@ export function loadWorldSource(
       `locale:item.${it.id}`,
       provenance.get(`item:${it.id}`) ?? { file: "world.json" },
     );
+    if (it.description) {
+      defaultGlobalLocale[`item.${it.id}.desc`] = it.description;
+      provenance.set(
+        `locale:item.${it.id}.desc`,
+        provenance.get(`item:${it.id}`) ?? { file: "world.json" },
+      );
+    }
+  }
+  if (world.cast) {
+    world.cast.templates.forEach((tpl, i) => {
+      provenance.set(`cast_template:${tpl.id}`, {
+        file: "world.json",
+        pointer: `/cast/templates/${i}`,
+      });
+      defaultGlobalLocale[`cast.role.${tpl.id}`] = tpl.role;
+      provenance.set(`locale:cast.role.${tpl.id}`, {
+        file: "world.json",
+        pointer: `/cast/templates/${i}/role`,
+      });
+    });
+    world.cast.actions.forEach((act, i) => {
+      provenance.set(`cast_action:${act.id}`, {
+        file: "world.json",
+        pointer: `/cast/actions/${i}`,
+      });
+      defaultGlobalLocale[`cast.action.${act.id}.label`] = act.label;
+      defaultGlobalLocale[`cast.action.${act.id}.outcome`] = act.outcomeText;
+      provenance.set(`locale:cast.action.${act.id}.label`, {
+        file: "world.json",
+        pointer: `/cast/actions/${i}/label`,
+      });
+      provenance.set(`locale:cast.action.${act.id}.outcome`, {
+        file: "world.json",
+        pointer: `/cast/actions/${i}/outcomeText`,
+      });
+    });
   }
   for (const e of world.endings) {
     defaultGlobalLocale[`ending.${e.id}.title`] = e.title;
@@ -357,6 +393,7 @@ export function loadWorldSource(
             ...(src.audioTag ? { audioTag: src.audioTag } : {}),
             ...(src.sfxTag ? { sfxTag: src.sfxTag } : {}),
             ...(src.condition ? { condition: src.condition } : {}),
+            ...(src.targetNpc ? { targetNpc: src.targetNpc } : {}),
             isBeatCheckpoint: src.isBeatCheckpoint,
             priority: src.priority,
             weight: src.weight,
@@ -436,6 +473,48 @@ export function loadWorldSource(
     }
   }
 
+  // Merge cast.pool.* and cast.trait.* into locales[lang].global AFTER secondary locale overlays
+  if (world.cast) {
+    for (const lang of world.locales) {
+      let langMap = locales[lang];
+      if (!langMap) {
+        langMap = {};
+        locales[lang] = langMap;
+      }
+      let globalLoc = langMap.global;
+      if (!globalLoc) {
+        globalLoc = {};
+        langMap.global = globalLoc;
+      }
+      for (const [poolId, poolByLocale] of Object.entries(world.cast.namePools)) {
+        const names =
+          poolByLocale[lang] ??
+          poolByLocale[world.defaultLocale] ??
+          Object.values(poolByLocale)[0] ??
+          [];
+        for (let idx = 0; idx < names.length; idx++) {
+          const name = names[idx];
+          if (name !== undefined) {
+            globalLoc[`cast.pool.${poolId}.${idx}`] = name;
+          }
+        }
+      }
+      if (world.cast.traitPool) {
+        const traits =
+          world.cast.traitPool[lang] ??
+          world.cast.traitPool[world.defaultLocale] ??
+          Object.values(world.cast.traitPool)[0] ??
+          [];
+        for (let idx = 0; idx < traits.length; idx++) {
+          const trait = traits[idx];
+          if (trait !== undefined) {
+            globalLoc[`cast.trait.${idx}`] = trait;
+          }
+        }
+      }
+    }
+  }
+
   // Load optional identity-pool.json
   let identityPool: IdentityPool | undefined;
   const identityPath = join(worldDir, "identity-pool.json");
@@ -505,6 +584,47 @@ export function loadWorldSource(
     ...(identityPool ? { identityPool: { path: "assets/identity-pool.json" } } : {}),
   };
 
+  const compiledCast = world.cast
+    ? (() => {
+        const namePoolSizes: Record<string, number> = {};
+        for (const [poolId, poolByLocale] of Object.entries(world.cast.namePools)) {
+          const list = poolByLocale[world.defaultLocale] ?? Object.values(poolByLocale)[0] ?? [];
+          namePoolSizes[poolId] = list.length;
+        }
+        const traitPoolList = world.cast.traitPool
+          ? (world.cast.traitPool[world.defaultLocale] ??
+            Object.values(world.cast.traitPool)[0] ??
+            [])
+          : [];
+        return {
+          maxCastSize: world.cast.maxCastSize,
+          maxSocialActionsPerPhase: world.cast.maxSocialActionsPerPhase,
+          namePoolSizes,
+          traitPoolSize: traitPoolList.length,
+          templates: world.cast.templates.map((t) => ({
+            id: t.id,
+            category: t.category,
+            roleKey: `cast.role.${t.id}`,
+            initialCount: t.initialCount,
+            initialAffinity: t.initialAffinity,
+            namePoolId: t.namePoolId,
+            traitCount: t.traitCount,
+          })),
+          actions: world.cast.actions.map((a) => ({
+            id: a.id,
+            labelKey: `cast.action.${a.id}.label`,
+            outcomeTextKey: `cast.action.${a.id}.outcome`,
+            categories: a.categories,
+            ...(a.condition ? { condition: a.condition } : {}),
+            cooldownPhases: a.cooldownPhases,
+            ...(a.maxUsesPerRun !== undefined ? { maxUsesPerRun: a.maxUsesPerRun } : {}),
+            ...(a.affinityDelta !== undefined ? { affinityDelta: a.affinityDelta } : {}),
+            effects: a.effects,
+          })),
+        };
+      })()
+    : undefined;
+
   const draftGlobal: GlobalChunk = {
     schemaVersion: SCHEMA_VERSION,
     worldHash: "000000000000",
@@ -515,7 +635,7 @@ export function loadWorldSource(
       labelKey: `stat.${s.id}`,
       initial: s.initial,
       min: s.min,
-      max: s.max,
+      ...(s.max !== undefined ? { max: s.max } : {}),
     })),
     axes: world.axes.map((a) => ({
       id: a.id,
@@ -555,6 +675,30 @@ export function loadWorldSource(
             ...(world.character.rules ? { rules: world.character.rules } : {}),
           },
         }
+      : {}),
+    ...(world.items
+      ? {
+          items: world.items.map((it) => ({
+            id: it.id,
+            labelKey: `item.${it.id}`,
+            ...(it.description ? { descriptionKey: `item.${it.id}.desc` } : {}),
+            kind: it.kind,
+            ...(it.maxStack !== undefined ? { maxStack: it.maxStack } : {}),
+            ...(it.price ? { price: it.price } : {}),
+            ...(it.shopCondition ? { shopCondition: it.shopCondition } : {}),
+            ...(it.shopLimitPerRun !== undefined ? { shopLimitPerRun: it.shopLimitPerRun } : {}),
+            ...(it.useEffects ? { useEffects: it.useEffects } : {}),
+            ...(it.giftAffinityDelta !== undefined
+              ? { giftAffinityDelta: it.giftAffinityDelta }
+              : {}),
+            ...(it.giftEffects ? { giftEffects: it.giftEffects } : {}),
+            ...(it.onAcquire ? { onAcquire: it.onAcquire } : {}),
+          })),
+        }
+      : {}),
+    ...(compiledCast ? { cast: compiledCast } : {}),
+    ...(world.maxItemActionsPerPhase !== undefined
+      ? { maxItemActionsPerPhase: world.maxItemActionsPerPhase }
       : {}),
   };
 

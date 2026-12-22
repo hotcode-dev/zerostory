@@ -55,6 +55,32 @@ export async function runPlaywrightSmoke(options: SmokeOptions): Promise<SmokeRe
     await page.waitForSelector(".story-title");
     await page.waitForSelector(".action-btn");
 
+    // Exercise opt-in Cast, Possessions, and Shop flows when present
+    const castTab = page.locator('button[data-tab="cast"]');
+    if ((await castTab.count()) > 0) {
+      await castTab.click();
+      await page.waitForSelector("[data-npc-id]");
+      const castActionBtn = page.locator("button[data-cast-action]:not([disabled])").first();
+      if ((await castActionBtn.count()) > 0) {
+        await castActionBtn.click();
+        await page.waitForTimeout(60);
+      }
+      await page.locator('button[data-tab="character"]').click();
+      await page.waitForTimeout(60);
+      const buyBtn = page.locator("button[data-buy-item]:not([disabled])").first();
+      if ((await buyBtn.count()) > 0) {
+        await buyBtn.click();
+        await page.waitForTimeout(60);
+      }
+      const useBtn = page.locator("button[data-use-item]:not([disabled])").first();
+      if ((await useBtn.count()) > 0) {
+        await useBtn.click();
+        await page.waitForTimeout(60);
+      }
+      await page.locator('button[data-tab="story"]').click();
+      await page.waitForSelector(".story-title");
+    }
+
     for (let step = 0; step < 12; step++) {
       if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
       await page.locator(".action-btn[data-action-id]").first().click();

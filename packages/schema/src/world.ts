@@ -1,14 +1,18 @@
 import { z } from "zod";
+import { CastConfigSchema, StoryletTargetNpcSchema } from "./cast.ts";
 import { GlobalCharacterConfigSchema } from "./character.ts";
+import { ItemDefinitionSchema } from "./item.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
+import {
+  ENTITY_ID_REGEX,
+  EntityIdSchema,
+  LOCALE_TAG_REGEX,
+  LocaleTagSchema,
+} from "./primitives.ts";
 
-export const SCHEMA_VERSION = 3;
+export { ENTITY_ID_REGEX, LOCALE_TAG_REGEX, EntityIdSchema, LocaleTagSchema };
 
-export const ENTITY_ID_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-export const LOCALE_TAG_REGEX = /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2}|-[0-9]{3})?$/;
-
-export const EntityIdSchema = z.string().regex(ENTITY_ID_REGEX);
-export const LocaleTagSchema = z.string().regex(LOCALE_TAG_REGEX);
+export const SCHEMA_VERSION = 4;
 
 export const ChunkStrategySchema = z.enum([
   "by_day",
@@ -39,6 +43,7 @@ export const StoryletSchema = z.object({
   audioTag: EntityIdSchema.optional(),
   sfxTag: EntityIdSchema.optional(),
   condition: PredicateSchema.optional(),
+  targetNpc: StoryletTargetNpcSchema.optional(),
   isBeatCheckpoint: z.boolean(),
   priority: z.number().int(),
   weight: z.number().positive(),
@@ -75,28 +80,75 @@ export const ArchetypeRuleSchema = z.object({
 });
 export type ArchetypeRule = z.infer<typeof ArchetypeRuleSchema>;
 
-export const StatDefinitionSchema = z.object({
-  id: EntityIdSchema,
-  labelKey: z.string().min(1),
-  initial: z.number().finite(),
-  min: z.number().finite(),
-  max: z.number().finite(),
-});
+export const StatDefinitionSchema = z
+  .object({
+    id: EntityIdSchema,
+    labelKey: z.string().min(1),
+    initial: z.number().finite(),
+    min: z.number().finite(),
+    max: z.number().finite().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.max !== undefined && val.min > val.max) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["min"],
+        message: `Stat "${val.id}" min (${val.min}) must be <= max (${val.max}).`,
+      });
+    } else if (val.initial < val.min || (val.max !== undefined && val.initial > val.max)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["initial"],
+        message:
+          val.max !== undefined
+            ? `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`
+            : `Stat "${val.id}" initial (${val.initial}) must be >= min (${val.min}).`,
+      });
+    }
+  });
 export type StatDefinition = z.infer<typeof StatDefinitionSchema>;
 
+export const BoundedStatDefinitionSchema = z
+  .object({
+    id: EntityIdSchema,
+    labelKey: z.string().min(1),
+    initial: z.number().finite(),
+    min: z.number().finite(),
+    max: z.number().finite(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.min > val.max) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["min"],
+        message: `Stat "${val.id}" min (${val.min}) must be <= max (${val.max}).`,
+      });
+    } else if (val.initial < val.min || val.initial > val.max) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["initial"],
+        message: `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`,
+      });
+    }
+  });
+export type BoundedStatDefinition = z.infer<typeof BoundedStatDefinitionSchema>;
+
 export const GlobalChunkSchema = z.object({
-  schemaVersion: z.literal(3),
+  schemaVersion: z.literal(SCHEMA_VERSION),
   worldHash: z.string().min(1),
   ticksPerPhase: z.number().int().min(1),
   maxPhase: z.number().int().min(1),
   stats: z.array(StatDefinitionSchema),
-  axes: z.array(StatDefinitionSchema),
+  axes: z.array(BoundedStatDefinitionSchema),
   endings: z.array(EndingSchema).min(1),
   fallbackEndingId: EntityIdSchema,
   archetypes: z.array(ArchetypeRuleSchema),
   globalStorylets: z.array(StoryletSchema),
   palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
   character: GlobalCharacterConfigSchema.optional(),
+  items: z.array(ItemDefinitionSchema).optional(),
+  cast: CastConfigSchema.optional(),
+  maxItemActionsPerPhase: z.number().int().min(0).max(20).optional(),
 });
 export type GlobalChunk = z.infer<typeof GlobalChunkSchema>;
 
@@ -153,7 +205,7 @@ export const DefaultSceneAspectSchema = z.object({
 export type DefaultSceneAspect = z.infer<typeof DefaultSceneAspectSchema>;
 
 export const WorldManifestSchema = z.object({
-  schemaVersion: z.literal(3),
+  schemaVersion: z.literal(SCHEMA_VERSION),
   worldHash: z.string().min(1),
   slug: EntityIdSchema.optional(),
   defaultLocale: LocaleTagSchema,

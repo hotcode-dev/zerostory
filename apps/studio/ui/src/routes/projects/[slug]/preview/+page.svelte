@@ -157,9 +157,9 @@ $effect(() => {
       <code class="mono cli-cmd">zerostory validate "{project?.dir ?? slug}" --json</code>
     </section>
   {:else}
-    {#if manifest && manifest.schemaVersion < 3}
+    {#if manifest && manifest.schemaVersion < 4}
       <div class="banner banner-warning stale-banner" role="status">
-        <span>This bundle uses schema v{manifest.schemaVersion}. Rebuild to upgrade to schema v3.</span>
+        <span>This bundle uses schema v{manifest.schemaVersion}. Rebuild to upgrade to schema v4.</span>
         <button type="button" class="btn btn-sm" onclick={handleBuild}>Rebuild</button>
       </div>
     {/if}

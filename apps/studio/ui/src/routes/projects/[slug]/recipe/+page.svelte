@@ -293,7 +293,7 @@ function addItem(): void {
   if (!draft) return;
   const list = draft.items ?? [];
   const nextIdx = list.length + 1;
-  draft.items = [...list, { id: `item_${nextIdx}`, label: `Item ${nextIdx}` }];
+  draft.items = [...list, { id: `item_${nextIdx}`, label: `Item ${nextIdx}`, kind: "keepsake" }];
 }
 
 function removeItem(index: number): void {
@@ -754,7 +754,22 @@ $effect(() => {
               <input class="input" type="text" aria-label="Stat {i + 1} label" bind:value={stat.label} />
               <input class="input tabular" type="number" aria-label="Stat {i + 1} min" bind:value={stat.min} />
               <input class="input tabular" type="number" aria-label="Stat {i + 1} initial" bind:value={stat.initial} />
-              <input class="input tabular" type="number" aria-label="Stat {i + 1} max" bind:value={stat.max} />
+              <input
+                class="input tabular"
+                type="number"
+                aria-label="Stat {i + 1} max"
+                placeholder="∞"
+                value={stat.max ?? ""}
+                oninput={(e) => {
+                  const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                  if (raw === "") {
+                    stat.max = undefined;
+                  } else {
+                    const parsed = Number(raw);
+                    stat.max = Number.isFinite(parsed) ? parsed : undefined;
+                  }
+                }}
+              />
               <button
                 type="button"
                 class="btn btn-ghost btn-sm"

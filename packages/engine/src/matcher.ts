@@ -1,9 +1,19 @@
-import type { ArchetypeRule, Ending, GameState, GlobalChunk, Storylet } from "@zerostory/schema";
+import type {
+  ArchetypeRule,
+  Ending,
+  GameState,
+  GlobalChunk,
+  NpcRecord,
+  Storylet,
+  StoryletTargetNpc,
+} from "@zerostory/schema";
+import { findMatchingNpcs } from "./cast-resolver.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { SeededRNG } from "./rng.ts";
 
 export interface MatchStoryletResult {
   storylet: Storylet | null;
+  activeNpcId?: string;
   nextRngState: number;
 }
 
@@ -59,12 +69,35 @@ export function hasEligibleAction(storylet: Storylet, state: GameState): boolean
   );
 }
 
+function pickCandidateNpc(
+  candidates: ReadonlyArray<NpcRecord>,
+  targetNpc: StoryletTargetNpc,
+  rng: SeededRNG,
+): NpcRecord | undefined {
+  if (candidates.length === 0) return undefined;
+  const pick = targetNpc.pick ?? "random";
+  if (pick === "highest_affinity") {
+    return [...candidates].sort((a, b) => {
+      if (b.affinity !== a.affinity) return b.affinity - a.affinity;
+      return a.id.localeCompare(b.id);
+    })[0];
+  }
+  if (pick === "lowest_affinity") {
+    return [...candidates].sort((a, b) => {
+      if (a.affinity !== b.affinity) return a.affinity - b.affinity;
+      return a.id.localeCompare(b.id);
+    })[0];
+  }
+  return candidates[rng.nextInt(candidates.length)];
+}
+
 export function selectNextStorylet(
   state: GameState,
   storylets: ReadonlyArray<Storylet>,
   rng: SeededRNG = SeededRNG.fromState(state.rngState),
 ): MatchStoryletResult {
   const eligible: Storylet[] = [];
+  const eligibleNpcsByStorylet = new Map<string, NpcRecord[]>();
 
   for (const storylet of storylets) {
     const lastVisited = state.visitedStorylets[storylet.id];
@@ -74,14 +107,22 @@ export function selectNextStorylet(
     if (storylet.condition !== undefined && !evaluatePredicate(storylet.condition, state)) {
       continue;
     }
-    if (!hasEligibleAction(storylet, state)) {
+    if (storylet.targetNpc) {
+      const candidates = findMatchingNpcs(state, storylet.targetNpc).filter((npc) =>
+        hasEligibleAction(storylet, { ...state, activeNpcId: npc.id }),
+      );
+      if (candidates.length === 0) {
+        continue;
+      }
+      eligibleNpcsByStorylet.set(storylet.id, candidates);
+    } else if (!hasEligibleAction(storylet, state)) {
       continue;
     }
     eligible.push(storylet);
   }
 
   if (eligible.length === 0) {
-    return { storylet: null, nextRngState: rng.getState() };
+    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
   }
 
   const ready: Storylet[] = [];
@@ -100,7 +141,6 @@ export function selectNextStorylet(
   if (ready.length > 0) {
     pool = ready;
   } else {
-    // Fallback to least-recently-visited eligible storylet(s)
     let minTurn = Number.POSITIVE_INFINITY;
     for (const item of onCooldown) {
       if (item.lastVisited < minTurn) {
@@ -110,6 +150,7 @@ export function selectNextStorylet(
     pool = onCooldown.filter((item) => item.lastVisited === minTurn).map((item) => item.storylet);
   }
 
+  let picked: Storylet | null = null;
   const beatCheckpoints = pool.filter((s) => s.isBeatCheckpoint);
   if (beatCheckpoints.length > 0) {
     let minPriority = Number.POSITIVE_INFINITY;
@@ -120,12 +161,23 @@ export function selectNextStorylet(
     }
     const topBeats = beatCheckpoints.filter((s) => s.priority === minPriority);
     if (topBeats.length === 1) {
-      return { storylet: topBeats[0] ?? null, nextRngState: rng.getState() };
+      picked = topBeats[0] ?? null;
+    } else {
+      picked = topBeats[rng.nextInt(topBeats.length)] ?? null;
     }
-    const idx = rng.nextInt(topBeats.length);
-    return { storylet: topBeats[idx] ?? null, nextRngState: rng.getState() };
+  } else {
+    picked = rng.pickWeighted(pool.map((item) => ({ item, weight: item.weight })));
   }
 
-  const picked = rng.pickWeighted(pool.map((item) => ({ item, weight: item.weight })));
-  return { storylet: picked, nextRngState: rng.getState() };
+  if (!picked) {
+    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+  }
+
+  let activeNpcId: string | undefined;
+  if (picked.targetNpc) {
+    const candidates = eligibleNpcsByStorylet.get(picked.id) ?? [];
+    activeNpcId = pickCandidateNpc(candidates, picked.targetNpc, rng)?.id;
+  }
+
+  return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
 }

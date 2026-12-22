@@ -11,6 +11,7 @@ import {
 
 const DIST_SHELL_DIR = resolve(import.meta.dir, "../dist-shell");
 const LIGHTHOUSE_DIST_DIR = resolve(import.meta.dir, "../../../worlds/lighthouse-test/dist");
+const ISLAND_DIST_DIR = resolve(import.meta.dir, "../../../worlds/island-7-days/dist");
 
 describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
   let preview: ReturnType<typeof createVirtualPreviewServer> | null = null;
@@ -249,4 +250,79 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     expect(truncated.length).toBe(3);
     expect(truncated[2]?.endsWith("…")).toBe(true);
   });
+
+  test("renders 2-tab non-opt-in shell on island-7-days/dist without Cast or Shop", async () => {
+    if (!browser) throw new Error("Browser missing");
+    if (!existsSync(join(ISLAND_DIST_DIR, "manifest.json"))) {
+      throw new Error("worlds/island-7-days/dist/ missing. Run `zerostory build` first.");
+    }
+    const islandPreview = createVirtualPreviewServer({
+      distDir: ISLAND_DIST_DIR,
+      shellDir: DIST_SHELL_DIR,
+    });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(`${islandPreview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".story-title");
+      expect(await page.locator(".bottom-nav .nav-tab").count()).toBe(2);
+      expect(await page.locator('button[data-tab="cast"]').count()).toBe(0);
+      await page.locator('button[data-tab="character"]').click();
+      await page.waitForSelector(".character-view");
+      expect(await page.locator("[data-shop-drawer]").count()).toBe(0);
+    } finally {
+      await context.close();
+      islandPreview.stop();
+    }
+  }, 30_000);
+
+  test("renders 3-tab shell, unbounded stat badge, Cast actions, gifting, consumables, and Shop on lighthouse-test", async () => {
+    if (!browser || !preview) throw new Error("Setup missing");
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    try {
+      await page.goto(`${preview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".story-title");
+
+      // 3-tab bottom nav + unbounded money stat without progress bar
+      expect(await page.locator(".bottom-nav .nav-tab").count()).toBe(3);
+      expect(await page.locator('[data-stat-id="money"] .stat-unbounded-badge').count()).toBe(1);
+      expect(await page.locator('[data-stat-id="money"] .stat-bar').count()).toBe(0);
+
+      // Open You tab, buy thermos_tea (consumable), spiced_biscuits (gift), and brass_spyglass (keepsake)
+      await page.locator('button[data-tab="character"]').click();
+      await page.waitForSelector("[data-shop-drawer]");
+      await page.locator('button[data-buy-item="thermos_tea"]').click();
+      await page.waitForSelector('[data-inventory-item="thermos_tea"]');
+      await page.locator('button[data-buy-item="spiced_biscuits"]').click();
+      await page.waitForSelector('[data-inventory-item="spiced_biscuits"]');
+      await page.locator('button[data-use-item="thermos_tea"]').click();
+      await page.waitForTimeout(60);
+      expect(await page.locator('[data-inventory-item="thermos_tea"]').count()).toBe(0);
+
+      // Open Cast tab, run a Cast action, then open Give Gift drawer and gift spiced_biscuits
+      await page.locator('button[data-tab="cast"]').click();
+      await page.waitForSelector("article.npc-card[data-npc-id]");
+      expect(await page.locator("article.npc-card[data-npc-id]").count()).toBe(3);
+      await page.locator('button[data-cast-action="radio_check"]').first().click();
+      await page.waitForTimeout(60);
+      await page.locator('button[data-action="toggle-gift-drawer"]').first().click();
+      await page.waitForSelector("[data-gift-drawer]");
+      await page.locator('button[data-gift-item="spiced_biscuits"]').first().click();
+      await page.waitForTimeout(60);
+      expect(await page.locator("[data-cast-budget]").getAttribute("data-cast-budget")).toBe("0");
+
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
 });

@@ -114,12 +114,13 @@ const simState = $derived.by<GameState>(() => {
   const flags = Object.entries(activeFlags)
     .filter(([, on]) => on)
     .map(([k]) => k);
-  const inventory = Object.entries(activeItems)
-    .filter(([, on]) => on)
-    .map(([k]) => k);
+  const inventory: Record<string, number> = {};
+  for (const [k, on] of Object.entries(activeItems)) {
+    if (on) inventory[k] = 1;
+  }
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     worldHash: "studio-rig-preview",
     phase,
     tick: 0,
@@ -319,17 +320,34 @@ function fileStem(path: string): string {
           {#each world.stats as s (s.id)}
             <div class="slider-row">
               <label class="slider-label" for="rig-stat-{s.id}" title={s.id}>{s.label}</label>
-              <input
-                id="rig-stat-{s.id}"
-                type="range"
-                min={s.min}
-                max={s.max}
-                step="1"
-                value={stats[s.id] ?? s.initial}
-                oninput={(e) => {
-                  stats = { ...stats, [s.id]: Number((e.currentTarget as HTMLInputElement).value) };
-                }}
-              />
+              {#if s.max !== undefined}
+                <input
+                  id="rig-stat-{s.id}"
+                  type="range"
+                  min={s.min}
+                  max={s.max}
+                  step="1"
+                  value={stats[s.id] ?? s.initial}
+                  oninput={(e) => {
+                    stats = { ...stats, [s.id]: Number((e.currentTarget as HTMLInputElement).value) };
+                  }}
+                />
+              {:else}
+                <input
+                  id="rig-stat-{s.id}"
+                  class="input input-seed mono tabular"
+                  type="number"
+                  min={s.min}
+                  step="1"
+                  value={stats[s.id] ?? s.initial}
+                  oninput={(e) => {
+                    const num = Number((e.currentTarget as HTMLInputElement).value);
+                    if (Number.isFinite(num)) {
+                      stats = { ...stats, [s.id]: Math.max(s.min, num) };
+                    }
+                  }}
+                />
+              {/if}
               <span class="slider-val mono tabular">{stats[s.id] ?? s.initial}</span>
             </div>
           {/each}

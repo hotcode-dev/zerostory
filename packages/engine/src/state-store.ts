@@ -1,10 +1,17 @@
 import type {
+  AtomicEffect,
   Effect,
   GameState,
   GlobalChunk,
+  ItemDefinition,
+  NpcCategory,
+  NpcRecord,
+  NpcStatus,
   PersonaIndices,
+  PhaseActionCounts,
   WorldManifest,
 } from "@zerostory/schema";
+import { resolveNpcTarget, rollInitialCast, spawnNpcFromTemplate } from "./cast-resolver.ts";
 
 export type HydrationStatus = "fresh" | "restored" | "reset_world_changed" | "invalid";
 
@@ -16,8 +23,8 @@ export interface StateStorage {
 export interface StateDiffEntry {
   op: Effect["op"];
   target: string;
-  before?: number | boolean;
-  after?: number | boolean;
+  before?: number | boolean | string;
+  after?: number | boolean | string;
 }
 
 export interface TurnDelta {
@@ -25,8 +32,8 @@ export interface TurnDelta {
   axes: Record<string, number>;
   addedFlags: string[];
   removedFlags: string[];
-  addedItems: string[];
-  removedItems: string[];
+  inventoryDeltas: Record<string, number>;
+  castDeltas: Record<string, number>;
   addedMilestones: string[];
   phaseAdvanced: boolean;
 }
@@ -36,6 +43,21 @@ export interface ApplyEffectsResult {
   diffLog: StateDiffEntry[];
 }
 
+export interface OffStoryletMutation {
+  atomicEffects: ReadonlyArray<AtomicEffect>;
+  inventoryChanges?: ReadonlyArray<{ itemId: string; delta: number }>;
+  overrideActiveNpcId?: string;
+  phaseActionDelta?: { social?: number; item?: number };
+  runActionKey?: string;
+  npcCooldown?: { npcId: string; actionId: string };
+}
+
+export interface ApplyOffStoryletMutationResult {
+  nextState: GameState;
+  diffLog: StateDiffEntry[];
+  turnDelta: TurnDelta;
+}
+
 export interface DeserializeResult {
   state: GameState;
   wasReset: boolean;
@@ -43,15 +65,39 @@ export interface DeserializeResult {
 }
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const VALID_NPC_CATEGORIES = new Set<NpcCategory>(["family", "friend", "partner", "pet"]);
+const VALID_NPC_STATUSES = new Set<NpcStatus>(["alive", "departed", "deceased"]);
 
-function clamp(value: number, min: number, max: number): number {
+function clamp(value: number, min: number, max?: number): number {
   if (value < min) return min;
-  if (value > max) return max;
+  if (max !== undefined && value > max) return max;
   return value;
+}
+
+export function getItemMaxStack(itemDef?: ItemDefinition): number {
+  if (itemDef?.maxStack !== undefined) {
+    return itemDef.maxStack;
+  }
+  return itemDef?.kind === "keepsake" ? 1 : 99;
 }
 
 export function getSaveKey(slugOrWorldId: string): string {
   return `zerostory:save:${slugOrWorldId}`;
+}
+
+export function cloneCast(
+  cast: Record<string, NpcRecord> | undefined,
+): Record<string, NpcRecord> | undefined {
+  if (!cast) return undefined;
+  const copy: Record<string, NpcRecord> = {};
+  for (const [id, npc] of Object.entries(cast)) {
+    copy[id] = {
+      ...npc,
+      traitIndices: [...npc.traitIndices],
+      ...(npc.actionCooldowns ? { actionCooldowns: { ...npc.actionCooldowns } } : {}),
+    };
+  }
+  return copy;
 }
 
 export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDelta {
@@ -60,8 +106,8 @@ export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDe
     axes: {},
     addedFlags: [],
     removedFlags: [],
-    addedItems: [],
-    removedItems: [],
+    inventoryDeltas: {},
+    castDeltas: {},
     addedMilestones: [],
     phaseAdvanced: false,
   };
@@ -70,14 +116,15 @@ export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDe
     switch (entry.op) {
       case "stat_delta": {
         if (typeof entry.before === "number" && typeof entry.after === "number") {
-          delta.stats[entry.target] =
-            (delta.stats[entry.target] ?? 0) + (entry.after - entry.before);
+          const next = (delta.stats[entry.target] ?? 0) + (entry.after - entry.before);
+          delta.stats[entry.target] = next;
         }
         break;
       }
       case "axis_delta": {
         if (typeof entry.before === "number" && typeof entry.after === "number") {
-          delta.axes[entry.target] = (delta.axes[entry.target] ?? 0) + (entry.after - entry.before);
+          const next = (delta.axes[entry.target] ?? 0) + (entry.after - entry.before);
+          delta.axes[entry.target] = next;
         }
         break;
       }
@@ -93,15 +140,32 @@ export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDe
         }
         break;
       }
-      case "add_item": {
-        if (entry.before === false && entry.after === true) {
-          delta.addedItems.push(entry.target);
+      case "add_item":
+      case "remove_item": {
+        if (typeof entry.before === "number" && typeof entry.after === "number") {
+          const diff = entry.after - entry.before;
+          if (diff !== 0) {
+            const next = (delta.inventoryDeltas[entry.target] ?? 0) + diff;
+            if (next === 0) {
+              delete delta.inventoryDeltas[entry.target];
+            } else {
+              delta.inventoryDeltas[entry.target] = next;
+            }
+          }
         }
         break;
       }
-      case "remove_item": {
-        if (entry.before === true && entry.after === false) {
-          delta.removedItems.push(entry.target);
+      case "npc_delta": {
+        if (typeof entry.before === "number" && typeof entry.after === "number") {
+          const diff = entry.after - entry.before;
+          if (diff !== 0) {
+            const next = (delta.castDeltas[entry.target] ?? 0) + diff;
+            if (next === 0) {
+              delete delta.castDeltas[entry.target];
+            } else {
+              delta.castDeltas[entry.target] = next;
+            }
+          }
         }
         break;
       }
@@ -115,6 +179,9 @@ export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDe
         delta.phaseAdvanced = true;
         break;
       }
+      case "npc_spawn":
+      case "npc_status":
+        break;
     }
   }
 
@@ -137,6 +204,8 @@ export function createInitialState(
   }
 
   const normalizedSeed = seed | 0;
+  const initialCast = globalChunk.cast ? rollInitialCast(normalizedSeed, globalChunk.cast) : null;
+
   return {
     schemaVersion: globalChunk.schemaVersion,
     worldHash: globalChunk.worldHash,
@@ -145,7 +214,7 @@ export function createInitialState(
     turn: 1,
     stats,
     axes,
-    inventory: [],
+    inventory: {},
     flags: [],
     visitedStorylets: {},
     milestones: [],
@@ -153,6 +222,239 @@ export function createInitialState(
     seed: normalizedSeed,
     rngState: normalizedSeed,
     ...(persona ? { persona: { ...persona } } : {}),
+    ...(initialCast
+      ? {
+          cast: initialCast.cast,
+          castSpawnCount: initialCast.castSpawnCount,
+        }
+      : {}),
+  };
+}
+
+interface MutableDraft {
+  stats: Record<string, number>;
+  axes: Record<string, number>;
+  inventory: Record<string, number>;
+  flags: string[];
+  milestones: string[];
+  cast?: Record<string, NpcRecord>;
+  castSpawnCount?: number;
+  diffLog: StateDiffEntry[];
+}
+
+function applyAtomicEffectToDraft(
+  draft: MutableDraft,
+  effect: AtomicEffect,
+  baseState: GameState,
+  statBounds: Map<string, GlobalChunk["stats"][number]>,
+  axisBounds: Map<string, GlobalChunk["axes"][number]>,
+  overrideActiveNpcId?: string,
+): void {
+  switch (effect.op) {
+    case "stat_delta": {
+      const def = statBounds.get(effect.stat);
+      const before = draft.stats[effect.stat] ?? def?.initial ?? 0;
+      const rawAfter = before + effect.delta;
+      const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
+      draft.stats[effect.stat] = after;
+      draft.diffLog.push({ op: effect.op, target: effect.stat, before, after });
+      break;
+    }
+    case "axis_delta": {
+      const def = axisBounds.get(effect.axis);
+      const before = draft.axes[effect.axis] ?? def?.initial ?? 0;
+      const rawAfter = before + effect.delta;
+      const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
+      draft.axes[effect.axis] = after;
+      draft.diffLog.push({ op: effect.op, target: effect.axis, before, after });
+      break;
+    }
+    case "set_flag": {
+      const had = draft.flags.includes(effect.flag);
+      if (!had) {
+        draft.flags.push(effect.flag);
+      }
+      draft.diffLog.push({ op: effect.op, target: effect.flag, before: had, after: true });
+      break;
+    }
+    case "clear_flag": {
+      const idx = draft.flags.indexOf(effect.flag);
+      const had = idx !== -1;
+      if (had) {
+        draft.flags.splice(idx, 1);
+      }
+      draft.diffLog.push({ op: effect.op, target: effect.flag, before: had, after: false });
+      break;
+    }
+    case "add_milestone": {
+      const had = draft.milestones.includes(effect.milestoneKey);
+      if (!had) {
+        draft.milestones.push(effect.milestoneKey);
+      }
+      draft.diffLog.push({ op: effect.op, target: effect.milestoneKey, before: had, after: true });
+      break;
+    }
+    case "npc_delta": {
+      const lookupState: GameState = { ...baseState, cast: draft.cast };
+      const npc = resolveNpcTarget(lookupState, effect.target, overrideActiveNpcId);
+      if (npc && draft.cast?.[npc.id]) {
+        const before = npc.affinity;
+        const after = clamp(before + effect.affinityDelta, 0, 100);
+        draft.cast[npc.id] = { ...npc, affinity: after };
+        draft.diffLog.push({ op: "npc_delta", target: npc.id, before, after });
+      }
+      break;
+    }
+  }
+}
+
+function applyItemAddToDraft(
+  draft: MutableDraft,
+  itemId: string,
+  qty: number,
+  baseState: GameState,
+  itemMap: Map<string, ItemDefinition>,
+  statBounds: Map<string, GlobalChunk["stats"][number]>,
+  axisBounds: Map<string, GlobalChunk["axes"][number]>,
+  overrideActiveNpcId?: string,
+): void {
+  const itemDef = itemMap.get(itemId);
+  const maxStack = getItemMaxStack(itemDef);
+  const before = draft.inventory[itemId] ?? 0;
+  const after = Math.min(maxStack, before + Math.max(1, Math.trunc(qty)));
+  if (after > 0) {
+    draft.inventory[itemId] = after;
+  }
+  draft.diffLog.push({ op: "add_item", target: itemId, before, after });
+
+  // Fire onAcquire once on 0 -> >=1 ownership transition
+  if (before === 0 && after >= 1 && itemDef?.onAcquire && itemDef.onAcquire.length > 0) {
+    for (const acquireEffect of itemDef.onAcquire) {
+      applyAtomicEffectToDraft(
+        draft,
+        acquireEffect,
+        baseState,
+        statBounds,
+        axisBounds,
+        overrideActiveNpcId,
+      );
+    }
+  }
+}
+
+function applyItemRemoveToDraft(draft: MutableDraft, itemId: string, qty: number): void {
+  const before = draft.inventory[itemId] ?? 0;
+  const after = Math.max(0, before - Math.max(1, Math.trunc(qty)));
+  if (after <= 0) {
+    delete draft.inventory[itemId];
+  } else {
+    draft.inventory[itemId] = after;
+  }
+  draft.diffLog.push({ op: "remove_item", target: itemId, before, after });
+}
+
+export function applyOffStoryletMutation(
+  state: GameState,
+  mutation: OffStoryletMutation,
+  globalChunk: GlobalChunk,
+): ApplyOffStoryletMutationResult {
+  const statBounds = new Map(globalChunk.stats.map((s) => [s.id, s]));
+  const axisBounds = new Map(globalChunk.axes.map((a) => [a.id, a]));
+  const itemMap = new Map((globalChunk.items ?? []).map((i) => [i.id, i]));
+
+  const draft: MutableDraft = {
+    stats: { ...state.stats },
+    axes: { ...state.axes },
+    inventory: { ...state.inventory },
+    flags: [...state.flags],
+    milestones: [...state.milestones],
+    cast: cloneCast(state.cast),
+    castSpawnCount: state.castSpawnCount,
+    diffLog: [],
+  };
+
+  for (const effect of mutation.atomicEffects) {
+    applyAtomicEffectToDraft(
+      draft,
+      effect,
+      state,
+      statBounds,
+      axisBounds,
+      mutation.overrideActiveNpcId,
+    );
+  }
+
+  if (mutation.inventoryChanges) {
+    for (const change of mutation.inventoryChanges) {
+      if (change.delta > 0) {
+        applyItemAddToDraft(
+          draft,
+          change.itemId,
+          change.delta,
+          state,
+          itemMap,
+          statBounds,
+          axisBounds,
+          mutation.overrideActiveNpcId,
+        );
+      } else if (change.delta < 0) {
+        applyItemRemoveToDraft(draft, change.itemId, -change.delta);
+      }
+    }
+  }
+
+  if (mutation.npcCooldown && draft.cast?.[mutation.npcCooldown.npcId]) {
+    const npc = draft.cast[mutation.npcCooldown.npcId];
+    if (npc) {
+      draft.cast[npc.id] = {
+        ...npc,
+        actionCooldowns: {
+          ...(npc.actionCooldowns ?? {}),
+          [mutation.npcCooldown.actionId]: state.phase,
+        },
+      };
+    }
+  }
+
+  let nextPhaseActionCounts = state.phaseActionCounts ? { ...state.phaseActionCounts } : undefined;
+  if (mutation.phaseActionDelta) {
+    const baseSocial =
+      nextPhaseActionCounts?.phase === state.phase ? nextPhaseActionCounts.socialUsed : 0;
+    const baseItem =
+      nextPhaseActionCounts?.phase === state.phase ? nextPhaseActionCounts.itemUsed : 0;
+    nextPhaseActionCounts = {
+      phase: state.phase,
+      socialUsed: baseSocial + (mutation.phaseActionDelta.social ?? 0),
+      itemUsed: baseItem + (mutation.phaseActionDelta.item ?? 0),
+    };
+  }
+
+  let nextRunActionCounts = state.runActionCounts ? { ...state.runActionCounts } : undefined;
+  if (mutation.runActionKey) {
+    nextRunActionCounts = { ...(nextRunActionCounts ?? {}) };
+    nextRunActionCounts[mutation.runActionKey] =
+      (nextRunActionCounts[mutation.runActionKey] ?? 0) + 1;
+  }
+
+  const nextState: GameState = {
+    ...state,
+    stats: draft.stats,
+    axes: draft.axes,
+    inventory: draft.inventory,
+    flags: draft.flags,
+    visitedStorylets: { ...state.visitedStorylets },
+    milestones: draft.milestones,
+    loadedChunkIds: [...state.loadedChunkIds],
+    ...(draft.cast !== undefined ? { cast: draft.cast } : {}),
+    ...(draft.castSpawnCount !== undefined ? { castSpawnCount: draft.castSpawnCount } : {}),
+    ...(nextPhaseActionCounts !== undefined ? { phaseActionCounts: nextPhaseActionCounts } : {}),
+    ...(nextRunActionCounts !== undefined ? { runActionCounts: nextRunActionCounts } : {}),
+  };
+
+  return {
+    nextState,
+    diffLog: draft.diffLog,
+    turnDelta: projectTurnDelta(draft.diffLog),
   };
 }
 
@@ -165,15 +467,20 @@ export function applyEffects(
 ): ApplyEffectsResult {
   const statBounds = new Map(globalChunk.stats.map((s) => [s.id, s]));
   const axisBounds = new Map(globalChunk.axes.map((a) => [a.id, a]));
+  const itemMap = new Map((globalChunk.items ?? []).map((i) => [i.id, i]));
 
-  const nextStats: Record<string, number> = { ...state.stats };
-  const nextAxes: Record<string, number> = { ...state.axes };
-  const nextInventory = [...state.inventory];
-  const nextFlags = [...state.flags];
-  const nextMilestones = [...state.milestones];
+  const draft: MutableDraft = {
+    stats: { ...state.stats },
+    axes: { ...state.axes },
+    inventory: { ...state.inventory },
+    flags: [...state.flags],
+    milestones: [...state.milestones],
+    cast: cloneCast(state.cast),
+    castSpawnCount: state.castSpawnCount,
+    diffLog: [],
+  };
+
   const nextVisited = { ...state.visitedStorylets };
-  const diffLog: StateDiffEntry[] = [];
-
   if (visitedStoryletId !== undefined) {
     nextVisited[visitedStoryletId] = state.turn;
   }
@@ -182,68 +489,69 @@ export function applyEffects(
 
   for (const effect of effects) {
     switch (effect.op) {
-      case "stat_delta": {
-        const def = statBounds.get(effect.stat);
-        const before = nextStats[effect.stat] ?? def?.initial ?? 0;
-        const rawAfter = before + effect.delta;
-        const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
-        nextStats[effect.stat] = after;
-        diffLog.push({ op: effect.op, target: effect.stat, before, after });
+      case "stat_delta":
+      case "axis_delta":
+      case "set_flag":
+      case "clear_flag":
+      case "add_milestone":
+      case "npc_delta":
+        applyAtomicEffectToDraft(draft, effect, state, statBounds, axisBounds);
         break;
-      }
-      case "axis_delta": {
-        const def = axisBounds.get(effect.axis);
-        const before = nextAxes[effect.axis] ?? def?.initial ?? 0;
-        const rawAfter = before + effect.delta;
-        const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
-        nextAxes[effect.axis] = after;
-        diffLog.push({ op: effect.op, target: effect.axis, before, after });
+      case "add_item":
+        applyItemAddToDraft(
+          draft,
+          effect.item,
+          effect.qty ?? 1,
+          state,
+          itemMap,
+          statBounds,
+          axisBounds,
+        );
         break;
-      }
-      case "set_flag": {
-        const had = nextFlags.includes(effect.flag);
-        if (!had) {
-          nextFlags.push(effect.flag);
-        }
-        diffLog.push({ op: effect.op, target: effect.flag, before: had, after: true });
+      case "remove_item":
+        applyItemRemoveToDraft(draft, effect.item, effect.qty ?? 1);
         break;
-      }
-      case "clear_flag": {
-        const idx = nextFlags.indexOf(effect.flag);
-        const had = idx !== -1;
-        if (had) {
-          nextFlags.splice(idx, 1);
-        }
-        diffLog.push({ op: effect.op, target: effect.flag, before: had, after: false });
-        break;
-      }
-      case "add_item": {
-        const had = nextInventory.includes(effect.item);
-        if (!had) {
-          nextInventory.push(effect.item);
-        }
-        diffLog.push({ op: effect.op, target: effect.item, before: had, after: true });
-        break;
-      }
-      case "remove_item": {
-        const idx = nextInventory.indexOf(effect.item);
-        const had = idx !== -1;
-        if (had) {
-          nextInventory.splice(idx, 1);
-        }
-        diffLog.push({ op: effect.op, target: effect.item, before: had, after: false });
-        break;
-      }
-      case "add_milestone": {
-        const had = nextMilestones.includes(effect.milestoneKey);
-        if (!had) {
-          nextMilestones.push(effect.milestoneKey);
-        }
-        diffLog.push({ op: effect.op, target: effect.milestoneKey, before: had, after: true });
-        break;
-      }
-      case "advance_phase": {
+      case "advance_phase":
         phaseDelta += effect.delta;
+        break;
+      case "npc_spawn": {
+        if (globalChunk.cast) {
+          const lookupState: GameState = {
+            ...state,
+            cast: draft.cast,
+            castSpawnCount: draft.castSpawnCount,
+          };
+          const spawned = spawnNpcFromTemplate(
+            lookupState,
+            globalChunk.cast,
+            effect.templateId,
+            effect.initialAffinity,
+          );
+          draft.cast = spawned.nextCast;
+          draft.castSpawnCount = spawned.nextSpawnCount;
+          if (spawned.npc) {
+            draft.diffLog.push({
+              op: "npc_spawn",
+              target: spawned.npc.id,
+              after: spawned.npc.templateId,
+            });
+          }
+        }
+        break;
+      }
+      case "npc_status": {
+        const lookupState: GameState = { ...state, cast: draft.cast };
+        const npc = resolveNpcTarget(lookupState, effect.target);
+        if (npc && draft.cast?.[npc.id]) {
+          const before = npc.status;
+          draft.cast[npc.id] = { ...npc, status: effect.status };
+          draft.diffLog.push({
+            op: "npc_status",
+            target: npc.id,
+            before,
+            after: effect.status,
+          });
+        }
         break;
       }
     }
@@ -258,26 +566,44 @@ export function applyEffects(
   if (phaseDelta > 0) {
     const before = nextPhase;
     nextPhase += phaseDelta;
-    diffLog.push({ op: "advance_phase", target: "phase", before, after: nextPhase });
+    draft.diffLog.push({ op: "advance_phase", target: "phase", before, after: nextPhase });
   } else if (nextPhase > state.phase) {
-    diffLog.push({ op: "advance_phase", target: "phase", before: state.phase, after: nextPhase });
+    draft.diffLog.push({
+      op: "advance_phase",
+      target: "phase",
+      before: state.phase,
+      after: nextPhase,
+    });
   }
+
+  const nextPhaseActionCounts: PhaseActionCounts | undefined =
+    nextPhase > state.phase
+      ? { phase: nextPhase, socialUsed: 0, itemUsed: 0 }
+      : state.phaseActionCounts
+        ? { ...state.phaseActionCounts }
+        : undefined;
 
   const nextState: GameState = {
     ...state,
     phase: nextPhase,
     tick: nextTick,
     turn: state.turn + 1,
-    stats: nextStats,
-    axes: nextAxes,
-    inventory: nextInventory,
-    flags: nextFlags,
+    stats: draft.stats,
+    axes: draft.axes,
+    inventory: draft.inventory,
+    flags: draft.flags,
     visitedStorylets: nextVisited,
-    milestones: nextMilestones,
+    milestones: draft.milestones,
     loadedChunkIds: [...state.loadedChunkIds],
+    ...(draft.cast !== undefined ? { cast: draft.cast } : {}),
+    ...(draft.castSpawnCount !== undefined ? { castSpawnCount: draft.castSpawnCount } : {}),
+    ...(nextPhaseActionCounts !== undefined ? { phaseActionCounts: nextPhaseActionCounts } : {}),
+    ...(state.runActionCounts !== undefined
+      ? { runActionCounts: { ...state.runActionCounts } }
+      : {}),
   };
 
-  return { nextState, diffLog };
+  return { nextState, diffLog: draft.diffLog };
 }
 
 export function serializeState(state: GameState): string {
@@ -316,8 +642,36 @@ function isNumberRecord(value: unknown): value is Record<string, number> {
   return true;
 }
 
+function isPositiveIntRecord(value: unknown): value is Record<string, number> {
+  if (!isRecord(value)) return false;
+  for (const key of Object.keys(value)) {
+    if (UNSAFE_KEYS.has(key) || key.length === 0) return false;
+    const v = value[key];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isNonNegativeIntRecord(value: unknown): value is Record<string, number> {
+  if (!isRecord(value)) return false;
+  for (const key of Object.keys(value)) {
+    if (UNSAFE_KEYS.has(key) || key.length === 0) return false;
+    const v = value[key];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isNonNegativeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
 }
 
 function isValidPersonaIndices(value: unknown): value is PersonaIndices {
@@ -330,29 +684,95 @@ function isValidPersonaIndices(value: unknown): value is PersonaIndices {
   );
 }
 
+function isValidNpcRecord(value: unknown): value is NpcRecord {
+  if (!isRecord(value)) return false;
+  if (typeof value.id !== "string" || value.id.length === 0) return false;
+  if (typeof value.templateId !== "string" || value.templateId.length === 0) return false;
+  if (
+    typeof value.category !== "string" ||
+    !VALID_NPC_CATEGORIES.has(value.category as NpcCategory)
+  ) {
+    return false;
+  }
+  if (!isNonNegativeInt(value.nameIndex)) return false;
+  if (!Array.isArray(value.traitIndices) || !value.traitIndices.every(isNonNegativeInt)) {
+    return false;
+  }
+  if (typeof value.status !== "string" || !VALID_NPC_STATUSES.has(value.status as NpcStatus)) {
+    return false;
+  }
+  if (
+    typeof value.affinity !== "number" ||
+    !Number.isFinite(value.affinity) ||
+    value.affinity < 0 ||
+    value.affinity > 100
+  ) {
+    return false;
+  }
+  if (!isPositiveInt(value.joinedPhase)) return false;
+  if (value.actionCooldowns !== undefined && !isPositiveIntRecord(value.actionCooldowns)) {
+    return false;
+  }
+  return true;
+}
+
+function isValidCastRecord(value: unknown): value is Record<string, NpcRecord> {
+  if (!isRecord(value)) return false;
+  for (const key of Object.keys(value)) {
+    if (UNSAFE_KEYS.has(key) || key.length === 0) return false;
+    if (!isValidNpcRecord(value[key])) return false;
+  }
+  return true;
+}
+
+function isValidPhaseActionCounts(value: unknown): value is PhaseActionCounts {
+  if (!isRecord(value)) return false;
+  return (
+    isPositiveInt(value.phase) &&
+    isNonNegativeInt(value.socialUsed) &&
+    isNonNegativeInt(value.itemUsed)
+  );
+}
+
 export function isValidGameState(value: unknown): value is GameState {
   if (!isRecord(value)) return false;
   if (value.persona !== undefined && !isValidPersonaIndices(value.persona)) {
     return false;
   }
+  if (
+    value.currentStoryletId !== undefined &&
+    (typeof value.currentStoryletId !== "string" || value.currentStoryletId.length === 0)
+  ) {
+    return false;
+  }
+  if (
+    value.activeNpcId !== undefined &&
+    (typeof value.activeNpcId !== "string" || value.activeNpcId.length === 0)
+  ) {
+    return false;
+  }
+  if (value.cast !== undefined && !isValidCastRecord(value.cast)) {
+    return false;
+  }
+  if (value.castSpawnCount !== undefined && !isNonNegativeInt(value.castSpawnCount)) {
+    return false;
+  }
+  if (value.phaseActionCounts !== undefined && !isValidPhaseActionCounts(value.phaseActionCounts)) {
+    return false;
+  }
+  if (value.runActionCounts !== undefined && !isNonNegativeIntRecord(value.runActionCounts)) {
+    return false;
+  }
   return (
-    typeof value.schemaVersion === "number" &&
-    Number.isInteger(value.schemaVersion) &&
-    value.schemaVersion >= 1 &&
+    value.schemaVersion === 4 &&
     typeof value.worldHash === "string" &&
     value.worldHash.length > 0 &&
-    typeof value.phase === "number" &&
-    Number.isInteger(value.phase) &&
-    value.phase >= 1 &&
-    typeof value.tick === "number" &&
-    Number.isInteger(value.tick) &&
-    value.tick >= 0 &&
-    typeof value.turn === "number" &&
-    Number.isInteger(value.turn) &&
-    value.turn >= 1 &&
+    isPositiveInt(value.phase) &&
+    isNonNegativeInt(value.tick) &&
+    isPositiveInt(value.turn) &&
     isNumberRecord(value.stats) &&
     isNumberRecord(value.axes) &&
-    isStringArray(value.inventory) &&
+    isPositiveIntRecord(value.inventory) &&
     isStringArray(value.flags) &&
     isNumberRecord(value.visitedStorylets) &&
     isStringArray(value.milestones) &&

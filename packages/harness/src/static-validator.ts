@@ -74,12 +74,16 @@ export function collectPredicateRefs(predicate: Predicate): {
   axes: string[];
   flags: string[];
   items: string[];
+  npcTemplates: string[];
+  npcTargets: string[];
   statComparisons: Array<{ target: "stat" | "axis"; id: string; value: number }>;
 } {
   const stats: string[] = [];
   const axes: string[] = [];
   const flags: string[] = [];
   const items: string[] = [];
+  const npcTemplates: string[] = [];
+  const npcTargets: string[] = [];
   const statComparisons: Array<{ target: "stat" | "axis"; id: string; value: number }> = [];
 
   const visit = (p: Predicate): void => {
@@ -95,6 +99,12 @@ export function collectPredicateRefs(predicate: Predicate): {
       case "has_item":
         items.push(p.item);
         break;
+      case "npc_exists":
+        if (p.templateId) npcTemplates.push(p.templateId);
+        break;
+      case "npc_affinity":
+        npcTargets.push(p.target);
+        break;
       case "and":
       case "or":
         for (const child of p.predicates) visit(child);
@@ -108,7 +118,7 @@ export function collectPredicateRefs(predicate: Predicate): {
     }
   };
   visit(predicate);
-  return { stats, axes, flags, items, statComparisons };
+  return { stats, axes, flags, items, npcTemplates, npcTargets, statComparisons };
 }
 
 export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
@@ -119,6 +129,8 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
   addItems: string[];
   removeItems: string[];
   milestones: string[];
+  npcTemplates: string[];
+  npcTargets: string[];
 } {
   const stats: string[] = [];
   const axes: string[] = [];
@@ -127,6 +139,8 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
   const addItems: string[] = [];
   const removeItems: string[] = [];
   const milestones: string[] = [];
+  const npcTemplates: string[] = [];
+  const npcTargets: string[] = [];
 
   for (const e of effects) {
     switch (e.op) {
@@ -151,16 +165,33 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
       case "add_milestone":
         milestones.push(e.milestoneKey);
         break;
+      case "npc_spawn":
+        npcTemplates.push(e.templateId);
+        break;
+      case "npc_delta":
+      case "npc_status":
+        npcTargets.push(e.target);
+        break;
       case "advance_phase":
         break;
     }
   }
-  return { stats, axes, setFlags, clearFlags, addItems, removeItems, milestones };
+  return {
+    stats,
+    axes,
+    setFlags,
+    clearFlags,
+    addItems,
+    removeItems,
+    milestones,
+    npcTemplates,
+    npcTargets,
+  };
 }
 
 export function validateEndingBounds(
   endings: ReadonlyArray<Ending>,
-  statDefs: ReadonlyArray<{ id: string; min: number; max: number }>,
+  statDefs: ReadonlyArray<{ id: string; min: number; max?: number }>,
   axisDefs: ReadonlyArray<{ id: string; min: number; max: number }>,
   provenance?: SourceProvenanceMap,
 ): HarnessDiagnostic[] {
@@ -201,7 +232,7 @@ export function validateEndingBounds(
           pointer: prov?.pointer,
           message: `Ending "${ending.id}" references unknown ${cmp.target} "${cmp.id}".`,
         });
-      } else if (cmp.value < def.min || cmp.value > def.max) {
+      } else if (cmp.value < def.min || (def.max !== undefined && cmp.value > def.max)) {
         diagnostics.push({
           severity: "error",
           tier: 2,
@@ -209,7 +240,10 @@ export function validateEndingBounds(
           entityId: ending.id,
           file: prov?.file,
           pointer: prov?.pointer,
-          message: `Ending "${ending.id}" compares ${cmp.target} "${cmp.id}" to ${cmp.value}, outside [${def.min}, ${def.max}].`,
+          message:
+            def.max !== undefined
+              ? `Ending "${ending.id}" compares ${cmp.target} "${cmp.id}" to ${cmp.value}, outside [${def.min}, ${def.max}].`
+              : `Ending "${ending.id}" compares ${cmp.target} "${cmp.id}" to ${cmp.value}, below min ${def.min}.`,
         });
       }
     }
@@ -235,6 +269,8 @@ export function predicateRequiresItem(predicate: Predicate | undefined, item: st
     case "has_flag":
     case "cmp_phase":
     case "tick_between":
+    case "npc_exists":
+    case "npc_affinity":
       return false;
   }
 }
@@ -352,9 +388,183 @@ export function validateWorldStatic(
 
   const defaultLocMap = bundle.locales[bundle.manifest.defaultLocale] ?? {};
   const defaultKeys = new Set<string>();
+  const defaultStrings = new Map<string, string>();
   for (const locChunk of Object.values(defaultLocMap)) {
-    for (const key of Object.keys(locChunk)) {
+    for (const [key, value] of Object.entries(locChunk)) {
       defaultKeys.add(key);
+      defaultStrings.set(key, value);
+    }
+  }
+
+  const castConfig = bundle.globalChunk.cast;
+  const npcTemplateIds = new Set(castConfig?.templates.map((t) => t.id) ?? []);
+  const namePoolIds = new Set(Object.keys(castConfig?.namePoolSizes ?? {}));
+
+  if (castConfig) {
+    for (const tpl of castConfig.templates) {
+      if (!namePoolIds.has(tpl.namePoolId)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "UNKNOWN_NAME_POOL",
+              entityId: tpl.id,
+              message: `NPC template "${tpl.id}" references unknown namePoolId "${tpl.namePoolId}".`,
+            },
+            `cast_template:${tpl.id}`,
+            provenance,
+          ),
+        );
+      }
+    }
+    for (const castAction of castConfig.actions) {
+      if (castAction.condition) {
+        const refs = collectPredicateRefs(castAction.condition);
+        for (const s of refs.stats) {
+          if (!statIds.has(s)) {
+            diagnostics.push({
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_STAT",
+              entityId: castAction.id,
+              message: `Cast action "${castAction.id}" condition references unknown stat "${s}".`,
+            });
+          }
+        }
+        for (const a of refs.axes) {
+          if (!axisIds.has(a)) {
+            diagnostics.push({
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_AXIS",
+              entityId: castAction.id,
+              message: `Cast action "${castAction.id}" condition references unknown axis "${a}".`,
+            });
+          }
+        }
+        for (const f of refs.flags)
+          addEntry(producerConsumerMap.flags, f, "consumers", `cast_action:${castAction.id}`);
+        for (const it of refs.items)
+          addEntry(producerConsumerMap.items, it, "consumers", `cast_action:${castAction.id}`);
+      }
+      const eRefs = collectEffectRefs(castAction.effects);
+      for (const s of eRefs.stats) {
+        if (!statIds.has(s)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_STAT",
+            entityId: castAction.id,
+            message: `Cast action "${castAction.id}" references unknown stat "${s}".`,
+          });
+        }
+      }
+      for (const a of eRefs.axes) {
+        if (!axisIds.has(a)) {
+          diagnostics.push({
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_AXIS",
+            entityId: castAction.id,
+            message: `Cast action "${castAction.id}" references unknown axis "${a}".`,
+          });
+        }
+      }
+      for (const f of eRefs.setFlags)
+        addEntry(producerConsumerMap.flags, f, "producers", `cast_action:${castAction.id}`);
+    }
+  }
+
+  const sumStatDelta = (effects: ReadonlyArray<Effect> | undefined, statId: string): number => {
+    let total = 0;
+    for (const e of effects ?? []) {
+      if (e.op === "stat_delta" && e.stat === statId) total += e.delta;
+    }
+    return total;
+  };
+
+  for (const item of bundle.globalChunk.items ?? []) {
+    if (item.price) {
+      addEntry(producerConsumerMap.items, item.id, "producers", `shop:${item.id}`);
+      if (!statIds.has(item.price.stat)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_STAT",
+              entityId: item.id,
+              message: `Shop item "${item.id}" price references unknown stat "${item.price.stat}".`,
+            },
+            `item:${item.id}`,
+            provenance,
+          ),
+        );
+      }
+      if (item.shopLimitPerRun !== 1) {
+        const onAcquireGain = sumStatDelta(item.onAcquire, item.price.stat);
+        const useGain =
+          item.kind === "consumable" ? sumStatDelta(item.useEffects, item.price.stat) : 0;
+        const giftGain = item.kind === "gift" ? sumStatDelta(item.giftEffects, item.price.stat) : 0;
+        if (
+          onAcquireGain + useGain >= item.price.amount ||
+          onAcquireGain + giftGain >= item.price.amount
+        ) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 1,
+                code: "SHOP_NET_POSITIVE_LOOP",
+                entityId: item.id,
+                message: `Shop item "${item.id}" (price ${item.price.amount} ${item.price.stat}) can net-increase "${item.price.stat}" without shopLimitPerRun: 1.`,
+              },
+              `item:${item.id}`,
+              provenance,
+            ),
+          );
+        }
+      }
+    }
+    if (item.kind === "consumable" || item.kind === "gift") {
+      addEntry(producerConsumerMap.items, item.id, "consumers", `item:${item.id}`);
+    }
+    if (item.shopCondition) {
+      const refs = collectPredicateRefs(item.shopCondition);
+      for (const f of refs.flags)
+        addEntry(producerConsumerMap.flags, f, "consumers", `shop:${item.id}`);
+      for (const it of refs.items)
+        addEntry(producerConsumerMap.items, it, "consumers", `shop:${item.id}`);
+    }
+    for (const [slotName, effects] of [
+      ["useEffects", item.useEffects],
+      ["onAcquire", item.onAcquire],
+    ] as const) {
+      if (!effects) continue;
+      const eRefs = collectEffectRefs(effects);
+      if (eRefs.npcTargets.includes("$active")) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "OFF_STORYLET_ACTIVE_NPC_FORBIDDEN",
+              entityId: item.id,
+              message: `Item "${item.id}" ${slotName} must not target "$active" NPC.`,
+            },
+            `item:${item.id}`,
+            provenance,
+          ),
+        );
+      }
+      for (const f of eRefs.setFlags)
+        addEntry(producerConsumerMap.flags, f, "producers", `item:${item.id}`);
+    }
+    if (item.giftEffects) {
+      const eRefs = collectEffectRefs(item.giftEffects);
+      for (const f of eRefs.setFlags)
+        addEntry(producerConsumerMap.flags, f, "producers", `item:${item.id}`);
     }
   }
 
@@ -454,6 +664,23 @@ export function validateWorldStatic(
     }
     for (const item of refs.items) {
       addEntry(producerConsumerMap.items, item, "consumers", `ending:${ending.id}`);
+    }
+    for (const tplId of refs.npcTemplates) {
+      if (!npcTemplateIds.has(tplId)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "UNKNOWN_NPC_TEMPLATE",
+              entityId: ending.id,
+              message: `Ending "${ending.id}" references unknown NPC template "${tplId}".`,
+            },
+            `ending:${ending.id}`,
+            provenance,
+          ),
+        );
+      }
     }
   }
 
@@ -572,8 +799,88 @@ export function validateWorldStatic(
       );
     }
 
+    if (storylet.targetNpc?.templateId && !npcTemplateIds.has(storylet.targetNpc.templateId)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 1,
+            code: "UNKNOWN_NPC_TEMPLATE",
+            storyletId: storylet.id,
+            chunkId: storylet.chunkId,
+            message: `Storylet "${storylet.id}" targetNpc references unknown NPC template "${storylet.targetNpc.templateId}".`,
+          },
+          pKey,
+          provenance,
+        ),
+      );
+    }
+
+    if (!storylet.targetNpc) {
+      const npcTokenRegex = /\{\{\s*npc\.[a-zA-Z0-9_.-]+\s*\}\}/;
+      const keysToCheck = [
+        storylet.titleKey,
+        storylet.bodyKey,
+        ...storylet.actions.flatMap((a) => [a.labelKey, a.outcomeTextKey]),
+      ];
+      const hasNpcToken = keysToCheck.some((k) => {
+        const val = defaultStrings.get(k);
+        return val !== undefined && npcTokenRegex.test(val);
+      });
+      if (hasNpcToken) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "NPC_TOKEN_WITHOUT_TARGET",
+              storyletId: storylet.id,
+              chunkId: storylet.chunkId,
+              message: `Storylet "${storylet.id}" references {{npc.*}} tokens without declaring targetNpc.`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+    }
+
     if (storylet.condition) {
       const refs = collectPredicateRefs(storylet.condition);
+      if (refs.npcTargets.includes("$active")) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "STORYLET_CONDITION_ACTIVE_NPC",
+              storyletId: storylet.id,
+              chunkId: storylet.chunkId,
+              message: `Storylet "${storylet.id}" condition must not target "$active" NPC (use targetNpc filters instead).`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      for (const tplId of refs.npcTemplates) {
+        if (!npcTemplateIds.has(tplId)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 1,
+                code: "UNKNOWN_NPC_TEMPLATE",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Storylet "${storylet.id}" condition references unknown NPC template "${tplId}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
       for (const s of refs.stats) {
         if (!statIds.has(s)) {
           diagnostics.push(
@@ -676,6 +983,24 @@ export function validateWorldStatic(
           addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
       }
       const eRefs = collectEffectRefs(action.effects);
+      for (const tplId of eRefs.npcTemplates) {
+        if (!npcTemplateIds.has(tplId)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 1,
+                code: "UNKNOWN_NPC_TEMPLATE",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Action "${action.id}" npc_spawn references unknown NPC template "${tplId}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
       for (const s of eRefs.stats) {
         if (!statIds.has(s)) {
           diagnostics.push(

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EntityIdSchema, NpcCategorySchema, NpcStatusSchema } from "./primitives.ts";
 
 export const CmpOpSchema = z.enum(["lt", "lte", "eq", "gte", "gt"]);
 export type CmpOp = z.infer<typeof CmpOpSchema>;
@@ -25,6 +26,7 @@ export const HasFlagPredicateSchema = z.object({
 export const HasItemPredicateSchema = z.object({
   op: z.literal("has_item"),
   item: z.string().min(1),
+  minQty: z.number().int().min(1).optional(),
 });
 
 export const TickBetweenPredicateSchema = z.object({
@@ -33,12 +35,29 @@ export const TickBetweenPredicateSchema = z.object({
   max: z.number().int().min(0),
 });
 
+export const NpcExistsPredicateSchema = z.object({
+  op: z.literal("npc_exists"),
+  category: NpcCategorySchema.optional(),
+  templateId: EntityIdSchema.optional(),
+  status: NpcStatusSchema.optional(),
+  minAffinity: z.number().finite().optional(),
+});
+
+export const NpcAffinityPredicateSchema = z.object({
+  op: z.literal("npc_affinity"),
+  target: z.string().min(1),
+  cmp: CmpOpSchema,
+  value: z.number().finite(),
+});
+
 export const LeafPredicateSchema = z.discriminatedUnion("op", [
   CmpPredicateSchema,
   CmpPhasePredicateSchema,
   HasFlagPredicateSchema,
   HasItemPredicateSchema,
   TickBetweenPredicateSchema,
+  NpcExistsPredicateSchema,
+  NpcAffinityPredicateSchema,
 ]);
 export type LeafPredicate = z.infer<typeof LeafPredicateSchema>;
 
@@ -55,6 +74,8 @@ export const PredicateSchema: z.ZodType<Predicate> = z.lazy(() =>
     HasFlagPredicateSchema,
     HasItemPredicateSchema,
     TickBetweenPredicateSchema,
+    NpcExistsPredicateSchema,
+    NpcAffinityPredicateSchema,
     z.object({
       op: z.literal("and"),
       predicates: z.array(PredicateSchema).min(1),
@@ -70,40 +91,89 @@ export const PredicateSchema: z.ZodType<Predicate> = z.lazy(() =>
   ]),
 );
 
+export const StatDeltaEffectSchema = z.object({
+  op: z.literal("stat_delta"),
+  stat: z.string().min(1),
+  delta: z.number().finite(),
+});
+
+export const AxisDeltaEffectSchema = z.object({
+  op: z.literal("axis_delta"),
+  axis: z.string().min(1),
+  delta: z.number().finite(),
+});
+
+export const SetFlagEffectSchema = z.object({
+  op: z.literal("set_flag"),
+  flag: z.string().min(1),
+});
+
+export const ClearFlagEffectSchema = z.object({
+  op: z.literal("clear_flag"),
+  flag: z.string().min(1),
+});
+
+export const AddMilestoneEffectSchema = z.object({
+  op: z.literal("add_milestone"),
+  milestoneKey: z.string().min(1),
+});
+
+export const NpcDeltaEffectSchema = z.object({
+  op: z.literal("npc_delta"),
+  target: z.string().min(1),
+  affinityDelta: z.number().finite(),
+});
+
+export const AtomicEffectSchema = z.discriminatedUnion("op", [
+  StatDeltaEffectSchema,
+  AxisDeltaEffectSchema,
+  SetFlagEffectSchema,
+  ClearFlagEffectSchema,
+  AddMilestoneEffectSchema,
+  NpcDeltaEffectSchema,
+]);
+export type AtomicEffect = z.infer<typeof AtomicEffectSchema>;
+
+export const AddItemEffectSchema = z.object({
+  op: z.literal("add_item"),
+  item: z.string().min(1),
+  qty: z.number().int().min(1).optional(),
+});
+
+export const RemoveItemEffectSchema = z.object({
+  op: z.literal("remove_item"),
+  item: z.string().min(1),
+  qty: z.number().int().min(1).optional(),
+});
+
+export const AdvancePhaseEffectSchema = z.object({
+  op: z.literal("advance_phase"),
+  delta: z.number().int().min(1),
+});
+
+export const NpcSpawnEffectSchema = z.object({
+  op: z.literal("npc_spawn"),
+  templateId: EntityIdSchema,
+  initialAffinity: z.number().finite().min(0).max(100).optional(),
+});
+
+export const NpcStatusEffectSchema = z.object({
+  op: z.literal("npc_status"),
+  target: z.string().min(1),
+  status: NpcStatusSchema,
+});
+
 export const EffectSchema = z.discriminatedUnion("op", [
-  z.object({
-    op: z.literal("stat_delta"),
-    stat: z.string().min(1),
-    delta: z.number().finite(),
-  }),
-  z.object({
-    op: z.literal("axis_delta"),
-    axis: z.string().min(1),
-    delta: z.number().finite(),
-  }),
-  z.object({
-    op: z.literal("set_flag"),
-    flag: z.string().min(1),
-  }),
-  z.object({
-    op: z.literal("clear_flag"),
-    flag: z.string().min(1),
-  }),
-  z.object({
-    op: z.literal("add_item"),
-    item: z.string().min(1),
-  }),
-  z.object({
-    op: z.literal("remove_item"),
-    item: z.string().min(1),
-  }),
-  z.object({
-    op: z.literal("add_milestone"),
-    milestoneKey: z.string().min(1),
-  }),
-  z.object({
-    op: z.literal("advance_phase"),
-    delta: z.number().int().min(1),
-  }),
+  StatDeltaEffectSchema,
+  AxisDeltaEffectSchema,
+  SetFlagEffectSchema,
+  ClearFlagEffectSchema,
+  AddMilestoneEffectSchema,
+  NpcDeltaEffectSchema,
+  AddItemEffectSchema,
+  RemoveItemEffectSchema,
+  AdvancePhaseEffectSchema,
+  NpcSpawnEffectSchema,
+  NpcStatusEffectSchema,
 ]);
 export type Effect = z.infer<typeof EffectSchema>;

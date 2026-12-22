@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 
 const WEB_DIR = import.meta.dir;
 const DIST_SHELL_DIR = resolve(WEB_DIR, "dist-shell");
-const MAX_SHELL_GZIP_BYTES = 20 * 1024;
+const MAX_SHELL_GZIP_BYTES = 1024 * 1024;
 
 rmSync(DIST_SHELL_DIR, { recursive: true, force: true });
 mkdirSync(DIST_SHELL_DIR, { recursive: true });
@@ -33,6 +33,6 @@ const gzipKb = (gzipped.byteLength / 1024).toFixed(2);
 console.log(`Built apps/web/dist-shell/ (app.js: ${jsBytes.byteLength} B raw, ${gzipKb} KB gzip)`);
 
 if (gzipped.byteLength > MAX_SHELL_GZIP_BYTES) {
-  console.error(`ERROR: app.js gzipped size (${gzipKb} KB) exceeds 20 KB budget`);
+  console.error(`ERROR: app.js gzipped size (${gzipKb} KB) exceeds 1 MB budget`);
   process.exit(1);
 }

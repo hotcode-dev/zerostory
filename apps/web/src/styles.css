@@ -992,6 +992,10 @@ button:focus-visible {
   gap: 8px;
 }
 
+.bottom-nav.three-tabs {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
 .nav-tab {
   min-height: 44px;
   padding: 6px 10px;
@@ -1122,4 +1126,266 @@ button:focus-visible {
   text-align: center;
   color: var(--ink-muted);
   font-size: 0.92rem;
+}
+
+/* ── Unbounded Stats, Cast, Possessions & Shop ─────────────────────────────── */
+
+.stat-unbounded-badge {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule);
+  color: var(--accent-ink);
+}
+
+.cast-view {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cast-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cast-title {
+  font-family: var(--font-serif);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.cast-budget-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--teal-ink);
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.npc-card {
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule-strong);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.npc-card.status-departed,
+.npc-card.status-deceased {
+  opacity: 0.7;
+}
+
+.npc-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.npc-badge {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule);
+  color: var(--accent-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.npc-badge.cat-partner {
+  color: var(--danger);
+}
+
+.npc-badge.cat-friend {
+  color: var(--teal-ink);
+}
+
+.npc-badge-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.npc-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.npc-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.npc-name {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.npc-role {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.npc-status-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--good);
+}
+
+.npc-status-pill.departed,
+.npc-status-pill.deceased {
+  color: var(--danger);
+}
+
+.npc-traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.npc-affinity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.npc-affinity-row .dossier-bar {
+  flex: 1 1 auto;
+}
+
+.npc-affinity-val {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.npc-actions,
+.gift-drawer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gift-drawer {
+  padding-top: 6px;
+  border-top: 1px dashed var(--rule);
+}
+
+.mini-btn {
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mini-btn.accent {
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+}
+
+.mini-btn.primary {
+  background: var(--ink);
+  color: var(--paper-elevated);
+  border-color: var(--ink);
+}
+
+.mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.inventory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.inventory-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+}
+
+.inventory-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inventory-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.inventory-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.inventory-desc {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.qty-pill,
+.price-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--paper-sunk);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shop-drawer summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.shop-drawer summary::-webkit-details-marker {
+  display: none;
 }

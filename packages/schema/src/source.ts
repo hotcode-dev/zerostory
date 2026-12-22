@@ -1,19 +1,45 @@
 import { z } from "zod";
 import { AudioConfigSchema } from "./audio.ts";
+import { SourceCastConfigSchema, StoryletTargetNpcSchema } from "./cast.ts";
 import { CharacterConfigSchema } from "./character.ts";
 import { IdentityConfigSchema } from "./identity.ts";
+import { SourceItemDefinitionSchema } from "./item.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
+import { EntityIdSchema, LocaleTagSchema } from "./primitives.ts";
 import { SceneMediaConfigSchema } from "./scene.ts";
-import {
-  ChunkStrategySchema,
-  EndingCategorySchema,
-  EntityIdSchema,
-  LocaleTagSchema,
-} from "./world.ts";
+import { ChunkStrategySchema, EndingCategorySchema } from "./world.ts";
 
-export const SOURCE_SCHEMA_VERSION = 1;
+export const SOURCE_SCHEMA_VERSION = 2;
 
 export const SourceStatSchema = z
+  .object({
+    id: EntityIdSchema,
+    label: z.string().min(1),
+    initial: z.number().finite(),
+    min: z.number().finite(),
+    max: z.number().finite().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.max !== undefined && val.min > val.max) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["min"],
+        message: `Stat "${val.id}" min (${val.min}) must be <= max (${val.max}).`,
+      });
+    } else if (val.initial < val.min || (val.max !== undefined && val.initial > val.max)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["initial"],
+        message:
+          val.max !== undefined
+            ? `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`
+            : `Stat "${val.id}" initial (${val.initial}) must be >= min (${val.min}).`,
+      });
+    }
+  });
+export type SourceStat = z.infer<typeof SourceStatSchema>;
+
+export const BoundedSourceStatSchema = z
   .object({
     id: EntityIdSchema,
     label: z.string().min(1),
@@ -36,7 +62,7 @@ export const SourceStatSchema = z
       });
     }
   });
-export type SourceStat = z.infer<typeof SourceStatSchema>;
+export type BoundedSourceStat = z.infer<typeof BoundedSourceStatSchema>;
 
 export const SourceChunkConfigSchema = z.object({
   id: EntityIdSchema.refine((id) => id !== "global", {
@@ -113,9 +139,11 @@ export const WorldSourceConfigSchema = z
     maxPhase: z.number().int().min(1),
     chunks: z.array(SourceChunkConfigSchema).min(1),
     stats: z.array(SourceStatSchema).min(1),
-    axes: z.array(SourceStatSchema).default([]),
+    axes: z.array(BoundedSourceStatSchema).default([]),
     milestones: z.array(SourceLabelEntrySchema).optional(),
-    items: z.array(SourceLabelEntrySchema).optional(),
+    items: z.array(SourceItemDefinitionSchema).optional(),
+    cast: SourceCastConfigSchema.optional(),
+    maxItemActionsPerPhase: z.number().int().min(0).max(20).optional(),
     endings: z.array(SourceEndingSchema).min(1),
     fallbackEndingId: EntityIdSchema,
     archetypes: z.array(SourceArchetypeSchema).default([]),
@@ -170,6 +198,7 @@ export const StoryletSourceSchema = z.object({
   audioTag: EntityIdSchema.optional(),
   sfxTag: EntityIdSchema.optional(),
   condition: PredicateSchema.optional(),
+  targetNpc: StoryletTargetNpcSchema.optional(),
   isBeatCheckpoint: z.boolean().default(false),
   priority: z.number().int().default(0),
   weight: z.number().positive().default(1),

@@ -2,6 +2,7 @@ import {
   SeededRNG,
   applyEffects,
   createInitialState,
+  dispatchOffStoryletCommand,
   evaluateEnding,
   evaluatePredicate,
   getFallbackEnding,
@@ -14,12 +15,16 @@ import type {
   BridgeBrief,
   Ending,
   GameState,
+  GlobalChunk,
   HarnessDiagnostic,
+  OffStoryletCommand,
   PersonaIndices,
   Predicate,
   ReplayTrace,
   ReplayTurn,
   Storylet,
+  StoryletChunk,
+  WorldManifest,
 } from "@zerostory/schema";
 import {
   type ProducerConsumerMap,
@@ -76,6 +81,195 @@ export interface MonteCarloReport {
   sampleTraces: ReplayTrace[];
 }
 
+function hydrateChunks(manifest: WorldManifest, state: GameState): string[] {
+  const set = new Set<string>(state.loadedChunkIds);
+  set.add(manifest.initialChunkId);
+  for (const entry of Object.values(manifest.chunks)) {
+    if (evaluatePredicate(entry.loadTrigger, state)) {
+      set.add(entry.chunkId);
+    }
+  }
+  return [...set];
+}
+
+function collectLoadedStorylets(
+  globalChunk: GlobalChunk,
+  chunks: Record<string, StoryletChunk>,
+  loadedIds: ReadonlyArray<string>,
+): Storylet[] {
+  const all: Storylet[] = [...globalChunk.globalStorylets];
+  for (const id of loadedIds) {
+    const ch = chunks[id];
+    if (ch) all.push(...ch.storylets);
+  }
+  return all;
+}
+
+function bindSelectedStorylet(
+  state: GameState,
+  globalChunk: GlobalChunk,
+  chunks: Record<string, StoryletChunk>,
+): { state: GameState; storylet: Storylet | null } {
+  const engineRng = SeededRNG.fromState(state.rngState);
+  const match = selectNextStorylet(
+    state,
+    collectLoadedStorylets(globalChunk, chunks, state.loadedChunkIds),
+    engineRng,
+  );
+  const { currentStoryletId: _prevStorylet, activeNpcId: _prevNpc, ...rest } = state;
+  const nextState: GameState = {
+    ...rest,
+    rngState: match.nextRngState,
+    ...(match.storylet ? { currentStoryletId: match.storylet.id } : {}),
+    ...(match.activeNpcId !== undefined ? { activeNpcId: match.activeNpcId } : {}),
+  };
+  return { state: nextState, storylet: match.storylet };
+}
+
+export function parseOffStoryletToken(token: string): OffStoryletCommand | null {
+  if (token.startsWith("cast:")) {
+    const rest = token.slice("cast:".length);
+    const sep = rest.indexOf(":");
+    if (sep <= 0 || sep >= rest.length - 1) return null;
+    return {
+      kind: "cast_action",
+      npcId: rest.slice(0, sep),
+      actionId: rest.slice(sep + 1),
+    };
+  }
+  if (token.startsWith("item:use:")) {
+    const itemId = token.slice("item:use:".length);
+    return itemId.length > 0 ? { kind: "use_item", itemId } : null;
+  }
+  if (token.startsWith("item:gift:")) {
+    const rest = token.slice("item:gift:".length);
+    const sep = rest.indexOf(":");
+    if (sep <= 0 || sep >= rest.length - 1) return null;
+    return {
+      kind: "gift_item",
+      npcId: rest.slice(0, sep),
+      itemId: rest.slice(sep + 1),
+    };
+  }
+  if (token.startsWith("shop:buy:")) {
+    const itemId = token.slice("shop:buy:".length);
+    return itemId.length > 0 ? { kind: "buy_item", itemId } : null;
+  }
+  return null;
+}
+
+function enumerateValidOffStoryletCommands(
+  state: GameState,
+  globalChunk: GlobalChunk,
+  currentStorylet: Storylet | null,
+): OffStoryletCommand[] {
+  if (!currentStorylet) return [];
+  const candidates: OffStoryletCommand[] = [];
+
+  if (globalChunk.cast && state.cast) {
+    const npcs = Object.values(state.cast).sort((a, b) => a.id.localeCompare(b.id));
+    for (const npc of npcs) {
+      if (npc.status !== "alive") continue;
+      for (const action of globalChunk.cast.actions) {
+        if (!action.categories.includes(npc.category)) continue;
+        candidates.push({ kind: "cast_action", npcId: npc.id, actionId: action.id });
+      }
+      for (const item of globalChunk.items ?? []) {
+        if (item.kind === "gift" && (state.inventory[item.id] ?? 0) >= 1) {
+          candidates.push({ kind: "gift_item", npcId: npc.id, itemId: item.id });
+        }
+      }
+    }
+  }
+
+  for (const item of globalChunk.items ?? []) {
+    if (item.kind === "consumable" && (state.inventory[item.id] ?? 0) >= 1) {
+      candidates.push({ kind: "use_item", itemId: item.id });
+    }
+    if (item.price) {
+      candidates.push({ kind: "buy_item", itemId: item.id });
+    }
+  }
+
+  return candidates.filter(
+    (cmd) => dispatchOffStoryletCommand(state, cmd, globalChunk, currentStorylet).ok,
+  );
+}
+
+function pickOffStoryletCommand(
+  strategy: BotStrategy,
+  commands: ReadonlyArray<OffStoryletCommand>,
+  state: GameState,
+  globalChunk: GlobalChunk,
+  botRng: SeededRNG,
+  visitedCastActions: ReadonlySet<string>,
+): OffStoryletCommand | null {
+  if (commands.length === 0) return null;
+  if (strategy === "random") {
+    if (botRng.nextFloat() >= 0.35) return null;
+    return commands[botRng.nextInt(commands.length)] ?? null;
+  }
+
+  const itemMap = new Map((globalChunk.items ?? []).map((i) => [i.id, i]));
+  const castActionMap = new Map((globalChunk.cast?.actions ?? []).map((a) => [a.id, a]));
+
+  let bestScore = Number.NEGATIVE_INFINITY;
+  let tied: OffStoryletCommand[] = [];
+
+  for (const cmd of commands) {
+    let score = 0;
+    if (strategy === "explorer") {
+      if (cmd.kind === "cast_action" && !visitedCastActions.has(`${cmd.npcId}:${cmd.actionId}`)) {
+        score = 15;
+      } else if (
+        cmd.kind === "buy_item" &&
+        itemMap.get(cmd.itemId)?.kind === "keepsake" &&
+        (state.inventory[cmd.itemId] ?? 0) === 0
+      ) {
+        score = 14;
+      } else if (cmd.kind === "buy_item" && (state.inventory[cmd.itemId] ?? 0) === 0) {
+        score = 10;
+      } else if (cmd.kind === "gift_item") {
+        score = 8;
+      } else {
+        score = 2;
+      }
+    } else if (strategy === "greedy") {
+      if (cmd.kind === "use_item") {
+        const item = itemMap.get(cmd.itemId);
+        for (const e of item?.useEffects ?? []) {
+          if (e.op === "stat_delta" && e.delta > 0) score += e.delta;
+        }
+      } else if (cmd.kind === "gift_item") {
+        const item = itemMap.get(cmd.itemId);
+        score += item?.giftAffinityDelta ?? 10;
+      } else if (cmd.kind === "cast_action") {
+        const act = castActionMap.get(cmd.actionId);
+        score += act?.affinityDelta ?? 0;
+        for (const e of act?.effects ?? []) {
+          if (e.op === "stat_delta" && e.delta > 0) score += e.delta;
+        }
+      } else if (cmd.kind === "buy_item") {
+        const item = itemMap.get(cmd.itemId);
+        score += item?.kind === "keepsake" ? 8 : 4;
+      }
+    } else {
+      if (botRng.nextFloat() >= 0.5) continue;
+      score = 1;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      tied = [cmd];
+    } else if (score === bestScore) {
+      tied.push(cmd);
+    }
+  }
+
+  if (tied.length === 0) return null;
+  return tied[botRng.nextInt(tied.length)] ?? null;
+}
+
 function scorePositiveStatDelta(action: Action): number {
   let sum = 0;
   for (const effect of action.effects) {
@@ -96,7 +290,7 @@ function scoreExplorerNovelty(action: Action, state: GameState): number {
   let score = 0;
   for (const effect of action.effects) {
     if (effect.op === "set_flag" && !state.flags.includes(effect.flag)) score += 10;
-    else if (effect.op === "add_item" && !state.inventory.includes(effect.item)) score += 10;
+    else if (effect.op === "add_item" && (state.inventory[effect.item] ?? 0) === 0) score += 10;
     else if (effect.op === "add_milestone" && !state.milestones.includes(effect.milestoneKey))
       score += 4;
   }
@@ -159,15 +353,28 @@ function extractMissingPredicates(
   return missing;
 }
 
-export interface ReplayedTurn {
-  turn: number;
-  phase: number;
-  tick: number;
-  storylet: Storylet;
-  action: Action;
-  stateBefore: GameState;
-  stateAfter: GameState;
-}
+export type ReplayedTurn =
+  | {
+      kind: "storylet";
+      turn: number;
+      phase: number;
+      tick: number;
+      storylet: Storylet;
+      action: Action;
+      stateBefore: GameState;
+      stateAfter: GameState;
+    }
+  | {
+      kind: "off_storylet";
+      turn: number;
+      phase: number;
+      tick: number;
+      commandToken: string;
+      command: OffStoryletCommand;
+      outcomeTextKey?: string;
+      stateBefore: GameState;
+      stateAfter: GameState;
+    };
 
 export interface ReplayedTraceResult {
   initialState: GameState;
@@ -193,17 +400,62 @@ export function replayChoiceTrace(
     for (const s of ch.storylets) storyletById.set(s.id, s);
   }
 
-  let state = initialState;
-  const turns: ReplayedTurn[] = [];
+  let state: GameState = { ...initialState, loadedChunkIds: hydrateChunks(manifest, initialState) };
   let ending = evaluateEnding(state, globalChunk);
+  let currentStorylet: Storylet | null = null;
+  if (!ending) {
+    const selected = bindSelectedStorylet(state, globalChunk, chunks);
+    state = selected.state;
+    currentStorylet = selected.storylet;
+  }
+
+  const turns: ReplayedTurn[] = [];
 
   for (const step of trace.choiceTrace) {
     if (ending) break;
-    const sep = step.indexOf(":");
-    if (sep <= 0) break;
-    const storyletId = step.slice(0, sep);
-    const actionId = step.slice(sep + 1);
-    const storylet = storyletById.get(storyletId);
+
+    const offCmd = parseOffStoryletToken(step);
+    if (offCmd) {
+      const res = dispatchOffStoryletCommand(state, offCmd, globalChunk, currentStorylet);
+      if (!res.ok) break;
+      turns.push({
+        kind: "off_storylet",
+        turn: state.turn,
+        phase: state.phase,
+        tick: state.tick,
+        commandToken: step,
+        command: offCmd,
+        ...(res.outcomeTextKey ? { outcomeTextKey: res.outcomeTextKey } : {}),
+        stateBefore: state,
+        stateAfter: res.nextState,
+      });
+      state = res.nextState;
+      ending = res.triggeredEnding ?? evaluateEnding(state, globalChunk);
+      if (!ending) {
+        state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
+      }
+      continue;
+    }
+
+    let storyletId: string;
+    let actionId: string;
+    if (step.startsWith("story:")) {
+      const rest = step.slice("story:".length);
+      const sep = rest.indexOf(":");
+      if (sep <= 0) break;
+      storyletId = rest.slice(0, sep);
+      actionId = rest.slice(sep + 1);
+    } else {
+      const sep = step.indexOf(":");
+      if (sep <= 0) break;
+      storyletId = step.slice(0, sep);
+      actionId = step.slice(sep + 1);
+    }
+
+    const storylet =
+      currentStorylet && currentStorylet.id === storyletId
+        ? currentStorylet
+        : storyletById.get(storyletId);
     const action = storylet?.actions.find((a) => a.id === actionId);
     if (!storylet || !action) break;
 
@@ -216,6 +468,7 @@ export function replayChoiceTrace(
       storylet.id,
     );
     turns.push({
+      kind: "storylet",
       turn: stateBefore.turn,
       phase: stateBefore.phase,
       tick: stateBefore.tick,
@@ -226,6 +479,14 @@ export function replayChoiceTrace(
     });
     state = nextState;
     ending = evaluateEnding(state, globalChunk);
+    if (!ending) {
+      state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
+      const selected = bindSelectedStorylet(state, globalChunk, chunks);
+      state = selected.state;
+      currentStorylet = selected.storylet;
+    } else {
+      currentStorylet = null;
+    }
   }
 
   return { initialState, finalState: state, turns, ending, personaIndices };
@@ -244,45 +505,168 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
   const maxTurns = options.maxTurns ?? 100;
   const botRng = new SeededRNG(options.seed ^ 0x9e3779b9);
 
-  const hydrate = (st: GameState): string[] => {
-    const set = new Set<string>(st.loadedChunkIds);
-    set.add(manifest.initialChunkId);
-    for (const entry of Object.values(manifest.chunks)) {
-      if (evaluatePredicate(entry.loadTrigger, st)) set.add(entry.chunkId);
-    }
-    return [...set];
-  };
-
-  const collectLoadedStorylets = (loadedIds: ReadonlyArray<string>): Storylet[] => {
-    const all: Storylet[] = [...globalChunk.globalStorylets];
-    for (const id of loadedIds) {
-      const ch = chunks[id];
-      if (ch) all.push(...ch.storylets);
-    }
-    return all;
-  };
-
   let state = createInitialState(globalChunk, manifest, options.seed);
-  state = { ...state, loadedChunkIds: hydrate(state) };
+  state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
   let finishedEnding = evaluateEnding(state, globalChunk);
+  let currentStorylet: Storylet | null = null;
+  if (!finishedEnding) {
+    const selected = bindSelectedStorylet(state, globalChunk, chunks);
+    state = selected.state;
+    currentStorylet = selected.storylet;
+    if (!currentStorylet) {
+      finishedEnding = getFallbackEnding(globalChunk);
+    }
+  }
+
   const choiceTrace: string[] = [];
   const turns: ReplayTurn[] = [];
+  const visitedCastActions = new Set<string>();
   let choiceIdx = 0;
 
-  for (let turnCount = 0; !finishedEnding && turnCount < maxTurns; turnCount++) {
-    const engineRng = SeededRNG.fromState(state.rngState);
-    const match = selectNextStorylet(
-      state,
-      collectLoadedStorylets(state.loadedChunkIds),
-      engineRng,
-    );
-    state = { ...state, rngState: match.nextRngState };
-    if (!match.storylet) {
+  let turnCount = 0;
+  while (!finishedEnding && turnCount < maxTurns) {
+    if (!currentStorylet) {
       finishedEnding = getFallbackEnding(globalChunk);
       break;
     }
 
-    const storylet = match.storylet;
+    if (options.choices && choiceIdx < options.choices.length) {
+      const requested = options.choices[choiceIdx++] as string;
+      const offCmd = parseOffStoryletToken(requested);
+      if (offCmd) {
+        const res = dispatchOffStoryletCommand(state, offCmd, globalChunk, currentStorylet);
+        if (!res.ok) {
+          throw new Error(
+            `Invalid or unavailable off-storylet command "${requested}" (${res.reason}) at turn ${state.turn}.`,
+          );
+        }
+        choiceTrace.push(res.traceToken);
+        turns.push({
+          kind: "off_storylet",
+          turn: state.turn,
+          phase: state.phase,
+          commandToken: res.traceToken,
+          predicateChecks: [],
+          statsAfter: { ...res.nextState.stats },
+          axesAfter: { ...res.nextState.axes },
+        });
+        finishedEnding = res.triggeredEnding ?? evaluateEnding(res.nextState, globalChunk);
+        state = finishedEnding
+          ? res.nextState
+          : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
+        continue;
+      }
+
+      const storylet = currentStorylet;
+      const eligibleActions = storylet.actions.filter(
+        (a) => a.condition === undefined || evaluatePredicate(a.condition, state),
+      );
+      if (eligibleActions.length === 0) {
+        finishedEnding = getFallbackEnding(globalChunk);
+        break;
+      }
+
+      let requestedActionId = requested;
+      if (requested.startsWith("story:")) {
+        const rest = requested.slice("story:".length);
+        const sep = rest.indexOf(":");
+        if (sep <= 0) {
+          throw new Error(`Malformed story choice token "${requested}" at turn ${state.turn}.`);
+        }
+        const reqStoryletId = rest.slice(0, sep);
+        if (reqStoryletId !== storylet.id) {
+          throw new Error(
+            `Expected storylet "${reqStoryletId}" but active storylet is "${storylet.id}" at turn ${state.turn}.`,
+          );
+        }
+        requestedActionId = rest.slice(sep + 1);
+      }
+
+      const chosen = eligibleActions.find((a) => a.id === requestedActionId);
+      if (!chosen) {
+        throw new Error(
+          `Invalid or unavailable choice "${requested}" for storylet "${storylet.id}" at turn ${state.turn}.`,
+        );
+      }
+
+      const predicateChecks = storylet.actions.map((a) => ({
+        expr: a.condition ? JSON.stringify(a.condition) : "true",
+        passed: a.condition === undefined || evaluatePredicate(a.condition, state),
+      }));
+
+      const { nextState } = applyEffects(
+        state,
+        chosen.effects,
+        chosen.timeCost,
+        globalChunk,
+        storylet.id,
+      );
+      const token = `story:${storylet.id}:${chosen.id}`;
+      choiceTrace.push(token);
+      turns.push({
+        kind: "storylet",
+        turn: state.turn,
+        phase: state.phase,
+        storyletId: storylet.id,
+        choiceId: chosen.id,
+        predicateChecks,
+        statsAfter: { ...nextState.stats },
+        axesAfter: { ...nextState.axes },
+      });
+      turnCount++;
+
+      finishedEnding = evaluateEnding(nextState, globalChunk);
+      if (finishedEnding) {
+        state = nextState;
+        currentStorylet = null;
+      } else {
+        const hydrated: GameState = {
+          ...nextState,
+          loadedChunkIds: hydrateChunks(manifest, nextState),
+        };
+        const selected = bindSelectedStorylet(hydrated, globalChunk, chunks);
+        state = selected.state;
+        currentStorylet = selected.storylet;
+      }
+      continue;
+    }
+
+    // Bot-driven off-storylet sampling (0..2 commands)
+    for (let k = 0; k < 2 && !finishedEnding; k++) {
+      const validCmds = enumerateValidOffStoryletCommands(state, globalChunk, currentStorylet);
+      const pickedCmd = pickOffStoryletCommand(
+        strategy,
+        validCmds,
+        state,
+        globalChunk,
+        botRng,
+        visitedCastActions,
+      );
+      if (!pickedCmd) break;
+      const res = dispatchOffStoryletCommand(state, pickedCmd, globalChunk, currentStorylet);
+      if (!res.ok) break;
+      if (pickedCmd.kind === "cast_action") {
+        visitedCastActions.add(`${pickedCmd.npcId}:${pickedCmd.actionId}`);
+      }
+      choiceTrace.push(res.traceToken);
+      turns.push({
+        kind: "off_storylet",
+        turn: state.turn,
+        phase: state.phase,
+        commandToken: res.traceToken,
+        predicateChecks: [],
+        statsAfter: { ...res.nextState.stats },
+        axesAfter: { ...res.nextState.axes },
+      });
+      finishedEnding = res.triggeredEnding ?? evaluateEnding(res.nextState, globalChunk);
+      state = finishedEnding
+        ? res.nextState
+        : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
+    }
+
+    if (finishedEnding) break;
+
+    const storylet = currentStorylet;
     const eligibleActions = storylet.actions.filter(
       (a) => a.condition === undefined || evaluatePredicate(a.condition, state),
     );
@@ -291,19 +675,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       break;
     }
 
-    let chosen: Action | undefined;
-    if (options.choices && choiceIdx < options.choices.length) {
-      const requestedId = options.choices[choiceIdx++];
-      chosen = eligibleActions.find((a) => a.id === requestedId);
-      if (!chosen) {
-        throw new Error(
-          `Invalid or unavailable choice "${requestedId}" for storylet "${storylet.id}" at turn ${state.turn}.`,
-        );
-      }
-    } else {
-      chosen = pickActionForStrategy(strategy, eligibleActions, state, botRng);
-    }
-
+    const chosen = pickActionForStrategy(strategy, eligibleActions, state, botRng);
     const predicateChecks = storylet.actions.map((a) => ({
       expr: a.condition ? JSON.stringify(a.condition) : "true",
       passed: a.condition === undefined || evaluatePredicate(a.condition, state),
@@ -316,8 +688,9 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       globalChunk,
       storylet.id,
     );
-    choiceTrace.push(`${storylet.id}:${chosen.id}`);
+    choiceTrace.push(`story:${storylet.id}:${chosen.id}`);
     turns.push({
+      kind: "storylet",
       turn: state.turn,
       phase: state.phase,
       storyletId: storylet.id,
@@ -326,9 +699,21 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       statsAfter: { ...nextState.stats },
       axesAfter: { ...nextState.axes },
     });
+    turnCount++;
 
     finishedEnding = evaluateEnding(nextState, globalChunk);
-    state = finishedEnding ? nextState : { ...nextState, loadedChunkIds: hydrate(nextState) };
+    if (finishedEnding) {
+      state = nextState;
+      currentStorylet = null;
+    } else {
+      const hydrated: GameState = {
+        ...nextState,
+        loadedChunkIds: hydrateChunks(manifest, nextState),
+      };
+      const selected = bindSelectedStorylet(hydrated, globalChunk, chunks);
+      state = selected.state;
+      currentStorylet = selected.storylet;
+    }
   }
 
   return {
@@ -393,46 +778,55 @@ export function runMonteCarlo(
       const botRng = new SeededRNG(seed ^ 0x9e3779b9);
       const choiceTrace: string[] = [];
       const visitedInRun = new Set<string>();
+      const visitedCastActions = new Set<string>();
+      state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
       let finishedEnding = evaluateEnding(state, globalChunk);
-
-      const hydrate = (st: GameState): string[] => {
-        const set = new Set<string>(st.loadedChunkIds);
-        set.add(manifest.initialChunkId);
-        for (const entry of Object.values(manifest.chunks)) {
-          if (evaluatePredicate(entry.loadTrigger, st)) set.add(entry.chunkId);
+      let currentStorylet: Storylet | null = null;
+      if (!finishedEnding) {
+        const selected = bindSelectedStorylet(state, globalChunk, chunks);
+        state = selected.state;
+        currentStorylet = selected.storylet;
+        if (!currentStorylet) {
+          finishedEnding = getFallbackEnding(globalChunk);
         }
-        return [...set];
-      };
-
-      const collectLoadedStorylets = (loadedIds: ReadonlyArray<string>): Storylet[] => {
-        const all: Storylet[] = [...globalChunk.globalStorylets];
-        for (const id of loadedIds) {
-          const ch = chunks[id];
-          if (ch) all.push(...ch.storylets);
-        }
-        return all;
-      };
-
-      state = { ...state, loadedChunkIds: hydrate(state) };
+      }
 
       let turnsTaken = 0;
       while (!finishedEnding && turnsTaken < maxTurns) {
-        const engineRng = SeededRNG.fromState(state.rngState);
-        const match = selectNextStorylet(
-          state,
-          collectLoadedStorylets(state.loadedChunkIds),
-          engineRng,
-        );
-        state = { ...state, rngState: match.nextRngState };
-        if (!match.storylet) {
+        if (!currentStorylet) {
           finishedEnding = getFallbackEnding(globalChunk);
           break;
         }
-        const storylet = match.storylet;
+        const storylet = currentStorylet;
         storyletVisits[storylet.id] = (storyletVisits[storylet.id] ?? 0) + 1;
         totalSteps++;
         if (visitedInRun.has(storylet.id)) repeatedSteps++;
         else visitedInRun.add(storylet.id);
+
+        // Sample 0..2 valid off-storylet commands within phase budgets
+        for (let k = 0; k < 2 && !finishedEnding; k++) {
+          const validCmds = enumerateValidOffStoryletCommands(state, globalChunk, storylet);
+          const pickedCmd = pickOffStoryletCommand(
+            strategy,
+            validCmds,
+            state,
+            globalChunk,
+            botRng,
+            visitedCastActions,
+          );
+          if (!pickedCmd) break;
+          const res = dispatchOffStoryletCommand(state, pickedCmd, globalChunk, storylet);
+          if (!res.ok) break;
+          if (pickedCmd.kind === "cast_action") {
+            visitedCastActions.add(`${pickedCmd.npcId}:${pickedCmd.actionId}`);
+          }
+          choiceTrace.push(res.traceToken);
+          finishedEnding = res.triggeredEnding ?? evaluateEnding(res.nextState, globalChunk);
+          state = finishedEnding
+            ? res.nextState
+            : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
+        }
+        if (finishedEnding) break;
 
         const eligibleActions = storylet.actions.filter(
           (a) => a.condition === undefined || evaluatePredicate(a.condition, state),
@@ -442,7 +836,7 @@ export function runMonteCarlo(
           break;
         }
         const action = pickActionForStrategy(strategy, eligibleActions, state, botRng);
-        choiceTrace.push(`${storylet.id}:${action.id}`);
+        choiceTrace.push(`story:${storylet.id}:${action.id}`);
 
         const { nextState } = applyEffects(
           state,
@@ -455,9 +849,16 @@ export function runMonteCarlo(
         finishedEnding = evaluateEnding(nextState, globalChunk);
         if (finishedEnding) {
           state = nextState;
+          currentStorylet = null;
           break;
         }
-        state = { ...nextState, loadedChunkIds: hydrate(nextState) };
+        const hydrated: GameState = {
+          ...nextState,
+          loadedChunkIds: hydrateChunks(manifest, nextState),
+        };
+        const selected = bindSelectedStorylet(hydrated, globalChunk, chunks);
+        state = selected.state;
+        currentStorylet = selected.storylet;
       }
 
       totalTurns += turnsTaken;

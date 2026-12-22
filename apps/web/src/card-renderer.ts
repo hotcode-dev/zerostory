@@ -407,7 +407,8 @@ export async function renderResultCardPng(
     ctx.fillText(stat.label, x, footerY + 48);
     ctx.fillStyle = fgColor;
     ctx.font = `800 44px ${FONT_STACK}`;
-    ctx.fillText(`${stat.value}/${stat.max}`, x, footerY + 108);
+    const valueText = stat.max !== undefined ? `${stat.value}/${stat.max}` : String(stat.value);
+    ctx.fillText(valueText, x, footerY + 108);
   });
 
   // Metadata line

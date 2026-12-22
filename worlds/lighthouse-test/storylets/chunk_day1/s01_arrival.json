@@ -19,6 +19,7 @@
       "effects": [
         { "op": "stat_delta", "stat": "sanity", "delta": 5 },
         { "op": "axis_delta", "axis": "resolve", "delta": 1 },
+        { "op": "add_item", "item": "spiced_biscuits", "qty": 1 },
         { "op": "add_milestone", "milestoneKey": "m.first_watch" }
       ]
     },

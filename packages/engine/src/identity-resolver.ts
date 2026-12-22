@@ -3,7 +3,7 @@ import { SeededRNG } from "./rng.ts";
 
 const PERSONA_SEED_XOR = 0x5f3759df;
 
-function clampIndex(index: number, length: number): number {
+export function clampIndex(index: number, length: number): number {
   if (length <= 0) return 0;
   const truncated = Math.trunc(index);
   if (truncated < 0) return 0;

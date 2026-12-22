@@ -1,6 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { interpolateText, resolvePersonaView } from "@zerostory/engine";
+import {
+  type ActiveNpcContext,
+  interpolateText,
+  resolveNpcContext,
+  resolvePersonaView,
+} from "@zerostory/engine";
 import type { GameState, LocaleChunk, ReplayTrace } from "@zerostory/schema";
 import { type MonteCarloReport, replayChoiceTrace } from "./monte-carlo.ts";
 import type { WorldBundleData } from "./static-validator.ts";
@@ -34,8 +39,10 @@ function formatStatsLine(state: GameState, bundle: WorldBundleData): string {
       parts.push(`${statDef.id}=${val}`);
     }
   }
-  if (state.inventory.length > 0) {
-    parts.push(`items=[${state.inventory.join(", ")}]`);
+  const invEntries = Object.entries(state.inventory).filter(([, qty]) => qty > 0);
+  if (invEntries.length > 0) {
+    const formatted = invEntries.map(([id, qty]) => (qty > 1 ? `${id} x${qty}` : id));
+    parts.push(`items=[${formatted.join(", ")}]`);
   }
   if (state.flags.length > 0) {
     parts.push(`flags=[${state.flags.join(", ")}]`);
@@ -59,9 +66,22 @@ export function renderLocaleTranscript(
         )
       : undefined;
 
-  const t = (key: string, state: GameState, chunkId?: string): string => {
+  const resolveActiveNpc = (state: GameState, npcId?: string): ActiveNpcContext | undefined => {
+    const id = npcId ?? state.activeNpcId;
+    if (!id || !bundle.globalChunk.cast || !state.cast?.[id]) return undefined;
+    const npc = state.cast[id];
+    if (!npc) return undefined;
+    return resolveNpcContext(npc, bundle.globalChunk.cast, (k) =>
+      lookupLocalizedString(bundle, locale, "global", k),
+    );
+  };
+
+  const t = (key: string, state: GameState, chunkId?: string, npcId?: string): string => {
     const raw = lookupLocalizedString(bundle, locale, chunkId, key);
-    return interpolateText(raw, state, undefined, persona);
+    return interpolateText(raw, state, undefined, {
+      persona,
+      activeNpc: resolveActiveNpc(state, npcId),
+    });
   };
 
   const worldTitle = t("ui.world_title", replayed.initialState, "global");
@@ -81,11 +101,35 @@ export function renderLocaleTranscript(
   }
 
   for (const step of replayed.turns) {
+    if (step.kind === "off_storylet") {
+      const targetNpcId =
+        step.command.kind === "cast_action" || step.command.kind === "gift_item"
+          ? step.command.npcId
+          : undefined;
+      const outcome = step.outcomeTextKey
+        ? t(step.outcomeTextKey, step.stateAfter, "global", targetNpcId)
+        : "";
+      lines.push(
+        `### Turn ${step.turn} — Phase ${step.phase} (Off-Storylet) — \`${step.commandToken}\``,
+        "",
+      );
+      if (outcome) {
+        lines.push(outcome, "");
+      }
+      lines.push(`_State:_ ${formatStatsLine(step.stateAfter, bundle)}`, "");
+      continue;
+    }
+
     const chunkId = step.storylet.chunkId;
     const title = t(step.storylet.titleKey, step.stateBefore, chunkId);
     const body = t(step.storylet.bodyKey, step.stateBefore, chunkId);
     const label = t(step.action.labelKey, step.stateBefore, chunkId);
-    const outcome = t(step.action.outcomeTextKey, step.stateAfter, chunkId);
+    const outcome = t(
+      step.action.outcomeTextKey,
+      step.stateAfter,
+      chunkId,
+      step.stateBefore.activeNpcId,
+    );
 
     lines.push(
       `## Turn ${step.turn} — Phase ${step.phase} (Tick ${step.tick}) — ${title}`,

@@ -4,7 +4,12 @@ import {
   createGameSession,
   getSaveKey,
 } from "@zerostory/engine";
-import type { AnyCharacterAssetManifest, ResolvedCharacterLayer } from "@zerostory/schema";
+import type {
+  AnyCharacterAssetManifest,
+  NpcCategory,
+  OffStoryletCommand,
+  ResolvedCharacterLayer,
+} from "@zerostory/schema";
 import { createAudioPlayer } from "./audio-player.ts";
 import {
   type CharacterCardLayer,
@@ -97,6 +102,12 @@ const ICON_BOOK = [
   "M8 11h6",
 ];
 const ICON_USER = ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M5 20a7 7 0 0 1 14 0"];
+const ICON_CAST = [
+  "M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  "M8 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z",
+  "M2.5 20a5.5 5.5 0 0 1 11 0",
+  "M15 19.5a4.5 4.5 0 0 1 6.5-4",
+];
 const ICON_CHEVRON = ["M9 6l6 6-6 6"];
 const ICON_AUDIO_ON = [
   "M11 5L6 9H2v6h4l5 4V5z",
@@ -104,6 +115,18 @@ const ICON_AUDIO_ON = [
   "M19.07 4.93a10 10 0 0 1 0 14.14",
 ];
 const ICON_AUDIO_OFF = ["M11 5L6 9H2v6h4l5 4V5z", "M23 9l-6 6", "M17 9l6 6"];
+
+const CATEGORY_ICONS: Record<NpcCategory, string[]> = {
+  family: ["M3 10.5L12 3l9 7.5", "M5 9.5V20h14V9.5", "M9.5 20v-6h5v6"],
+  friend: ["M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M3 19a6 6 0 0 1 12 0", "M16 7h5", "M18.5 4.5v5"],
+  partner: ["M12 20s-7-4.5-9-8.5A5 5 0 0 1 12 7a5 5 0 0 1 9 4.5C19 15.5 12 20 12 20z"],
+  pet: [
+    "M8.5 14.5c1.2-1.5 5.8-1.5 7 0 1 1.3.5 3.5-1.5 3.5h-4c-2 0-2.5-2.2-1.5-3.5z",
+    "M7 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
+    "M12 7.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
+    "M17 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
+  ],
+};
 
 async function boot(): Promise<void> {
   const rootEl = document.getElementById("app");
@@ -142,7 +165,8 @@ async function boot(): Promise<void> {
   }
 
   let busy = false;
-  let activeTab: "story" | "character" = "story";
+  let activeTab: "story" | "cast" | "character" = "story";
+  let openGiftNpcId: string | null = null;
   let errorMessage: string | null = null;
   let retryHandler: (() => Promise<void>) | null = null;
   let renderedCardFile: File | null = null;
@@ -150,7 +174,10 @@ async function boot(): Promise<void> {
   let renderedCardKey: string | null = null;
   let characterFailed = false;
 
-  const ui = (key: string) => session.translateUi(key);
+  const ui = (key: string, fallback?: string) => {
+    const val = session.translateUi(key);
+    return val === key && fallback !== undefined ? fallback : val;
+  };
   const audio = createAudioPlayer(storage);
   const randomSeed = () => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
 
@@ -226,7 +253,7 @@ async function boot(): Promise<void> {
       renderedCardUrl = URL.createObjectURL(file);
       render(session.getView());
     } catch {
-      errorMessage = ui("ui.card_error");
+      errorMessage = ui("ui.card_error", "Failed to render result card.");
       render(session.getView());
     }
   }
@@ -298,18 +325,35 @@ async function boot(): Promise<void> {
 
     const statsStrip = createEl("div", "stats-strip");
     for (const stat of view.stats) {
-      const span = Math.max(1, stat.max - stat.min);
-      const fillPct = Math.max(0, Math.min(100, ((stat.value - stat.min) / span) * 100));
-      const cell = createEl("div", fillPct <= 25 ? "stat-cell is-low" : "stat-cell");
+      const isBounded = stat.max !== undefined;
+      let cellClass = "stat-cell";
+      let fillPct = 0;
+      if (isBounded) {
+        const span = Math.max(1, (stat.max ?? stat.min + 1) - stat.min);
+        fillPct = Math.max(0, Math.min(100, ((stat.value - stat.min) / span) * 100));
+        if (fillPct <= 25) cellClass = "stat-cell is-low";
+      } else {
+        cellClass = "stat-cell stat-unbounded";
+      }
+      const cell = createEl("div", cellClass);
+      cell.dataset.statId = stat.id;
       const head = createEl("div", "stat-head");
       head.appendChild(createEl("span", "stat-label", stat.label));
-      head.appendChild(createEl("span", "stat-value", String(stat.value)));
+      head.appendChild(
+        createEl(
+          "span",
+          isBounded ? "stat-value" : "stat-value stat-unbounded-badge",
+          isBounded ? String(stat.value) : stat.value.toLocaleString(view.locale),
+        ),
+      );
       cell.appendChild(head);
-      const bar = createEl("div", "stat-bar");
-      const fill = createEl("div", "stat-fill");
-      fill.style.width = `${fillPct}%`;
-      bar.appendChild(fill);
-      cell.appendChild(bar);
+      if (isBounded) {
+        const bar = createEl("div", "stat-bar");
+        const fill = createEl("div", "stat-fill");
+        fill.style.width = `${fillPct}%`;
+        bar.appendChild(fill);
+        cell.appendChild(bar);
+      }
       const delta = view.turnDelta?.stats[stat.id];
       if (delta) {
         cell.appendChild(
@@ -455,6 +499,128 @@ async function boot(): Promise<void> {
     return frag;
   }
 
+  function renderCastView(view: SessionView): HTMLElement {
+    const wrap = createEl("section", "cast-view");
+    wrap.setAttribute("aria-label", ui("ui.cast_heading", "Cast & Bonds"));
+
+    const header = createEl("div", "cast-header");
+    header.appendChild(createEl("h1", "cast-title", ui("ui.cast_heading", "Cast & Bonds")));
+    const budgetBadge = createEl(
+      "span",
+      "cast-budget-pill",
+      `${ui("ui.cast_budget", "Social Actions")}: ${view.remainingSocialActions}`,
+    );
+    budgetBadge.dataset.castBudget = String(view.remainingSocialActions);
+    header.appendChild(budgetBadge);
+    wrap.appendChild(header);
+
+    if (view.lastOutcomeText) {
+      wrap.appendChild(createEl("p", "outcome-note", view.lastOutcomeText));
+    }
+
+    const ownedGifts = view.inventoryItems.filter((item) => item.kind === "gift" && item.qty > 0);
+    const castList = view.cast ?? [];
+    for (const npc of castList) {
+      const card = createEl("article", `npc-card status-${npc.status}`);
+      card.dataset.npcId = npc.id;
+      card.dataset.npcCategory = npc.category;
+
+      const top = createEl("div", "npc-card-top");
+      const badge = createEl("div", `npc-badge cat-${npc.category}`);
+      badge.appendChild(createIconSvg(CATEGORY_ICONS[npc.category], "npc-badge-icon"));
+      top.appendChild(badge);
+
+      const meta = createEl("div", "npc-meta");
+      const nameRow = createEl("div", "npc-name-row");
+      nameRow.appendChild(createEl("h2", "npc-name", npc.name));
+      nameRow.appendChild(createEl("span", `npc-status-pill ${npc.status}`, npc.status));
+      meta.appendChild(nameRow);
+      meta.appendChild(createEl("p", "npc-role", npc.role));
+      if (npc.traits.length > 0) {
+        const traitRow = createEl("div", "npc-traits");
+        for (const trait of npc.traits) {
+          traitRow.appendChild(createEl("span", "dossier-tag", trait));
+        }
+        meta.appendChild(traitRow);
+      }
+      top.appendChild(meta);
+      card.appendChild(top);
+
+      const affRow = createEl("div", "npc-affinity-row");
+      const affBar = createEl("div", "dossier-bar");
+      const affFill = createEl("div", "dossier-bar-fill");
+      affFill.style.width = `${Math.max(0, Math.min(100, npc.affinity))}%`;
+      affBar.appendChild(affFill);
+      affRow.appendChild(affBar);
+      const affText = createEl("span", "npc-affinity-val", `${npc.affinity}/100`);
+      const castDelta = view.turnDelta?.castDeltas[npc.id];
+      if (castDelta) {
+        affText.textContent = `${npc.affinity}/100 (${castDelta > 0 ? `+${castDelta}` : castDelta})`;
+      }
+      affRow.appendChild(affText);
+      card.appendChild(affRow);
+
+      if (npc.status === "alive") {
+        const actionsRow = createEl("div", "npc-actions");
+        for (const action of npc.actions) {
+          const btn = createEl("button", "mini-btn");
+          btn.type = "button";
+          btn.disabled = busy || view.isGameOver || !action.available;
+          btn.dataset.castAction = action.id;
+          btn.dataset.npcId = npc.id;
+          const labelText =
+            action.cooldownRemainingPhases && action.cooldownRemainingPhases > 0
+              ? `${action.label} (${ui("ui.cooldown_label", "Cooldown")} ${action.cooldownRemainingPhases})`
+              : action.label;
+          btn.textContent = labelText;
+          btn.addEventListener(
+            "click",
+            () =>
+              void handleOffStorylet({ kind: "cast_action", npcId: npc.id, actionId: action.id }),
+          );
+          actionsRow.appendChild(btn);
+        }
+
+        if (ownedGifts.length > 0) {
+          const giftToggle = createEl("button", "mini-btn accent", ui("ui.give_gift", "Give Gift"));
+          giftToggle.type = "button";
+          giftToggle.disabled = busy || view.isGameOver || !npc.canGift;
+          giftToggle.dataset.action = "toggle-gift-drawer";
+          giftToggle.dataset.npcId = npc.id;
+          giftToggle.addEventListener("click", () => {
+            openGiftNpcId = openGiftNpcId === npc.id ? null : npc.id;
+            render(session.getView());
+          });
+          actionsRow.appendChild(giftToggle);
+        }
+        card.appendChild(actionsRow);
+
+        if (openGiftNpcId === npc.id && ownedGifts.length > 0) {
+          const drawer = createEl("div", "gift-drawer");
+          drawer.dataset.giftDrawer = npc.id;
+          for (const gift of ownedGifts) {
+            const giftBtn = createEl("button", "mini-btn");
+            giftBtn.type = "button";
+            giftBtn.disabled = busy || view.isGameOver || !npc.canGift;
+            giftBtn.dataset.giftItem = gift.id;
+            giftBtn.dataset.npcId = npc.id;
+            giftBtn.textContent = `${gift.label} (×${gift.qty})`;
+            giftBtn.addEventListener(
+              "click",
+              () => void handleOffStorylet({ kind: "gift_item", npcId: npc.id, itemId: gift.id }),
+            );
+            drawer.appendChild(giftBtn);
+          }
+          card.appendChild(drawer);
+        }
+      }
+
+      wrap.appendChild(card);
+    }
+
+    return wrap;
+  }
+
   function renderCharacterView(view: SessionView): HTMLElement {
     const wrap = createEl("section", "character-view");
     wrap.setAttribute("aria-label", ui("ui.dossier_heading"));
@@ -497,21 +663,126 @@ async function boot(): Promise<void> {
     inner.appendChild(createEl("hr", "dossier-divider"));
     const statsList = createEl("div", "dossier-stats");
     for (const stat of view.stats) {
-      const span = Math.max(1, stat.max - stat.min);
-      const pct = Math.max(0, Math.min(100, ((stat.value - stat.min) / span) * 100));
-      const row = createEl("div", pct <= 25 ? "dossier-stat-row is-low" : "dossier-stat-row");
+      const isBounded = stat.max !== undefined;
+      let pct = 0;
+      if (isBounded) {
+        const span = Math.max(1, (stat.max ?? stat.min + 1) - stat.min);
+        pct = Math.max(0, Math.min(100, ((stat.value - stat.min) / span) * 100));
+      }
+      const row = createEl(
+        "div",
+        isBounded && pct <= 25 ? "dossier-stat-row is-low" : "dossier-stat-row",
+      );
       const head = createEl("div", "dossier-stat-head");
       head.appendChild(createEl("span", "dossier-stat-label", stat.label));
-      head.appendChild(createEl("span", "dossier-stat-num", `${stat.value} / ${stat.max}`));
+      head.appendChild(
+        createEl(
+          "span",
+          "dossier-stat-num",
+          isBounded ? `${stat.value} / ${stat.max}` : stat.value.toLocaleString(view.locale),
+        ),
+      );
       row.appendChild(head);
-      const bar = createEl("div", "dossier-bar");
-      const fill = createEl("div", "dossier-bar-fill");
-      fill.style.width = `${pct}%`;
-      bar.appendChild(fill);
-      row.appendChild(bar);
+      if (isBounded) {
+        const bar = createEl("div", "dossier-bar");
+        const fill = createEl("div", "dossier-bar-fill");
+        fill.style.width = `${pct}%`;
+        bar.appendChild(fill);
+        row.appendChild(bar);
+      }
       statsList.appendChild(row);
     }
     inner.appendChild(statsList);
+
+    // Opt-in Possessions & Shop sections
+    const hasItemsFeature = view.inventoryItems.length > 0 || view.shopItems.length > 0;
+    if (hasItemsFeature) {
+      inner.appendChild(createEl("hr", "dossier-divider"));
+      const invSec = createEl("div", "dossier-section");
+      const invTitle = createEl("div", "dossier-section-title");
+      invTitle.appendChild(
+        createEl("span", undefined, ui("ui.possessions_heading", "Possessions")),
+      );
+      invTitle.appendChild(
+        createEl("span", "dossier-section-meta", String(view.inventoryItems.length)),
+      );
+      invSec.appendChild(invTitle);
+
+      if (view.inventoryItems.length > 0) {
+        const list = createEl("div", "inventory-list");
+        for (const item of view.inventoryItems) {
+          const row = createEl("div", "inventory-row");
+          row.dataset.inventoryItem = item.id;
+          const info = createEl("div", "inventory-info");
+          const topLine = createEl("div", "inventory-top");
+          topLine.appendChild(createEl("span", "inventory-label", item.label));
+          topLine.appendChild(createEl("span", "qty-pill", `×${item.qty}`));
+          info.appendChild(topLine);
+          if (item.description) {
+            info.appendChild(createEl("p", "inventory-desc", item.description));
+          }
+          row.appendChild(info);
+          if (item.kind === "consumable") {
+            const useBtn = createEl("button", "mini-btn accent", ui("ui.use_item", "Use"));
+            useBtn.type = "button";
+            useBtn.disabled = busy || view.isGameOver || !item.canUse;
+            useBtn.dataset.useItem = item.id;
+            useBtn.addEventListener(
+              "click",
+              () => void handleOffStorylet({ kind: "use_item", itemId: item.id }),
+            );
+            row.appendChild(useBtn);
+          }
+          list.appendChild(row);
+        }
+        invSec.appendChild(list);
+      } else {
+        invSec.appendChild(
+          createEl("p", "empty-note", ui("ui.empty_inventory", "No possessions yet.")),
+        );
+      }
+      inner.appendChild(invSec);
+    }
+
+    if (view.shopItems.length > 0) {
+      inner.appendChild(createEl("hr", "dossier-divider"));
+      const shopDrawer = createEl("details", "shop-drawer");
+      shopDrawer.dataset.shopDrawer = "true";
+      shopDrawer.open = true;
+      const summary = createEl("summary", "dossier-section-title");
+      summary.appendChild(createEl("span", undefined, ui("ui.shop_heading", "Shop")));
+      summary.appendChild(createEl("span", "dossier-section-meta", `${view.remainingItemActions}`));
+      shopDrawer.appendChild(summary);
+
+      const shopList = createEl("div", "inventory-list");
+      for (const item of view.shopItems) {
+        const row = createEl("div", "inventory-row");
+        const info = createEl("div", "inventory-info");
+        const topLine = createEl("div", "inventory-top");
+        topLine.appendChild(createEl("span", "inventory-label", item.label));
+        topLine.appendChild(
+          createEl("span", "price-pill", `${item.priceAmount} ${item.priceLabel}`),
+        );
+        info.appendChild(topLine);
+        if (item.description) {
+          info.appendChild(createEl("p", "inventory-desc", item.description));
+        }
+        row.appendChild(info);
+
+        const buyBtn = createEl("button", "mini-btn primary", ui("ui.buy_item", "Buy"));
+        buyBtn.type = "button";
+        buyBtn.disabled = busy || view.isGameOver || !item.canBuy;
+        buyBtn.dataset.buyItem = item.id;
+        buyBtn.addEventListener(
+          "click",
+          () => void handleOffStorylet({ kind: "buy_item", itemId: item.id }),
+        );
+        row.appendChild(buyBtn);
+        shopList.appendChild(row);
+      }
+      shopDrawer.appendChild(shopList);
+      inner.appendChild(shopDrawer);
+    }
 
     inner.appendChild(createEl("hr", "dossier-divider"));
     const chronSec = createEl("div", "dossier-section");
@@ -544,8 +815,10 @@ async function boot(): Promise<void> {
     return wrap;
   }
 
-  function renderBottomNav(): HTMLElement {
-    const nav = createEl("nav", "bottom-nav");
+  function renderBottomNav(view: SessionView): HTMLElement {
+    const hasCast = view.cast !== undefined;
+    const nav = createEl("nav", hasCast ? "bottom-nav three-tabs" : "bottom-nav");
+
     const storyTab = createEl("button", activeTab === "story" ? "nav-tab active" : "nav-tab");
     storyTab.type = "button";
     storyTab.dataset.tab = "story";
@@ -556,6 +829,19 @@ async function boot(): Promise<void> {
       render(session.getView());
     });
     nav.appendChild(storyTab);
+
+    if (hasCast) {
+      const castTab = createEl("button", activeTab === "cast" ? "nav-tab active" : "nav-tab");
+      castTab.type = "button";
+      castTab.dataset.tab = "cast";
+      castTab.appendChild(createIconSvg(ICON_CAST, "nav-icon"));
+      castTab.appendChild(createEl("span", undefined, ui("ui.nav_cast", "Cast")));
+      castTab.addEventListener("click", () => {
+        activeTab = "cast";
+        render(session.getView());
+      });
+      nav.appendChild(castTab);
+    }
 
     const charTab = createEl("button", activeTab === "character" ? "nav-tab active" : "nav-tab");
     charTab.type = "button";
@@ -571,6 +857,9 @@ async function boot(): Promise<void> {
   }
 
   function render(view: SessionView): void {
+    if (activeTab === "cast" && view.cast === undefined) {
+      activeTab = "story";
+    }
     document.documentElement.lang = view.locale;
     document.title = view.worldTitle;
     root.dataset.audioMuted = String(audio.isMuted());
@@ -587,11 +876,15 @@ async function boot(): Promise<void> {
     const frag = document.createDocumentFragment();
     frag.appendChild(renderTopLedger(view));
     const viewport = createEl("div", "viewport-body");
-    viewport.appendChild(
-      activeTab === "character" ? renderCharacterView(view) : renderStoryView(view),
-    );
+    if (activeTab === "cast" && view.cast !== undefined) {
+      viewport.appendChild(renderCastView(view));
+    } else if (activeTab === "character") {
+      viewport.appendChild(renderCharacterView(view));
+    } else {
+      viewport.appendChild(renderStoryView(view));
+    }
     frag.appendChild(viewport);
-    frag.appendChild(renderBottomNav());
+    frag.appendChild(renderBottomNav(view));
     root.replaceChildren(frag);
   }
 
@@ -602,6 +895,7 @@ async function boot(): Promise<void> {
     busy = true;
     errorMessage = null;
     retryHandler = null;
+    openGiftNpcId = null;
     render(session.getView());
     try {
       const nextView = await session.choose({ kind: "button", actionId });
@@ -611,8 +905,35 @@ async function boot(): Promise<void> {
       render(nextView);
     } catch {
       busy = false;
-      errorMessage = ui("ui.network_error");
+      errorMessage = ui("ui.network_error", "Network error.");
       retryHandler = () => handleChoice(actionId);
+      render(session.getView());
+    }
+  }
+
+  async function handleOffStorylet(cmd: OffStoryletCommand): Promise<void> {
+    if (busy) return;
+    busy = true;
+    errorMessage = null;
+    retryHandler = null;
+    render(session.getView());
+    try {
+      const res = await session.dispatchOffStorylet(cmd);
+      if (res.ok) {
+        storage.setItem(saveKey, session.getSerializedState());
+        if (cmd.kind === "gift_item") {
+          openGiftNpcId = null;
+        }
+        if (res.view.isGameOver) {
+          activeTab = "story";
+          audio.syncScene(res.view);
+        }
+      }
+      busy = false;
+      render(res.view);
+    } catch {
+      busy = false;
+      errorMessage = ui("ui.network_error", "Network error.");
       render(session.getView());
     }
   }
@@ -640,6 +961,7 @@ async function boot(): Promise<void> {
     errorMessage = null;
     retryHandler = null;
     activeTab = "story";
+    openGiftNpcId = null;
     clearCardCache();
     audio.reset();
     try {

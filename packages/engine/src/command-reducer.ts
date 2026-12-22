@@ -1,0 +1,317 @@
+import type {
+  AtomicEffect,
+  Ending,
+  GameState,
+  GlobalChunk,
+  OffStoryletCommand,
+  Storylet,
+} from "@zerostory/schema";
+import { matchesNpcFilter } from "./cast-resolver.ts";
+import { evaluateEnding, hasEligibleAction } from "./matcher.ts";
+import { evaluatePredicate } from "./predicate-eval.ts";
+import { type TurnDelta, applyOffStoryletMutation, getItemMaxStack } from "./state-store.ts";
+
+export const DEFAULT_MAX_ITEM_ACTIONS_PER_PHASE = 4;
+
+export type OffStoryletRejectReason =
+  | "game_over"
+  | "no_active_storylet"
+  | "no_cast_config"
+  | "no_items_config"
+  | "unknown_npc"
+  | "npc_not_alive"
+  | "unknown_action"
+  | "action_category_mismatch"
+  | "action_condition_failed"
+  | "social_budget_exhausted"
+  | "item_budget_exhausted"
+  | "action_on_cooldown"
+  | "run_limit_reached"
+  | "unknown_item"
+  | "wrong_item_kind"
+  | "item_not_owned"
+  | "item_not_in_shop"
+  | "shop_condition_failed"
+  | "insufficient_currency"
+  | "max_stack_reached"
+  | "softlock_guard";
+
+export type OffStoryletResult =
+  | {
+      ok: true;
+      nextState: GameState;
+      outcomeTextKey?: string;
+      turnDelta: TurnDelta;
+      traceToken: string;
+      triggeredEnding?: Ending;
+    }
+  | {
+      ok: false;
+      reason: OffStoryletRejectReason;
+    };
+
+export function getPhaseBudgets(
+  state: GameState,
+  globalChunk: GlobalChunk,
+): { remainingSocial: number; remainingItem: number } {
+  const counts =
+    state.phaseActionCounts && state.phaseActionCounts.phase === state.phase
+      ? state.phaseActionCounts
+      : { phase: state.phase, socialUsed: 0, itemUsed: 0 };
+  const maxSocial = globalChunk.cast?.maxSocialActionsPerPhase ?? 0;
+  const maxItem = globalChunk.maxItemActionsPerPhase ?? DEFAULT_MAX_ITEM_ACTIONS_PER_PHASE;
+  return {
+    remainingSocial: Math.max(0, maxSocial - counts.socialUsed),
+    remainingItem: Math.max(0, maxItem - counts.itemUsed),
+  };
+}
+
+export function dispatchOffStoryletCommand(
+  state: GameState,
+  command: OffStoryletCommand,
+  globalChunk: GlobalChunk,
+  currentStorylet: Storylet | null,
+): OffStoryletResult {
+  if (!currentStorylet) {
+    return { ok: false, reason: "no_active_storylet" };
+  }
+  if (evaluateEnding(state, globalChunk) !== null) {
+    return { ok: false, reason: "game_over" };
+  }
+
+  const budgets = getPhaseBudgets(state, globalChunk);
+
+  let atomicEffects: AtomicEffect[] = [];
+  let inventoryChanges: Array<{ itemId: string; delta: number }> | undefined;
+  let overrideActiveNpcId: string | undefined;
+  let phaseActionDelta: { social?: number; item?: number } | undefined;
+  let runActionKey: string | undefined;
+  let npcCooldown: { npcId: string; actionId: string } | undefined;
+  let outcomeTextKey: string | undefined;
+  let traceToken = "";
+
+  switch (command.kind) {
+    case "cast_action": {
+      const castConfig = globalChunk.cast;
+      if (!castConfig) {
+        return { ok: false, reason: "no_cast_config" };
+      }
+      if (budgets.remainingSocial <= 0) {
+        return { ok: false, reason: "social_budget_exhausted" };
+      }
+      const npc = state.cast?.[command.npcId];
+      if (!npc) {
+        return { ok: false, reason: "unknown_npc" };
+      }
+      if (npc.status !== "alive") {
+        return { ok: false, reason: "npc_not_alive" };
+      }
+      const action = castConfig.actions.find((a) => a.id === command.actionId);
+      if (!action) {
+        return { ok: false, reason: "unknown_action" };
+      }
+      if (!action.categories.includes(npc.category)) {
+        return { ok: false, reason: "action_category_mismatch" };
+      }
+      if (
+        action.condition &&
+        !evaluatePredicate(action.condition, { ...state, activeNpcId: npc.id })
+      ) {
+        return { ok: false, reason: "action_condition_failed" };
+      }
+      const lastUsedPhase = npc.actionCooldowns?.[action.id];
+      if (lastUsedPhase !== undefined && state.phase - lastUsedPhase < action.cooldownPhases) {
+        return { ok: false, reason: "action_on_cooldown" };
+      }
+      const runKey = `cast:${action.id}`;
+      const runUses = state.runActionCounts?.[runKey] ?? 0;
+      if (action.maxUsesPerRun !== undefined && runUses >= action.maxUsesPerRun) {
+        return { ok: false, reason: "run_limit_reached" };
+      }
+
+      atomicEffects = [
+        ...(action.affinityDelta !== undefined && action.affinityDelta !== 0
+          ? [
+              {
+                op: "npc_delta" as const,
+                target: "$active",
+                affinityDelta: action.affinityDelta,
+              },
+            ]
+          : []),
+        ...action.effects,
+      ];
+      overrideActiveNpcId = npc.id;
+      phaseActionDelta = { social: 1 };
+      if (action.maxUsesPerRun !== undefined) {
+        runActionKey = runKey;
+      }
+      npcCooldown = { npcId: npc.id, actionId: action.id };
+      outcomeTextKey = action.outcomeTextKey;
+      traceToken = `cast:${npc.id}:${action.id}`;
+      break;
+    }
+
+    case "use_item": {
+      const items = globalChunk.items;
+      if (!items) {
+        return { ok: false, reason: "no_items_config" };
+      }
+      if (budgets.remainingItem <= 0) {
+        return { ok: false, reason: "item_budget_exhausted" };
+      }
+      const item = items.find((i) => i.id === command.itemId);
+      if (!item) {
+        return { ok: false, reason: "unknown_item" };
+      }
+      if (item.kind !== "consumable") {
+        return { ok: false, reason: "wrong_item_kind" };
+      }
+      if ((state.inventory[item.id] ?? 0) < 1) {
+        return { ok: false, reason: "item_not_owned" };
+      }
+
+      atomicEffects = [...(item.useEffects ?? [])];
+      inventoryChanges = [{ itemId: item.id, delta: -1 }];
+      phaseActionDelta = { item: 1 };
+      traceToken = `item:use:${item.id}`;
+      break;
+    }
+
+    case "gift_item": {
+      const castConfig = globalChunk.cast;
+      if (!castConfig) {
+        return { ok: false, reason: "no_cast_config" };
+      }
+      const items = globalChunk.items;
+      if (!items) {
+        return { ok: false, reason: "no_items_config" };
+      }
+      if (budgets.remainingSocial <= 0) {
+        return { ok: false, reason: "social_budget_exhausted" };
+      }
+      const npc = state.cast?.[command.npcId];
+      if (!npc) {
+        return { ok: false, reason: "unknown_npc" };
+      }
+      if (npc.status !== "alive") {
+        return { ok: false, reason: "npc_not_alive" };
+      }
+      const item = items.find((i) => i.id === command.itemId);
+      if (!item) {
+        return { ok: false, reason: "unknown_item" };
+      }
+      if (item.kind !== "gift") {
+        return { ok: false, reason: "wrong_item_kind" };
+      }
+      if ((state.inventory[item.id] ?? 0) < 1) {
+        return { ok: false, reason: "item_not_owned" };
+      }
+
+      const giftAffinityDelta = item.giftAffinityDelta ?? 10;
+      atomicEffects = [
+        ...(giftAffinityDelta !== 0
+          ? [{ op: "npc_delta" as const, target: "$active", affinityDelta: giftAffinityDelta }]
+          : []),
+        ...(item.giftEffects ?? []),
+      ];
+      inventoryChanges = [{ itemId: item.id, delta: -1 }];
+      overrideActiveNpcId = npc.id;
+      phaseActionDelta = { social: 1 };
+      traceToken = `item:gift:${npc.id}:${item.id}`;
+      break;
+    }
+
+    case "buy_item": {
+      const items = globalChunk.items;
+      if (!items) {
+        return { ok: false, reason: "no_items_config" };
+      }
+      if (budgets.remainingItem <= 0) {
+        return { ok: false, reason: "item_budget_exhausted" };
+      }
+      const item = items.find((i) => i.id === command.itemId);
+      if (!item) {
+        return { ok: false, reason: "unknown_item" };
+      }
+      if (!item.price) {
+        return { ok: false, reason: "item_not_in_shop" };
+      }
+      const runKey = `shop:${item.id}`;
+      const boughtCount = state.runActionCounts?.[runKey] ?? 0;
+      if (item.shopLimitPerRun !== undefined && boughtCount >= item.shopLimitPerRun) {
+        return { ok: false, reason: "run_limit_reached" };
+      }
+      if (item.shopCondition && !evaluatePredicate(item.shopCondition, state)) {
+        return { ok: false, reason: "shop_condition_failed" };
+      }
+      const ownedQty = state.inventory[item.id] ?? 0;
+      if (ownedQty >= getItemMaxStack(item)) {
+        return { ok: false, reason: "max_stack_reached" };
+      }
+      const currentCurrency = state.stats[item.price.stat] ?? 0;
+      if (currentCurrency < item.price.amount) {
+        return { ok: false, reason: "insufficient_currency" };
+      }
+
+      atomicEffects = [{ op: "stat_delta", stat: item.price.stat, delta: -item.price.amount }];
+      inventoryChanges = [{ itemId: item.id, delta: 1 }];
+      phaseActionDelta = { item: 1 };
+      if (item.shopLimitPerRun !== undefined) {
+        runActionKey = runKey;
+      }
+      traceToken = `shop:buy:${item.id}`;
+      break;
+    }
+  }
+
+  const { nextState, turnDelta } = applyOffStoryletMutation(
+    state,
+    {
+      atomicEffects,
+      inventoryChanges,
+      overrideActiveNpcId,
+      phaseActionDelta,
+      runActionKey,
+      npcCooldown,
+    },
+    globalChunk,
+  );
+
+  const triggeredEnding = evaluateEnding(nextState, globalChunk);
+  if (triggeredEnding) {
+    return {
+      ok: true,
+      nextState,
+      outcomeTextKey,
+      turnDelta,
+      traceToken,
+      triggeredEnding,
+    };
+  }
+
+  // Pre-commit safety guard: keep currentStorylet valid and playable
+  if (
+    currentStorylet.condition !== undefined &&
+    !evaluatePredicate(currentStorylet.condition, nextState)
+  ) {
+    return { ok: false, reason: "softlock_guard" };
+  }
+  if (currentStorylet.targetNpc) {
+    const boundNpc = nextState.activeNpcId ? nextState.cast?.[nextState.activeNpcId] : undefined;
+    if (!boundNpc || !matchesNpcFilter(boundNpc, currentStorylet.targetNpc)) {
+      return { ok: false, reason: "softlock_guard" };
+    }
+  }
+  if (!hasEligibleAction(currentStorylet, nextState)) {
+    return { ok: false, reason: "softlock_guard" };
+  }
+
+  return {
+    ok: true,
+    nextState,
+    outcomeTextKey,
+    turnDelta,
+    traceToken,
+  };
+}

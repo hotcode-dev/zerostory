@@ -22,6 +22,7 @@ import {
   loadWorldBundleFromDir,
   predicateRequiresItem,
   renderLocaleTranscript,
+  replayChoiceTrace,
   replayRun,
   runMonteCarlo,
   validateAllLocales,
@@ -308,5 +309,241 @@ describe("@zerostory/harness (v2 headless)", () => {
     }
 
     expect(predicateRequiresItem({ op: "has_item", item: "flare" }, "flare")).toBe(true);
+  });
+
+  test("validates life-sim diagnostics, unbounded ending bounds, i18n-qa cast/item rules, and Monte Carlo + replay with shop/cast", () => {
+    // 1. Unbounded stat in validateEndingBounds allows arbitrary upper values, still catches < min
+    const unboundedBoundsOk = validateEndingBounds(
+      [
+        {
+          id: "e_rich",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp", target: "stat", id: "money", cmp: "gte", value: 99999 },
+          titleKey: "t",
+          epilogueKey: "e",
+          bgTag: "bg",
+        },
+      ],
+      [{ id: "money", min: 0 }],
+      [],
+    );
+    expect(unboundedBoundsOk).toHaveLength(0);
+
+    const unboundedBelowMin = validateEndingBounds(
+      [
+        {
+          id: "e_debt",
+          priority: 1,
+          category: "death",
+          trigger: { op: "cmp", target: "stat", id: "money", cmp: "lte", value: -10 },
+          titleKey: "t",
+          epilogueKey: "e",
+          bgTag: "bg",
+        },
+      ],
+      [{ id: "money", min: 0 }],
+      [],
+    );
+    expect(unboundedBelowMin.map((d) => d.code)).toContain("ENDING_THRESHOLD_OUT_OF_BOUNDS");
+
+    // 2. i18n-qa cast.role./cast.pool./cast.trait. short labels vs item.*.desc / cast.action.*.outcome prose
+    const i18nRes = validateLocalePair(
+      {
+        "cast.role.mother": "Mother",
+        "cast.pool.p.0": "Nida",
+        "cast.trait.0": "Kind",
+        "item.tea.desc": "A warm cup of tea.",
+        "cast.action.visit.label": "Visit",
+        "cast.action.visit.outcome": "You had a warm chat.",
+      },
+      {
+        "cast.role.mother": "แม่",
+        "cast.pool.p.0": "นิดา",
+        "cast.trait.0": "ใจดี",
+        "item.tea.desc": "Mostly English desc",
+        "cast.action.visit.label": "เยี่ยม",
+        "cast.action.visit.outcome": "Mostly English outcome",
+      },
+      "th",
+      "global",
+      { profile: "mobile-compact" },
+    );
+    expect(i18nRes.passed).toBe(false);
+    expect(i18nRes.failedKeys).toContain("item.tea.desc");
+    expect(i18nRes.failedKeys).toContain("cast.action.visit.outcome");
+    expect(i18nRes.failedKeys).not.toContain("cast.role.mother");
+    expect(i18nRes.failedKeys).not.toContain("cast.pool.p.0");
+    expect(i18nRes.failedKeys).not.toContain("cast.trait.0");
+
+    // 3. All 6 new error codes in static-validator
+    const badBundle = loadMiniIslandBundle();
+    badBundle.globalChunk.stats.push({
+      id: "money",
+      labelKey: "stat.money",
+      initial: 100,
+      min: 0,
+    });
+    badBundle.globalChunk.items = [
+      {
+        id: "loop_snack",
+        labelKey: "item.loop_snack",
+        kind: "consumable",
+        price: { stat: "money", amount: 50 },
+        useEffects: [
+          { op: "stat_delta", stat: "money", delta: 60 },
+          { op: "npc_delta", target: "$active", affinityDelta: 5 },
+        ],
+      },
+      {
+        id: "loop_gift",
+        labelKey: "item.loop_gift",
+        kind: "gift",
+        price: { stat: "money", amount: 50 },
+        giftEffects: [{ op: "stat_delta", stat: "money", delta: 50 }],
+      },
+    ];
+    badBundle.globalChunk.cast = {
+      maxCastSize: 6,
+      maxSocialActionsPerPhase: 2,
+      namePoolSizes: { valid_pool: 2 },
+      traitPoolSize: 0,
+      templates: [
+        {
+          id: "t_bad_pool",
+          category: "friend",
+          roleKey: "cast.role.t_bad_pool",
+          initialCount: 0,
+          initialAffinity: 50,
+          namePoolId: "missing_pool",
+          traitCount: 0,
+        },
+      ],
+      actions: [],
+    };
+    const badChunk = badBundle.chunks["chunk-1"];
+    if (badChunk?.storylets[0]) {
+      badChunk.storylets[0].condition = {
+        op: "npc_affinity",
+        target: "$active",
+        cmp: "gte",
+        value: 50,
+      };
+      badChunk.storylets[0].actions[0]?.effects.push({
+        op: "npc_spawn",
+        templateId: "nonexistent_tpl",
+      });
+    }
+    if (badBundle.locales.en?.["chunk-1"] && badChunk?.storylets[0]) {
+      badBundle.locales.en["chunk-1"][badChunk.storylets[0].bodyKey] = "Hi {{npc.name}}";
+    }
+    const badStatic = validateWorldStatic(badBundle);
+    const badCodes = new Set(badStatic.diagnostics.map((d) => d.code));
+    expect(badCodes.has("UNKNOWN_NAME_POOL")).toBe(true);
+    expect(badCodes.has("UNKNOWN_NPC_TEMPLATE")).toBe(true);
+    expect(badCodes.has("STORYLET_CONDITION_ACTIVE_NPC")).toBe(true);
+    expect(badCodes.has("NPC_TOKEN_WITHOUT_TARGET")).toBe(true);
+    expect(badCodes.has("OFF_STORYLET_ACTIVE_NPC_FORBIDDEN")).toBe(true);
+    expect(badStatic.diagnostics.filter((d) => d.code === "SHOP_NET_POSITIVE_LOOP").length).toBe(2);
+
+    // 4. Shop producer registration + Monte Carlo reaching shop+cast gated ending + replay parity
+    const simBundle = loadMiniIslandBundle();
+    simBundle.globalChunk.stats.push({
+      id: "money",
+      labelKey: "stat.money",
+      initial: 500,
+      min: 0,
+    });
+    simBundle.globalChunk.items = [
+      {
+        id: "sedan_car",
+        labelKey: "item.sedan_car",
+        kind: "keepsake",
+        price: { stat: "money", amount: 300 },
+        shopLimitPerRun: 1,
+      },
+    ];
+    simBundle.globalChunk.cast = {
+      maxCastSize: 4,
+      maxSocialActionsPerPhase: 2,
+      namePoolSizes: { people: 2 },
+      traitPoolSize: 1,
+      templates: [
+        {
+          id: "partner",
+          category: "partner",
+          roleKey: "cast.role.partner",
+          initialCount: 1,
+          initialAffinity: 60,
+          namePoolId: "people",
+          traitCount: 1,
+        },
+      ],
+      actions: [
+        {
+          id: "date",
+          labelKey: "cast.action.date.label",
+          outcomeTextKey: "cast.action.date.outcome",
+          categories: ["partner"],
+          cooldownPhases: 0,
+          affinityDelta: 25,
+          effects: [],
+        },
+      ],
+    };
+    simBundle.globalChunk.endings.unshift({
+      id: "end_roadtrip",
+      priority: 0,
+      category: "secret",
+      secret: true,
+      trigger: {
+        op: "and",
+        predicates: [
+          { op: "has_item", item: "sedan_car" },
+          { op: "npc_exists", category: "partner", status: "alive", minAffinity: 80 },
+        ],
+      },
+      titleKey: "end.signal_rescue.title",
+      epilogueKey: "end.signal_rescue.epilogue",
+      bgTag: "beach_day",
+    });
+    if (simBundle.locales.en?.global) {
+      simBundle.locales.en.global["stat.money"] = "Money";
+      simBundle.locales.en.global["item.sedan_car"] = "Sedan";
+      simBundle.locales.en.global["cast.role.partner"] = "Partner";
+      simBundle.locales.en.global["cast.pool.people.0"] = "Alex";
+      simBundle.locales.en.global["cast.pool.people.1"] = "Sam";
+      simBundle.locales.en.global["cast.trait.0"] = "Loyal";
+      simBundle.locales.en.global["cast.action.date.label"] = "Date";
+      simBundle.locales.en.global["cast.action.date.outcome"] = "Great time with {{npc.name}}.";
+    }
+
+    const simStatic = validateWorldStatic(simBundle);
+    expect(simStatic.valid).toBe(true);
+    expect(simStatic.producerConsumerMap.items.sedan_car?.producers).toContain("shop:sedan_car");
+
+    const mc = runMonteCarlo(simBundle, { runsPerStrategy: 10, baseSeed: 100 });
+    expect(mc.endingCoverage.end_roadtrip?.hits ?? 0).toBeGreaterThan(0);
+
+    const roadtripTrace = mc.endingCoverage.end_roadtrip?.sampleTrace;
+    expect(roadtripTrace).toBeDefined();
+    if (roadtripTrace) {
+      expect(roadtripTrace.choiceTrace.some((t) => t.startsWith("shop:buy:"))).toBe(true);
+      expect(roadtripTrace.choiceTrace.some((t) => t.startsWith("cast:"))).toBe(true);
+      const replayed = replayChoiceTrace(simBundle, roadtripTrace);
+      expect(replayed.ending?.id).toBe("end_roadtrip");
+      const md = renderLocaleTranscript(simBundle, roadtripTrace, "en");
+      expect(md).toContain("Off-Storylet");
+      expect(md).toContain("shop:buy:sedan_car");
+    }
+
+    // replayRun with explicit prefixed off-storylet + storylet tokens
+    const explicit = replayRun(simBundle, {
+      seed: 42,
+      choices: ["shop:buy:sedan_car", "cast:npc_0:date"],
+    });
+    expect(explicit.endingId).toBe("end_roadtrip");
+    expect(explicit.turns?.[0]?.kind).toBe("off_storylet");
+    expect(explicit.turns?.[0]?.commandToken).toBe("shop:buy:sedan_car");
   });
 });

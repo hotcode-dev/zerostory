@@ -20,7 +20,7 @@ function writeJson(base: string, rel: string, data: unknown): void {
 
 function baseWorldJson(overrides: Record<string, unknown> = {}) {
   return {
-    sourceSchemaVersion: 1,
+    sourceSchemaVersion: 2,
     slug: "test-world",
     title: "Test World",
     defaultLocale: "en",
@@ -149,5 +149,84 @@ describe("source-loader", () => {
       op: "has_flag",
       flag: "entered_act_2",
     });
+  });
+
+  test("compiles items, cast, unbounded stats, targetNpc, and merges cast pools after secondary locale overlays", () => {
+    const dir = makeWorldDir();
+    writeJson(
+      dir,
+      "world.json",
+      baseWorldJson({
+        maxItemActionsPerPhase: 3,
+        stats: [
+          { id: "hp", label: "Health", initial: 50, min: 0, max: 100 },
+          { id: "money", label: "Money", initial: 100, min: 0 },
+        ],
+        items: [
+          {
+            id: "tea",
+            label: "Hot Tea",
+            description: "Warms the hands.",
+            kind: "consumable",
+            price: { stat: "money", amount: 20 },
+            useEffects: [{ op: "stat_delta", stat: "hp", delta: 10 }],
+          },
+        ],
+        cast: {
+          maxCastSize: 6,
+          maxSocialActionsPerPhase: 2,
+          namePools: {
+            keepers: { en: ["Arthur", "Bram"], th: ["อาเธอร์", "แบรม"] },
+          },
+          traitPool: { en: ["Calm", "Brave"], th: ["สงบ", "กล้าหาญ"] },
+          templates: [
+            {
+              id: "mentor",
+              category: "family",
+              role: "Mentor",
+              initialCount: 1,
+              initialAffinity: 60,
+              namePoolId: "keepers",
+              traitCount: 1,
+            },
+          ],
+          actions: [
+            {
+              id: "chat",
+              label: "Chat",
+              outcomeText: "You talk with {{npc.name}}.",
+              categories: ["family"],
+              cooldownPhases: 1,
+              affinityDelta: 10,
+              effects: [],
+            },
+          ],
+        },
+      }),
+    );
+    writeJson(dir, "storylets/chunk_1/s1.json", {
+      ...storylet("s1"),
+      targetNpc: { category: "family", pick: "highest_affinity" },
+    });
+    writeJson(dir, "locales/th/global.json", { "ui.world_title": "โลกทดสอบ" });
+
+    const loaded = loadWorldSource(dir, { skipMedia: true });
+    expect(loaded.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    expect(loaded.bundle.manifest.schemaVersion).toBe(4);
+    expect(loaded.bundle.globalChunk.schemaVersion).toBe(4);
+    expect(loaded.bundle.globalChunk.maxItemActionsPerPhase).toBe(3);
+    expect(loaded.bundle.globalChunk.stats.find((s) => s.id === "money")?.max).toBeUndefined();
+    expect(loaded.bundle.globalChunk.items?.[0]?.descriptionKey).toBe("item.tea.desc");
+    expect(loaded.bundle.globalChunk.cast?.namePoolSizes).toEqual({ keepers: 2 });
+    expect(loaded.bundle.globalChunk.cast?.traitPoolSize).toBe(2);
+    expect(loaded.bundle.chunks.chunk_1?.storylets[0]?.targetNpc?.category).toBe("family");
+
+    // Secondary locale overlay must preserve its keys AND receive cast.pool.* / cast.trait.*
+    expect(loaded.bundle.locales.th?.global?.["ui.world_title"]).toBe("โลกทดสอบ");
+    expect(loaded.bundle.locales.th?.global?.["cast.pool.keepers.0"]).toBe("อาเธอร์");
+    expect(loaded.bundle.locales.th?.global?.["cast.trait.1"]).toBe("กล้าหาญ");
+    expect(loaded.bundle.locales.en?.global?.["item.tea.desc"]).toBe("Warms the hands.");
+    expect(loaded.bundle.locales.en?.global?.["cast.role.mentor"]).toBe("Mentor");
+    expect(loaded.bundle.locales.en?.global?.["cast.action.chat.label"]).toBe("Chat");
   });
 });

@@ -1,5 +1,5 @@
 {
-  "sourceSchemaVersion": 1,
+  "sourceSchemaVersion": 2,
   "slug": "island-7-days",
   "defaultLocale": "en",
   "locales": ["en", "th"],
