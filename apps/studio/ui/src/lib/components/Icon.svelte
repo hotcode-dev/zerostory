@@ -20,6 +20,11 @@ export type IconName =
   | "close"
   | "external"
   | "chevron-right"
+  | "chevron-down"
+  | "panel-right"
+  | "image"
+  | "layers"
+  | "maximize"
   | "bolt"
   | "message"
   | "send"
@@ -117,6 +122,24 @@ const {
     <line x1="10" y1="14" x2="21" y2="3" />
   {:else if name === "chevron-right"}
     <polyline points="9 18 15 12 9 6" />
+  {:else if name === "chevron-down"}
+    <polyline points="6 9 12 15 18 9" />
+  {:else if name === "panel-right"}
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <line x1="15" y1="3" x2="15" y2="21" />
+  {:else if name === "image"}
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <circle cx="8.5" cy="8.5" r="1.5" />
+    <polyline points="21 15 16 10 5 21" />
+  {:else if name === "layers"}
+    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+    <polyline points="2 17 12 22 22 17" />
+    <polyline points="2 12 12 17 22 12" />
+  {:else if name === "maximize"}
+    <polyline points="15 3 21 3 21 9" />
+    <polyline points="9 21 3 21 3 15" />
+    <line x1="21" y1="3" x2="14" y2="10" />
+    <line x1="3" y1="21" x2="10" y2="14" />
   {:else if name === "bolt"}
     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
   {:else if name === "message"}

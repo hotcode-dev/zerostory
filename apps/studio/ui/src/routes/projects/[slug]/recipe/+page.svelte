@@ -3,6 +3,7 @@ import { page } from "$app/state";
 import { ApiError, type PreviewUrlResponse, connectStudioEvents, studioApi } from "$lib/api";
 import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
 import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
+import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
 import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
@@ -74,6 +75,54 @@ let newLocale = $state("");
 let newChunkId = $state("");
 let newColor = $state("#3A506B");
 let newNamePoolId = $state("");
+
+type SectionKey =
+  | "identity"
+  | "pacing"
+  | "stats"
+  | "endings"
+  | "items"
+  | "media"
+  | "qa"
+  | "characters"
+  | "identityPool"
+  | "cast";
+
+let openSections = $state<Record<SectionKey, boolean>>({
+  identity: true,
+  pacing: true,
+  stats: false,
+  endings: false,
+  items: false,
+  media: false,
+  qa: false,
+  characters: false,
+  identityPool: false,
+  cast: false,
+});
+
+let expandedEndings = $state<Record<string, boolean>>({});
+
+const allExpanded = $derived(Object.values(openSections).every(Boolean));
+
+function setAllSections(open: boolean): void {
+  openSections = {
+    identity: open,
+    pacing: open,
+    stats: open,
+    endings: open,
+    items: open,
+    media: open,
+    qa: open,
+    characters: open,
+    identityPool: open,
+    cast: open,
+  };
+}
+
+function toggleEndingRow(id: string): void {
+  expandedEndings = { ...expandedEndings, [id]: !expandedEndings[id] };
+}
 
 const currentSerialized = $derived(
   mode === "json" ? jsonText : draft ? JSON.stringify(draft, null, 2) : "",
@@ -353,6 +402,7 @@ function toggleCast(enabled: boolean): void {
       templates: [],
       actions: [],
     };
+    openSections.cast = true;
   } else if (!enabled) {
     draft.cast = undefined;
   }
@@ -511,6 +561,7 @@ function toggleQa(enabled: boolean): void {
       i18nProfile: "generic",
       dedupThreshold: 0.78,
     };
+    openSections.qa = true;
   } else if (!enabled) {
     draft.qa = undefined;
   }
@@ -539,6 +590,7 @@ function toggleMedia(enabled: boolean): void {
       maxImagePixels: 16_777_216,
       maxAudioBytes: 5_242_880,
     };
+    openSections.media = true;
   } else if (!enabled) {
     draft.media = undefined;
   }
@@ -553,6 +605,7 @@ function toggleCharacter(enabled: boolean): void {
       ageStages: [],
       rules: [],
     };
+    openSections.characters = true;
   } else if (!enabled) {
     draft.character = undefined;
   }
@@ -636,6 +689,7 @@ function addCharacterProfile(): void {
     },
   };
   activeCharProfileTab = id;
+  openSections.characters = true;
 }
 
 function removeCharacterProfile(profileId: string): void {
@@ -710,6 +764,7 @@ function toggleIdentity(enabled: boolean): void {
       weighting: "population",
       enableProseTokens: false,
     };
+    openSections.identityPool = true;
   } else if (!enabled) {
     draft.identity = undefined;
   }
@@ -800,6 +855,15 @@ $effect(() => {
     </div>
 
     <div class="toolbar-meta">
+      {#if mode === "form" && draft && !loading}
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          onclick={() => setAllSections(!allExpanded)}
+        >
+          {allExpanded ? "Collapse all" : "Expand all"}
+        </button>
+      {/if}
       <span class="badge mono">ETag: {etag ? etag.slice(0, 12) : "—"}</span>
       {#if isDirty}
         <span class="badge badge-warning">Unsaved changes</span>
@@ -863,12 +927,15 @@ $effect(() => {
     </section>
   {:else}
     <!-- 1. World Identity & Locales -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>World Identity &amp; Locales</h2>
-        <span class="badge mono">v{draft.sourceSchemaVersion}</span>
-      </div>
-      <div class="panel-body form-stack">
+    <CollapsibleSection title="World Identity & Locales" bind:open={openSections.identity}>
+      {#snippet summary()}
+        {#if draft}
+          <span class="badge mono">{draft.slug}</span>
+          <span class="badge mono tabular">{draft.locales.join(", ")}</span>
+          <span class="badge mono">v{draft.sourceSchemaVersion}</span>
+        {/if}
+      {/snippet}
+      <div class="form-stack">
         <div class="grid-2">
           <label class="field">
             <span class="field-label">Title</span>
@@ -956,15 +1023,18 @@ $effect(() => {
           <span class="field-hint">(Warning: v2 ships no built-in free-text router)</span>
         </label>
       </div>
-    </section>
+    </CollapsibleSection>
 
     <!-- 2. Pacing & Chunks -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Pacing &amp; Chunks</h2>
-        <span class="badge tabular">{draft.chunks.length} chunk{draft.chunks.length === 1 ? "" : "s"}</span>
-      </div>
-      <div class="panel-body form-stack">
+    <CollapsibleSection title="Pacing & Chunks" bind:open={openSections.pacing}>
+      {#snippet summary()}
+        {#if draft}
+          <span class="badge mono">{draft.chunkStrategy}</span>
+          <span class="badge tabular">{draft.ticksPerPhase} ticks × {draft.maxPhase} phases</span>
+          <span class="badge tabular">{draft.chunks.length} chunk{draft.chunks.length === 1 ? "" : "s"}</span>
+        {/if}
+      {/snippet}
+      <div class="form-stack">
         <div class="grid-3">
           <label class="field">
             <span class="field-label">Chunk Strategy</span>
@@ -1029,18 +1099,24 @@ $effect(() => {
           <span class="field-hint">Edit <code>prefetchNext</code> arrays and custom <code>loadTrigger</code> predicates in Raw JSON.</span>
         </div>
       </div>
-    </section>
+    </CollapsibleSection>
 
     <!-- 3. Stats & Personality Axes -->
-    <div class="grid-2-panels">
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Stats</h2>
-          <button type="button" class="btn btn-sm" onclick={addStat}>
-            <Icon name="plus" size={13} /> Add Stat
-          </button>
-        </div>
-        <div class="panel-body form-stack">
+    <CollapsibleSection title="Stats & Personality Axes" bind:open={openSections.stats}>
+      {#snippet summary()}
+        {#if draft}
+          <span class="badge tabular">{draft.stats.length} stat{draft.stats.length === 1 ? "" : "s"}</span>
+          <span class="badge tabular">{draft.axes.length} {draft.axes.length === 1 ? "axis" : "axes"}</span>
+        {/if}
+      {/snippet}
+      <div class="split-columns">
+        <div class="sub-section form-stack">
+          <div class="sub-section-header">
+            <h3>Stats</h3>
+            <button type="button" class="btn btn-sm" onclick={addStat}>
+              <Icon name="plus" size={13} /> Add Stat
+            </button>
+          </div>
           <div class="metric-grid-head">
             <span>ID</span>
             <span>Label</span>
@@ -1083,16 +1159,14 @@ $effect(() => {
             </div>
           {/each}
         </div>
-      </section>
 
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Personality Axes</h2>
-          <button type="button" class="btn btn-sm" onclick={addAxis}>
-            <Icon name="plus" size={13} /> Add Axis
-          </button>
-        </div>
-        <div class="panel-body form-stack">
+        <div class="sub-section form-stack">
+          <div class="sub-section-header">
+            <h3>Personality Axes</h3>
+            <button type="button" class="btn btn-sm" onclick={addAxis}>
+              <Icon name="plus" size={13} /> Add Axis
+            </button>
+          </div>
           {#if draft.axes.length === 0}
             <p class="empty-note">No personality axes configured.</p>
           {:else}
@@ -1123,21 +1197,24 @@ $effect(() => {
             {/each}
           {/if}
         </div>
-      </section>
-    </div>
+      </div>
+    </CollapsibleSection>
 
     <!-- 4. Endings & Archetypes -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Endings &amp; Archetypes</h2>
-        <div class="header-actions">
+    <CollapsibleSection title="Endings & Archetypes" bind:open={openSections.endings}>
+      {#snippet summary()}
+        {#if draft}
           <span class="badge tabular">{draft.endings.length} ending{draft.endings.length === 1 ? "" : "s"}</span>
-          <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
-            <Icon name="code" size={13} /> Edit conditions in JSON
-          </button>
-        </div>
-      </div>
-      <div class="panel-body form-stack">
+          <span class="badge tabular">{draft.archetypes.length} archetype{draft.archetypes.length === 1 ? "" : "s"}</span>
+          <span class="badge mono">fallback: {draft.fallbackEndingId}</span>
+        {/if}
+      {/snippet}
+      {#snippet actions()}
+        <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
+          <Icon name="code" size={13} /> Conditions in JSON
+        </button>
+      {/snippet}
+      <div class="form-stack">
         <label class="field" style="max-width: 320px;">
           <span class="field-label">Fallback Ending ID</span>
           <select class="select mono" bind:value={draft.fallbackEndingId}>
@@ -1149,43 +1226,65 @@ $effect(() => {
 
         <div class="ending-list">
           {#each draft.endings as ending, i}
-            <div class="ending-card">
-              <div class="ending-top">
+            {@const isEndingOpen = Boolean(expandedEndings[ending.id])}
+            <div class="ending-card" class:compact-collapsed={!isEndingOpen}>
+              <button
+                type="button"
+                class="ending-toggle"
+                aria-expanded={isEndingOpen}
+                onclick={() => toggleEndingRow(ending.id)}
+              >
+                <span class="ending-chevron" class:rotated={isEndingOpen} aria-hidden="true">
+                  <Icon name="chevron-right" size={13} />
+                </span>
                 <span class="badge mono">{ending.id}</span>
-                <select class="select select-compact mono" aria-label="Ending {i + 1} category" bind:value={ending.category}>
-                  {#each ENDING_CATEGORIES as cat}
-                    <option value={cat}>{cat}</option>
-                  {/each}
-                </select>
-                <label class="inline-field">
-                  <span class="field-label">Priority</span>
-                  <input class="input input-num tabular" type="number" step="1" bind:value={ending.priority} />
-                </label>
-                <label class="toggle-row compact">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(ending.secret)}
-                    onchange={(e) => {
-                      ending.secret = (e.currentTarget as HTMLInputElement).checked;
-                    }}
-                  />
-                  <span>Secret</span>
-                </label>
-              </div>
-              <div class="grid-2">
-                <label class="field">
-                  <span class="field-label">Title</span>
-                  <input class="input" type="text" bind:value={ending.title} />
-                </label>
-                <label class="field">
-                  <span class="field-label">Background Tag</span>
-                  <input class="input mono" type="text" bind:value={ending.bgTag} />
-                </label>
-              </div>
-              <label class="field">
-                <span class="field-label">Epilogue</span>
-                <textarea class="textarea" rows="2" bind:value={ending.epilogue}></textarea>
-              </label>
+                <span class="ending-summary-title">{ending.title || "(untitled)"}</span>
+                <span class="badge mono">{ending.category}</span>
+                <span class="badge mono tabular">p{ending.priority}</span>
+                {#if ending.secret}
+                  <span class="badge badge-accent">secret</span>
+                {/if}
+              </button>
+
+              {#if isEndingOpen}
+                <div class="ending-details">
+                  <div class="ending-top">
+                    <select class="select select-compact mono" aria-label="Ending {i + 1} category" bind:value={ending.category}>
+                      {#each ENDING_CATEGORIES as cat}
+                        <option value={cat}>{cat}</option>
+                      {/each}
+                    </select>
+                    <label class="inline-field">
+                      <span class="field-label">Priority</span>
+                      <input class="input input-num tabular" type="number" step="1" bind:value={ending.priority} />
+                    </label>
+                    <label class="toggle-row compact">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(ending.secret)}
+                        onchange={(e) => {
+                          ending.secret = (e.currentTarget as HTMLInputElement).checked;
+                        }}
+                      />
+                      <span>Secret</span>
+                    </label>
+                  </div>
+                  <div class="grid-2">
+                    <label class="field">
+                      <span class="field-label">Title</span>
+                      <input class="input" type="text" bind:value={ending.title} />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Background Tag</span>
+                      <input class="input mono" type="text" bind:value={ending.bgTag} />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <span class="field-label">Epilogue</span>
+                    <textarea class="textarea" rows="2" bind:value={ending.epilogue}></textarea>
+                  </label>
+                </div>
+              {/if}
             </div>
           {/each}
         </div>
@@ -1218,18 +1317,24 @@ $effect(() => {
           {/if}
         </div>
       </div>
-    </section>
+    </CollapsibleSection>
 
     <!-- 5. Milestones & Items -->
-    <div class="grid-2-panels">
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Milestones</h2>
-          <button type="button" class="btn btn-sm" onclick={addMilestone}>
-            <Icon name="plus" size={13} /> Add Milestone
-          </button>
-        </div>
-        <div class="panel-body form-stack">
+    <CollapsibleSection title="Milestones & Items" bind:open={openSections.items}>
+      {#snippet summary()}
+        {#if draft}
+          <span class="badge tabular">{draft.milestones?.length ?? 0} milestone{(draft.milestones?.length ?? 0) === 1 ? "" : "s"}</span>
+          <span class="badge tabular">{draft.items?.length ?? 0} item{(draft.items?.length ?? 0) === 1 ? "" : "s"}</span>
+        {/if}
+      {/snippet}
+      <div class="form-stack">
+        <div class="sub-section form-stack">
+          <div class="sub-section-header">
+            <h3>Milestones</h3>
+            <button type="button" class="btn btn-sm" onclick={addMilestone}>
+              <Icon name="plus" size={13} /> Add Milestone
+            </button>
+          </div>
           {#if !draft.milestones || draft.milestones.length === 0}
             <p class="empty-note">No milestones configured.</p>
           {:else}
@@ -1249,40 +1354,38 @@ $effect(() => {
             {/each}
           {/if}
         </div>
-      </section>
 
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Items &amp; Shop</h2>
-          <div class="header-actions">
-            <label class="inline-field">
-              <span class="field-label">Actions/phase</span>
-              <input
-                class="input input-num tabular"
-                type="number"
-                min="0"
-                max="20"
-                step="1"
-                placeholder="4"
-                value={draft.maxItemActionsPerPhase ?? ""}
-                oninput={(e) => {
-                  if (!draft) return;
-                  const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                  if (raw === "") {
-                    draft.maxItemActionsPerPhase = undefined;
-                  } else {
-                    const num = Number.parseInt(raw, 10);
-                    if (Number.isFinite(num)) draft.maxItemActionsPerPhase = num;
-                  }
-                }}
-              />
-            </label>
-            <button type="button" class="btn btn-sm" onclick={addItem}>
-              <Icon name="plus" size={13} /> Add Item
-            </button>
+        <div class="sub-list">
+          <div class="sub-section-header">
+            <h3>Items &amp; Shop</h3>
+            <div class="header-actions">
+              <label class="inline-field">
+                <span class="field-label">Actions/phase</span>
+                <input
+                  class="input input-num tabular"
+                  type="number"
+                  min="0"
+                  max="20"
+                  step="1"
+                  placeholder="4"
+                  value={draft.maxItemActionsPerPhase ?? ""}
+                  oninput={(e) => {
+                    if (!draft) return;
+                    const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                    if (raw === "") {
+                      draft.maxItemActionsPerPhase = undefined;
+                    } else {
+                      const num = Number.parseInt(raw, 10);
+                      if (Number.isFinite(num)) draft.maxItemActionsPerPhase = num;
+                    }
+                  }}
+                />
+              </label>
+              <button type="button" class="btn btn-sm" onclick={addItem}>
+                <Icon name="plus" size={13} /> Add Item
+              </button>
+            </div>
           </div>
-        </div>
-        <div class="panel-body form-stack">
           {#if !draft.items || draft.items.length === 0}
             <p class="empty-note">No items configured.</p>
           {:else}
@@ -1413,22 +1516,41 @@ $effect(() => {
             {/each}
           {/if}
         </div>
-      </section>
-    </div>
+      </div>
+    </CollapsibleSection>
 
-    <!-- 6. Palette & Scene Media -->
-    <div class="grid-2-panels">
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Color Palette</h2>
-          <div class="inline-add">
-            <input class="color-picker" type="color" aria-label="New color" bind:value={newColor} />
-            <button type="button" class="btn btn-sm" onclick={addColor}>
-              <Icon name="plus" size={13} /> Add Color
-            </button>
+    <!-- 6. Palette, Media & Audio -->
+    <CollapsibleSection title="Palette, Media & Audio" bind:open={openSections.media}>
+      {#snippet summary()}
+        {#if draft}
+          {#if draft.palette && draft.palette.length > 0}
+            <span class="mini-swatches" aria-label="{draft.palette.length} palette colors">
+              {#each draft.palette.slice(0, 6) as hex}
+                <span class="mini-swatch" style="background: {hex};" title={hex}></span>
+              {/each}
+            </span>
+          {/if}
+          <span class="badge mono tabular">
+            {draft.media ? `${draft.media.sceneAspect.width}:${draft.media.sceneAspect.height}` : "1:1 default"}
+          </span>
+          {#if draft.audio?.generator}
+            <span class="badge mono">synth · {draft.audio.generator.tracks.length} tracks</span>
+          {:else if draft.audio?.tracks}
+            <span class="badge mono">{Object.keys(draft.audio.tracks).length} audio</span>
+          {/if}
+        {/if}
+      {/snippet}
+      <div class="split-columns">
+        <div class="sub-section form-stack">
+          <div class="sub-section-header">
+            <h3>Color Palette</h3>
+            <div class="inline-add">
+              <input class="color-picker" type="color" aria-label="New color" bind:value={newColor} />
+              <button type="button" class="btn btn-sm" onclick={addColor}>
+                <Icon name="plus" size={13} /> Add Color
+              </button>
+            </div>
           </div>
-        </div>
-        <div class="panel-body">
           {#if !draft.palette || draft.palette.length === 0}
             <p class="empty-note">No palette hex colors defined.</p>
           {:else}
@@ -1466,21 +1588,19 @@ $effect(() => {
             </div>
           {/if}
         </div>
-      </section>
 
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Scene Media &amp; Audio</h2>
-          <label class="toggle-row compact">
-            <input
-              type="checkbox"
-              checked={Boolean(draft.media)}
-              onchange={(e) => toggleMedia((e.currentTarget as HTMLInputElement).checked)}
-            />
-            <span>Media config</span>
-          </label>
-        </div>
-        <div class="panel-body form-stack">
+        <div class="sub-section form-stack">
+          <div class="sub-section-header">
+            <h3>Scene Media &amp; Audio</h3>
+            <label class="toggle-row compact">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.media)}
+                onchange={(e) => toggleMedia((e.currentTarget as HTMLInputElement).checked)}
+              />
+              <span>Custom media config</span>
+            </label>
+          </div>
           {#if draft.media}
             <div class="grid-3">
               <label class="field">
@@ -1527,591 +1647,620 @@ $effect(() => {
             </button>
           </div>
         </div>
-      </section>
-    </div>
+      </div>
+    </CollapsibleSection>
 
     <!-- 7. QA Thresholds -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>QA &amp; Simulation Thresholds</h2>
+    <CollapsibleSection title="QA & Simulation Thresholds" bind:open={openSections.qa}>
+      {#snippet summary()}
+        {#if draft?.qa}
+          <span class="badge badge-success">Custom</span>
+          <span class="badge mono tabular">
+            win {Math.round((draft.qa.winRateBand?.[0] ?? 0.15) * 100)}–{Math.round((draft.qa.winRateBand?.[1] ?? 0.85) * 100)}%
+          </span>
+        {:else}
+          <span class="badge">Defaults</span>
+        {/if}
+      {/snippet}
+      {#snippet actions()}
         <label class="toggle-row compact">
           <input
             type="checkbox"
-            checked={Boolean(draft.qa)}
+            checked={Boolean(draft?.qa)}
             onchange={(e) => toggleQa((e.currentTarget as HTMLInputElement).checked)}
           />
-          <span>Enable custom QA</span>
+          <span>Custom QA</span>
         </label>
-      </div>
-      <div class="panel-body">
-        {#if draft.qa}
-          <div class="grid-4">
-            <label class="field">
-              <span class="field-label">Win Rate Min</span>
-              <input
-                class="input tabular"
-                type="number"
-                min="0"
-                max="1"
-                step="0.05"
-                value={draft.qa.winRateBand?.[0] ?? 0.15}
-                oninput={(e) => setWinRateBand(0, (e.currentTarget as HTMLInputElement).value)}
-              />
-            </label>
-            <label class="field">
-              <span class="field-label">Win Rate Max</span>
-              <input
-                class="input tabular"
-                type="number"
-                min="0"
-                max="1"
-                step="0.05"
-                value={draft.qa.winRateBand?.[1] ?? 0.85}
-                oninput={(e) => setWinRateBand(1, (e.currentTarget as HTMLInputElement).value)}
-              />
-            </label>
-            <label class="field">
-              <span class="field-label">Max Ending Share</span>
-              <input
-                class="input tabular"
-                type="number"
-                min="0"
-                max="1"
-                step="0.05"
-                value={draft.qa.maxEndingShare ?? ""}
-                oninput={(e) => {
-                  if (!draft?.qa) return;
-                  const num = Number.parseFloat((e.currentTarget as HTMLInputElement).value);
-                  draft.qa.maxEndingShare = Number.isFinite(num) ? num : undefined;
-                }}
-              />
-            </label>
-            <label class="field">
-              <span class="field-label">Dedup Threshold</span>
-              <input
-                class="input tabular"
-                type="number"
-                min="0"
-                max="1"
-                step="0.01"
-                value={draft.qa.dedupThreshold ?? ""}
-                oninput={(e) => {
-                  if (!draft?.qa) return;
-                  const num = Number.parseFloat((e.currentTarget as HTMLInputElement).value);
-                  if (Number.isFinite(num)) draft.qa.dedupThreshold = num;
-                }}
-              />
-            </label>
-          </div>
-          <div style="margin-top: 12px; max-width: 240px;">
-            <label class="field">
-              <span class="field-label">i18n Profile</span>
-              <select
-                class="select mono"
-                value={draft.qa.i18nProfile ?? "generic"}
-                onchange={(e) => {
-                  if (!draft?.qa) return;
-                  draft.qa.i18nProfile = (e.currentTarget as HTMLSelectElement)
-                    .value as "generic" | "mobile-compact";
-                }}
-              >
-                <option value="generic">generic</option>
-                <option value="mobile-compact">mobile-compact</option>
-              </select>
-            </label>
-          </div>
-        {:else}
-          <p class="empty-note">Using default harness QA thresholds.</p>
-        {/if}
-      </div>
-    </section>
-
-    <!-- 8. Opt-in Systems: Reactive Characters & Identity Pool -->
-    <div class="grid-2-panels">
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Reactive Characters ({(draft.character ? 1 : 0) + Object.keys(draft.characterProfiles ?? {}).length})</h2>
-          <div class="header-actions">
-            <button type="button" class="btn btn-sm" onclick={addCharacterProfile}>
-              <Icon name="plus" size={13} /> Add Profile
-            </button>
-          </div>
+      {/snippet}
+      {#if draft.qa}
+        <div class="grid-4">
+          <label class="field">
+            <span class="field-label">Win Rate Min</span>
+            <input
+              class="input tabular"
+              type="number"
+              min="0"
+              max="1"
+              step="0.05"
+              value={draft.qa.winRateBand?.[0] ?? 0.15}
+              oninput={(e) => setWinRateBand(0, (e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">Win Rate Max</span>
+            <input
+              class="input tabular"
+              type="number"
+              min="0"
+              max="1"
+              step="0.05"
+              value={draft.qa.winRateBand?.[1] ?? 0.85}
+              oninput={(e) => setWinRateBand(1, (e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">Max Ending Share</span>
+            <input
+              class="input tabular"
+              type="number"
+              min="0"
+              max="1"
+              step="0.05"
+              value={draft.qa.maxEndingShare ?? ""}
+              oninput={(e) => {
+                if (!draft?.qa) return;
+                const num = Number.parseFloat((e.currentTarget as HTMLInputElement).value);
+                draft.qa.maxEndingShare = Number.isFinite(num) ? num : undefined;
+              }}
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">Dedup Threshold</span>
+            <input
+              class="input tabular"
+              type="number"
+              min="0"
+              max="1"
+              step="0.01"
+              value={draft.qa.dedupThreshold ?? ""}
+              oninput={(e) => {
+                if (!draft?.qa) return;
+                const num = Number.parseFloat((e.currentTarget as HTMLInputElement).value);
+                if (Number.isFinite(num)) draft.qa.dedupThreshold = num;
+              }}
+            />
+          </label>
         </div>
-        <div class="panel-body form-stack">
-          <div class="profile-tab-bar" role="tablist" aria-label="Reactive character profiles">
+        <div style="margin-top: 12px; max-width: 240px;">
+          <label class="field">
+            <span class="field-label">i18n Profile</span>
+            <select
+              class="select mono"
+              value={draft.qa.i18nProfile ?? "generic"}
+              onchange={(e) => {
+                if (!draft?.qa) return;
+                draft.qa.i18nProfile = (e.currentTarget as HTMLSelectElement)
+                  .value as "generic" | "mobile-compact";
+              }}
+            >
+              <option value="generic">generic</option>
+              <option value="mobile-compact">mobile-compact</option>
+            </select>
+          </label>
+        </div>
+      {:else}
+        <p class="empty-note">Using default harness QA thresholds.</p>
+      {/if}
+    </CollapsibleSection>
+
+    <!-- 8. Reactive Characters -->
+    {@const charProfileCount = (draft.character ? 1 : 0) + Object.keys(draft.characterProfiles ?? {}).length}
+    <CollapsibleSection title="Reactive Characters" bind:open={openSections.characters}>
+      {#snippet summary()}
+        {#if charProfileCount > 0}
+          <span class="badge badge-success tabular">{charProfileCount} profile{charProfileCount === 1 ? "" : "s"}</span>
+        {:else}
+          <span class="badge">Off</span>
+        {/if}
+      {/snippet}
+      {#snippet actions()}
+        <button type="button" class="btn btn-sm" onclick={addCharacterProfile}>
+          <Icon name="plus" size={13} /> Add Profile
+        </button>
+      {/snippet}
+      <div class="form-stack">
+        <div class="profile-tab-bar" role="tablist" aria-label="Reactive character profiles">
+          <button
+            type="button"
+            role="tab"
+            class="btn btn-sm"
+            class:btn-primary={activeCharProfileTab === "mc"}
+            aria-selected={activeCharProfileTab === "mc"}
+            onclick={() => (activeCharProfileTab = "mc")}
+          >
+            MC (Default){draft.character ? "" : " · off"}
+          </button>
+          {#each Object.keys(draft.characterProfiles ?? {}) as pid (pid)}
             <button
               type="button"
               role="tab"
-              class="btn btn-sm"
-              class:btn-primary={activeCharProfileTab === "mc"}
-              aria-selected={activeCharProfileTab === "mc"}
-              onclick={() => (activeCharProfileTab = "mc")}
+              class="btn btn-sm mono"
+              class:btn-primary={activeCharProfileTab === pid}
+              aria-selected={activeCharProfileTab === pid}
+              onclick={() => (activeCharProfileTab = pid)}
             >
-              MC (Default){draft.character ? "" : " · off"}
+              {pid}
             </button>
-            {#each Object.keys(draft.characterProfiles ?? {}) as pid (pid)}
-              <button
-                type="button"
-                role="tab"
-                class="btn btn-sm mono"
-                class:btn-primary={activeCharProfileTab === pid}
-                aria-selected={activeCharProfileTab === pid}
-                onclick={() => (activeCharProfileTab = pid)}
-              >
-                {pid}
-              </button>
-            {/each}
-          </div>
-
-          {#if activeCharProfileTab === "mc"}
-            <label class="toggle-row compact">
-              <input
-                type="checkbox"
-                checked={Boolean(draft.character)}
-                onchange={(e) => toggleCharacter((e.currentTarget as HTMLInputElement).checked)}
-              />
-              <span>Enable MC Reactive Character (human Cast templates can reuse <code class="mono">mc</code>)</span>
-            </label>
-          {/if}
-
-          {#if activeCharProfileTab === "mc" && draft.character}
-            {#if !hasCharacterPack}
-              <div class="banner banner-warning" role="status">
-                <span>
-                  Missing character pack: <code class="mono">{draft.character.packPath || "assets/characters"}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found. Add a pack or run <code class="mono">zerostory generate characters</code>.
-                </span>
-              </div>
-            {/if}
-
-            <div class="grid-2">
-              <label class="field">
-                <span class="field-label">Default Mood</span>
-                <select
-                  class="select mono"
-                  value={draft.character.defaultMood ?? "neutral"}
-                  onchange={(e) => {
-                    if (!draft?.character) return;
-                    draft.character.defaultMood = (e.currentTarget as HTMLSelectElement)
-                      .value as CharacterMood;
-                  }}
-                >
-                  {#each CHARACTER_MOODS as mood}
-                    <option value={mood}>{mood}</option>
-                  {/each}
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">Pack Path (optional)</span>
-                <input
-                  class="input mono"
-                  type="text"
-                  value={draft.character.packPath ?? ""}
-                  oninput={(e) => {
-                    if (!draft?.character) return;
-                    const val = (e.currentTarget as HTMLInputElement).value;
-                    draft.character.packPath = val === "" ? undefined : val;
-                  }}
-                  placeholder="assets/characters"
-                />
-              </label>
-            </div>
-
-            <div class="grid-3">
-              <label class="field">
-                <span class="field-label">DiceBear Generator</span>
-                <select
-                  class="select mono"
-                  aria-label="MC DiceBear style"
-                  value={draft.character.generator?.styleId ?? ""}
-                  onchange={(e) => {
-                    if (!draft?.character) return;
-                    const val = (e.currentTarget as HTMLSelectElement).value;
-                    if (val === "") {
-                      draft.character.generator = undefined;
-                    } else {
-                      draft.character.generator = {
-                        kind: "dicebear",
-                        styleId: val as CharacterStyleId,
-                        seed: draft.character.generator?.seed ?? draft.slug,
-                      };
-                    }
-                  }}
-                >
-                  <option value="">None (static pack)</option>
-                  {#each CHARACTER_STYLE_IDS as styleId}
-                    <option value={styleId}>{styleId}</option>
-                  {/each}
-                </select>
-              </label>
-              {#if draft.character.generator}
-                <label class="field">
-                  <span class="field-label">Generator Seed</span>
-                  <input
-                    class="input mono"
-                    type="text"
-                    aria-label="MC DiceBear seed"
-                    bind:value={draft.character.generator.seed}
-                  />
-                </label>
-                <label class="field">
-                  <span class="field-label">Variants</span>
-                  <input
-                    class="input tabular"
-                    type="number"
-                    min="1"
-                    max="16"
-                    step="1"
-                    aria-label="MC DiceBear variants"
-                    value={draft.character.generator.variants ?? 1}
-                    oninput={(e) => {
-                      if (!draft?.character?.generator) return;
-                      const n = Number((e.currentTarget as HTMLInputElement).value);
-                      draft.character.generator.variants = Number.isFinite(n)
-                        ? Math.max(1, Math.min(16, Math.trunc(n)))
-                        : 1;
-                    }}
-                  />
-                </label>
-              {/if}
-            </div>
-
-            <CharacterRulesEditor
-              rules={draft.character.rules ?? []}
-              onChange={updateCharacterRules}
-              stats={draft.stats}
-              axes={draft.axes}
-              items={draft.items ?? []}
-              {characterPack}
-            />
-
-            <div class="sub-list">
-              <div class="sub-list-header">
-                <span class="field-label">Age Stages</span>
-                <button type="button" class="btn btn-sm" onclick={addAgeStage}>
-                  <Icon name="plus" size={13} /> Add Stage
-                </button>
-              </div>
-              {#if !draft.character.ageStages || draft.character.ageStages.length === 0}
-                <p class="empty-note">No phase-based age stages.</p>
-              {:else}
-                <datalist id="mc-age-stage-options">
-                  {#each CHARACTER_AGE_STAGES as s}
-                    <option value={s}></option>
-                  {/each}
-                </datalist>
-                {#each draft.character.ageStages as st, i}
-                  <div class="pair-row">
-                    <input
-                      class="input mono"
-                      type="text"
-                      list="mc-age-stage-options"
-                      aria-label="Age stage {i + 1}"
-                      bind:value={st.stage}
-                    />
-                    <input
-                      class="input tabular"
-                      type="number"
-                      min="1"
-                      step="1"
-                      aria-label="Age stage {i + 1} minPhase"
-                      bind:value={st.minPhase}
-                    />
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-sm"
-                      aria-label="Remove age stage {i + 1}"
-                      onclick={() => removeAgeStage(i)}
-                    >
-                      <Icon name="trash" size={14} />
-                    </button>
-                  </div>
-                {/each}
-              {/if}
-            </div>
-
-            <div class="audio-summary">
-              <span class="field-label">Mood Rules (v1)</span>
-              <span class="badge tabular">{draft.character.moodRules.length} mood</span>
-              <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
-                Edit mood rules in JSON
-              </button>
-            </div>
-          {:else if activeCharProfileTab === "mc"}
-            <p class="empty-note">Disabled. Enable MC Reactive Character above, or click <strong>Add Profile</strong> to create a profile for pets or non-human Cast types.</p>
-          {:else if draft.characterProfiles?.[activeCharProfileTab]}
-            {@const profileId = activeCharProfileTab}
-            {@const profileCfg = draft.characterProfiles[profileId]}
-            {@const packMeta = characterPacks[profileId]}
-            {#if profileCfg}
-            <div class="ending-top">
-              <label class="field" style="flex: 0 0 150px;">
-                <span class="field-label">Profile ID</span>
-                <input
-                  class="input mono"
-                  type="text"
-                  aria-label="Profile ID {profileId}"
-                  value={profileId}
-                  onchange={(e) =>
-                    renameCharacterProfile(profileId, (e.currentTarget as HTMLInputElement).value)}
-                />
-              </label>
-              <label class="field" style="flex: 0 0 130px;">
-                <span class="field-label">Default Mood</span>
-                <select
-                  class="select mono"
-                  aria-label="Profile {profileId} default mood"
-                  value={profileCfg.defaultMood ?? "neutral"}
-                  onchange={(e) => {
-                    profileCfg.defaultMood = (e.currentTarget as HTMLSelectElement)
-                      .value as CharacterMood;
-                  }}
-                >
-                  {#each CHARACTER_MOODS as mood}
-                    <option value={mood}>{mood}</option>
-                  {/each}
-                </select>
-              </label>
-              <label class="field" style="flex: 1; min-width: 140px;">
-                <span class="field-label">Pack Path (optional)</span>
-                <input
-                  class="input mono"
-                  type="text"
-                  placeholder="assets/characters/{profileId}"
-                  aria-label="Profile {profileId} pack path"
-                  value={profileCfg.packPath ?? ""}
-                  oninput={(e) => {
-                    const val = (e.currentTarget as HTMLInputElement).value;
-                    profileCfg.packPath = val === "" ? undefined : val;
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm"
-                style="align-self: flex-end;"
-                aria-label="Remove profile {profileId}"
-                onclick={() => removeCharacterProfile(profileId)}
-              >
-                <Icon name="trash" size={14} /> Remove
-              </button>
-            </div>
-
-            {#if packMeta && !packMeta.hasPack}
-              <div class="banner banner-warning" role="status">
-                <span>
-                  Missing character pack: <code class="mono">{profileCfg.packPath || `assets/characters/${profileId}`}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found.
-                </span>
-              </div>
-            {/if}
-
-            <div class="grid-3">
-              <label class="field">
-                <span class="field-label">DiceBear Generator</span>
-                <select
-                  class="select mono"
-                  aria-label="Profile {profileId} DiceBear style"
-                  value={profileCfg.generator?.styleId ?? ""}
-                  onchange={(e) => {
-                    const val = (e.currentTarget as HTMLSelectElement).value;
-                    if (val === "") {
-                      profileCfg.generator = undefined;
-                    } else {
-                      profileCfg.generator = {
-                        kind: "dicebear",
-                        styleId: val as CharacterStyleId,
-                        seed: profileCfg.generator?.seed ?? `${draft?.slug ?? "world"}-${profileId}`,
-                      };
-                    }
-                  }}
-                >
-                  <option value="">None (static pack)</option>
-                  {#each CHARACTER_STYLE_IDS as styleId}
-                    <option value={styleId}>{styleId}</option>
-                  {/each}
-                </select>
-              </label>
-              {#if profileCfg.generator}
-                <label class="field">
-                  <span class="field-label">Generator Seed</span>
-                  <input
-                    class="input mono"
-                    type="text"
-                    aria-label="Profile {profileId} DiceBear seed"
-                    bind:value={profileCfg.generator.seed}
-                  />
-                </label>
-                <label class="field">
-                  <span class="field-label">Variants</span>
-                  <input
-                    class="input tabular"
-                    type="number"
-                    min="1"
-                    max="16"
-                    step="1"
-                    aria-label="Profile {profileId} DiceBear variants"
-                    value={profileCfg.generator.variants ?? 1}
-                    oninput={(e) => {
-                      if (!profileCfg.generator) return;
-                      const n = Number((e.currentTarget as HTMLInputElement).value);
-                      profileCfg.generator.variants = Number.isFinite(n)
-                        ? Math.max(1, Math.min(16, Math.trunc(n)))
-                        : 1;
-                    }}
-                  />
-                </label>
-              {/if}
-            </div>
-
-            <CharacterRulesEditor
-              rules={profileCfg.rules ?? []}
-              onChange={(next) => {
-                profileCfg.rules = next.length > 0 ? next : undefined;
-              }}
-              stats={draft.stats}
-              axes={draft.axes}
-              items={draft.items ?? []}
-              characterPack={packMeta?.pack}
-              titleLabel={`characterProfiles.${profileId}.rules[]`}
-            />
-
-            <div class="sub-list">
-              <div class="sub-list-header">
-                <span class="field-label">Age Stages (optional — 0, 2, or N stages)</span>
-                <button
-                  type="button"
-                  class="btn btn-sm"
-                  onclick={() => addProfileAgeStage(profileId)}
-                >
-                  <Icon name="plus" size={13} /> Add Stage
-                </button>
-              </div>
-              {#if !profileCfg.ageStages || profileCfg.ageStages.length === 0}
-                <p class="empty-note">No age stages (static / non-aging profile).</p>
-              {:else}
-                {#each profileCfg.ageStages as st, stIdx}
-                  <div class="pair-row">
-                    <input
-                      class="input mono"
-                      type="text"
-                      placeholder="puppy / adult"
-                      aria-label="Profile {profileId} stage {stIdx + 1}"
-                      bind:value={st.stage}
-                    />
-                    <input
-                      class="input tabular"
-                      type="number"
-                      min="1"
-                      step="1"
-                      aria-label="Profile {profileId} stage {stIdx + 1} minPhase"
-                      bind:value={st.minPhase}
-                    />
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-sm"
-                      aria-label="Remove profile {profileId} stage {stIdx + 1}"
-                      onclick={() => removeProfileAgeStage(profileId, stIdx)}
-                    >
-                      <Icon name="trash" size={14} />
-                    </button>
-                  </div>
-                {/each}
-              {/if}
-            </div>
-            {/if}
-          {/if}
-
-          {#if previewUrls && (builtCharacterPack || Object.keys(builtCharacterPacks).length > 0)}
-            <CharacterRigPreview
-              world={draft}
-              pack={builtCharacterPack}
-              packs={builtCharacterPacks}
-              packBaseUrl="{previewUrls.previewUrl}__pack__"
-              cacheBust={previewHash}
-            />
-          {/if}
+          {/each}
         </div>
-      </section>
 
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Identity Pool (Opt-In)</h2>
+        {#if activeCharProfileTab === "mc"}
           <label class="toggle-row compact">
             <input
               type="checkbox"
-              checked={Boolean(draft.identity)}
-              onchange={(e) => toggleIdentity((e.currentTarget as HTMLInputElement).checked)}
+              checked={Boolean(draft.character)}
+              onchange={(e) => toggleCharacter((e.currentTarget as HTMLInputElement).checked)}
             />
-            <span>Enable</span>
+            <span>Enable MC Reactive Character (human Cast templates can reuse <code class="mono">mc</code>)</span>
           </label>
-        </div>
-        <div class="panel-body form-stack">
-          {#if draft.identity}
+        {/if}
+
+        {#if activeCharProfileTab === "mc" && draft.character}
+          {#if !hasCharacterPack}
+            <div class="banner banner-warning" role="status">
+              <span>
+                Missing character pack: <code class="mono">{draft.character.packPath || "assets/characters"}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found. Add a pack or run <code class="mono">zerostory generate characters</code>.
+              </span>
+            </div>
+          {/if}
+
+          <div class="grid-2">
             <label class="field">
-              <span class="field-label">Weighting</span>
+              <span class="field-label">Default Mood</span>
               <select
                 class="select mono"
-                value={draft.identity.weighting ?? "population"}
+                value={draft.character.defaultMood ?? "neutral"}
                 onchange={(e) => {
-                  if (!draft?.identity) return;
-                  draft.identity.weighting = (e.currentTarget as HTMLSelectElement)
-                    .value as "population" | "uniform";
+                  if (!draft?.character) return;
+                  draft.character.defaultMood = (e.currentTarget as HTMLSelectElement)
+                    .value as CharacterMood;
                 }}
               >
-                <option value="population">population</option>
-                <option value="uniform">uniform</option>
+                {#each CHARACTER_MOODS as mood}
+                  <option value={mood}>{mood}</option>
+                {/each}
               </select>
             </label>
-            <label class="toggle-row">
+            <label class="field">
+              <span class="field-label">Pack Path (optional)</span>
               <input
-                type="checkbox"
-                checked={Boolean(draft.identity.enableProseTokens)}
-                onchange={(e) => {
-                  if (!draft?.identity) return;
-                  draft.identity.enableProseTokens = (e.currentTarget as HTMLInputElement).checked;
+                class="input mono"
+                type="text"
+                value={draft.character.packPath ?? ""}
+                oninput={(e) => {
+                  if (!draft?.character) return;
+                  const val = (e.currentTarget as HTMLInputElement).value;
+                  draft.character.packPath = val === "" ? undefined : val;
                 }}
+                placeholder="assets/characters"
               />
-              <span>Enable prose tokens</span>
-              <span class="field-hint"><code>{"{{persona.name}}"}</code></span>
             </label>
-            <div class="field">
-              <span class="field-label">
-                Countries
-                <span class="field-hint">({draft.identity.countries?.length ? `${draft.identity.countries.length} selected` : "all"})</span>
-              </span>
-              <div class="country-grid">
-                {#each IDENTITY_COUNTRY_CODES as code}
+          </div>
+
+          <div class="grid-3">
+            <label class="field">
+              <span class="field-label">DiceBear Generator</span>
+              <select
+                class="select mono"
+                aria-label="MC DiceBear style"
+                value={draft.character.generator?.styleId ?? ""}
+                onchange={(e) => {
+                  if (!draft?.character) return;
+                  const val = (e.currentTarget as HTMLSelectElement).value;
+                  if (val === "") {
+                    draft.character.generator = undefined;
+                  } else {
+                    draft.character.generator = {
+                      kind: "dicebear",
+                      styleId: val as CharacterStyleId,
+                      seed: draft.character.generator?.seed ?? draft.slug,
+                    };
+                  }
+                }}
+              >
+                <option value="">None (static pack)</option>
+                {#each CHARACTER_STYLE_IDS as styleId}
+                  <option value={styleId}>{styleId}</option>
+                {/each}
+              </select>
+            </label>
+            {#if draft.character.generator}
+              <label class="field">
+                <span class="field-label">Generator Seed</span>
+                <input
+                  class="input mono"
+                  type="text"
+                  aria-label="MC DiceBear seed"
+                  bind:value={draft.character.generator.seed}
+                />
+              </label>
+              <label class="field">
+                <span class="field-label">Variants</span>
+                <input
+                  class="input tabular"
+                  type="number"
+                  min="1"
+                  max="16"
+                  step="1"
+                  aria-label="MC DiceBear variants"
+                  value={draft.character.generator.variants ?? 1}
+                  oninput={(e) => {
+                    if (!draft?.character?.generator) return;
+                    const n = Number((e.currentTarget as HTMLInputElement).value);
+                    draft.character.generator.variants = Number.isFinite(n)
+                      ? Math.max(1, Math.min(16, Math.trunc(n)))
+                      : 1;
+                  }}
+                />
+              </label>
+            {/if}
+          </div>
+
+          <CharacterRulesEditor
+            rules={draft.character.rules ?? []}
+            onChange={updateCharacterRules}
+            stats={draft.stats}
+            axes={draft.axes}
+            items={draft.items ?? []}
+            {characterPack}
+          />
+
+          <div class="sub-list">
+            <div class="sub-list-header">
+              <span class="field-label">Age Stages</span>
+              <button type="button" class="btn btn-sm" onclick={addAgeStage}>
+                <Icon name="plus" size={13} /> Add Stage
+              </button>
+            </div>
+            {#if !draft.character.ageStages || draft.character.ageStages.length === 0}
+              <p class="empty-note">No phase-based age stages.</p>
+            {:else}
+              <datalist id="mc-age-stage-options">
+                {#each CHARACTER_AGE_STAGES as s}
+                  <option value={s}></option>
+                {/each}
+              </datalist>
+              {#each draft.character.ageStages as st, i}
+                <div class="pair-row">
+                  <input
+                    class="input mono"
+                    type="text"
+                    list="mc-age-stage-options"
+                    aria-label="Age stage {i + 1}"
+                    bind:value={st.stage}
+                  />
+                  <input
+                    class="input tabular"
+                    type="number"
+                    min="1"
+                    step="1"
+                    aria-label="Age stage {i + 1} minPhase"
+                    bind:value={st.minPhase}
+                  />
                   <button
                     type="button"
-                    class="country-chip mono"
-                    class:selected={Boolean(draft.identity.countries?.includes(code))}
-                    onclick={() => toggleCountry(code)}
+                    class="btn btn-ghost btn-sm"
+                    aria-label="Remove age stage {i + 1}"
+                    onclick={() => removeAgeStage(i)}
                   >
-                    {code}
+                    <Icon name="trash" size={14} />
                   </button>
-                {/each}
-              </div>
-            </div>
-          {:else}
-            <p class="empty-note">Disabled. Enable to configure deterministic player identity pools.</p>
-          {/if}
-        </div>
-      </section>
-    </div>
+                </div>
+              {/each}
+            {/if}
+          </div>
 
-    <!-- 9. Procedural Cast & Relationships (Opt-In) -->
-    <section class="panel">
-      <div class="panel-header">
-        <h2>Procedural Cast &amp; Relationships (Opt-In)</h2>
+          <div class="audio-summary">
+            <span class="field-label">Mood Rules (v1)</span>
+            <span class="badge tabular">{draft.character.moodRules.length} mood</span>
+            <button type="button" class="btn btn-ghost btn-sm" onclick={() => switchMode("json")}>
+              Edit mood rules in JSON
+            </button>
+          </div>
+        {:else if activeCharProfileTab === "mc"}
+          <p class="empty-note">Disabled. Enable MC Reactive Character above, or click <strong>Add Profile</strong> to create a profile for pets or non-human Cast types.</p>
+        {:else if draft.characterProfiles?.[activeCharProfileTab]}
+          {@const profileId = activeCharProfileTab}
+          {@const profileCfg = draft.characterProfiles[profileId]}
+          {@const packMeta = characterPacks[profileId]}
+          {#if profileCfg}
+          <div class="ending-top">
+            <label class="field" style="flex: 0 0 150px;">
+              <span class="field-label">Profile ID</span>
+              <input
+                class="input mono"
+                type="text"
+                aria-label="Profile ID {profileId}"
+                value={profileId}
+                onchange={(e) =>
+                  renameCharacterProfile(profileId, (e.currentTarget as HTMLInputElement).value)}
+              />
+            </label>
+            <label class="field" style="flex: 0 0 130px;">
+              <span class="field-label">Default Mood</span>
+              <select
+                class="select mono"
+                aria-label="Profile {profileId} default mood"
+                value={profileCfg.defaultMood ?? "neutral"}
+                onchange={(e) => {
+                  profileCfg.defaultMood = (e.currentTarget as HTMLSelectElement)
+                    .value as CharacterMood;
+                }}
+              >
+                {#each CHARACTER_MOODS as mood}
+                  <option value={mood}>{mood}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="field" style="flex: 1; min-width: 140px;">
+              <span class="field-label">Pack Path (optional)</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder="assets/characters/{profileId}"
+                aria-label="Profile {profileId} pack path"
+                value={profileCfg.packPath ?? ""}
+                oninput={(e) => {
+                  const val = (e.currentTarget as HTMLInputElement).value;
+                  profileCfg.packPath = val === "" ? undefined : val;
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              style="align-self: flex-end;"
+              aria-label="Remove profile {profileId}"
+              onclick={() => removeCharacterProfile(profileId)}
+            >
+              <Icon name="trash" size={14} /> Remove
+            </button>
+          </div>
+
+          {#if packMeta && !packMeta.hasPack}
+            <div class="banner banner-warning" role="status">
+              <span>
+                Missing character pack: <code class="mono">{profileCfg.packPath || `assets/characters/${profileId}`}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found.
+              </span>
+            </div>
+          {/if}
+
+          <div class="grid-3">
+            <label class="field">
+              <span class="field-label">DiceBear Generator</span>
+              <select
+                class="select mono"
+                aria-label="Profile {profileId} DiceBear style"
+                value={profileCfg.generator?.styleId ?? ""}
+                onchange={(e) => {
+                  const val = (e.currentTarget as HTMLSelectElement).value;
+                  if (val === "") {
+                    profileCfg.generator = undefined;
+                  } else {
+                    profileCfg.generator = {
+                      kind: "dicebear",
+                      styleId: val as CharacterStyleId,
+                      seed: profileCfg.generator?.seed ?? `${draft?.slug ?? "world"}-${profileId}`,
+                    };
+                  }
+                }}
+              >
+                <option value="">None (static pack)</option>
+                {#each CHARACTER_STYLE_IDS as styleId}
+                  <option value={styleId}>{styleId}</option>
+                {/each}
+              </select>
+            </label>
+            {#if profileCfg.generator}
+              <label class="field">
+                <span class="field-label">Generator Seed</span>
+                <input
+                  class="input mono"
+                  type="text"
+                  aria-label="Profile {profileId} DiceBear seed"
+                  bind:value={profileCfg.generator.seed}
+                />
+              </label>
+              <label class="field">
+                <span class="field-label">Variants</span>
+                <input
+                  class="input tabular"
+                  type="number"
+                  min="1"
+                  max="16"
+                  step="1"
+                  aria-label="Profile {profileId} DiceBear variants"
+                  value={profileCfg.generator.variants ?? 1}
+                  oninput={(e) => {
+                    if (!profileCfg.generator) return;
+                    const n = Number((e.currentTarget as HTMLInputElement).value);
+                    profileCfg.generator.variants = Number.isFinite(n)
+                      ? Math.max(1, Math.min(16, Math.trunc(n)))
+                      : 1;
+                  }}
+                />
+              </label>
+            {/if}
+          </div>
+
+          <CharacterRulesEditor
+            rules={profileCfg.rules ?? []}
+            onChange={(next) => {
+              profileCfg.rules = next.length > 0 ? next : undefined;
+            }}
+            stats={draft.stats}
+            axes={draft.axes}
+            items={draft.items ?? []}
+            characterPack={packMeta?.pack}
+            titleLabel={`characterProfiles.${profileId}.rules[]`}
+          />
+
+          <div class="sub-list">
+            <div class="sub-list-header">
+              <span class="field-label">Age Stages (optional — 0, 2, or N stages)</span>
+              <button
+                type="button"
+                class="btn btn-sm"
+                onclick={() => addProfileAgeStage(profileId)}
+              >
+                <Icon name="plus" size={13} /> Add Stage
+              </button>
+            </div>
+            {#if !profileCfg.ageStages || profileCfg.ageStages.length === 0}
+              <p class="empty-note">No age stages (static / non-aging profile).</p>
+            {:else}
+              {#each profileCfg.ageStages as st, stIdx}
+                <div class="pair-row">
+                  <input
+                    class="input mono"
+                    type="text"
+                    placeholder="puppy / adult"
+                    aria-label="Profile {profileId} stage {stIdx + 1}"
+                    bind:value={st.stage}
+                  />
+                  <input
+                    class="input tabular"
+                    type="number"
+                    min="1"
+                    step="1"
+                    aria-label="Profile {profileId} stage {stIdx + 1} minPhase"
+                    bind:value={st.minPhase}
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    aria-label="Remove profile {profileId} stage {stIdx + 1}"
+                    onclick={() => removeProfileAgeStage(profileId, stIdx)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+              {/each}
+            {/if}
+          </div>
+          {/if}
+        {/if}
+
+        {#if previewUrls && (builtCharacterPack || Object.keys(builtCharacterPacks).length > 0)}
+          <CharacterRigPreview
+            world={draft}
+            pack={builtCharacterPack}
+            packs={builtCharacterPacks}
+            packBaseUrl="{previewUrls.previewUrl}__pack__"
+            cacheBust={previewHash}
+          />
+        {/if}
+      </div>
+    </CollapsibleSection>
+
+    <!-- 9. Identity Pool -->
+    <CollapsibleSection title="Identity Pool" bind:open={openSections.identityPool}>
+      {#snippet summary()}
+        {#if draft?.identity}
+          <span class="badge badge-success">On</span>
+          <span class="badge mono">{draft.identity.weighting ?? "population"}</span>
+          <span class="badge mono">
+            {draft.identity.countries?.length ? `${draft.identity.countries.length} countries` : "all countries"}
+          </span>
+        {:else}
+          <span class="badge">Off</span>
+        {/if}
+      {/snippet}
+      {#snippet actions()}
         <label class="toggle-row compact">
           <input
             type="checkbox"
-            checked={Boolean(draft.cast)}
+            checked={Boolean(draft?.identity)}
+            onchange={(e) => toggleIdentity((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>Enable</span>
+        </label>
+      {/snippet}
+      <div class="form-stack">
+        {#if draft.identity}
+          <label class="field" style="max-width: 260px;">
+            <span class="field-label">Weighting</span>
+            <select
+              class="select mono"
+              value={draft.identity.weighting ?? "population"}
+              onchange={(e) => {
+                if (!draft?.identity) return;
+                draft.identity.weighting = (e.currentTarget as HTMLSelectElement)
+                  .value as "population" | "uniform";
+              }}
+            >
+              <option value="population">population</option>
+              <option value="uniform">uniform</option>
+            </select>
+          </label>
+          <label class="toggle-row">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.identity.enableProseTokens)}
+              onchange={(e) => {
+                if (!draft?.identity) return;
+                draft.identity.enableProseTokens = (e.currentTarget as HTMLInputElement).checked;
+              }}
+            />
+            <span>Enable prose tokens</span>
+            <span class="field-hint"><code>{"{{persona.name}}"}</code></span>
+          </label>
+          <div class="field">
+            <span class="field-label">
+              Countries
+              <span class="field-hint">({draft.identity.countries?.length ? `${draft.identity.countries.length} selected` : "all"})</span>
+            </span>
+            <div class="country-grid">
+              {#each IDENTITY_COUNTRY_CODES as code}
+                <button
+                  type="button"
+                  class="country-chip mono"
+                  class:selected={Boolean(draft.identity.countries?.includes(code))}
+                  onclick={() => toggleCountry(code)}
+                >
+                  {code}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {:else}
+          <p class="empty-note">Disabled. Enable to configure deterministic player identity pools.</p>
+        {/if}
+      </div>
+    </CollapsibleSection>
+
+    <!-- 10. Procedural Cast & Relationships -->
+    <CollapsibleSection title="Procedural Cast & Relationships" bind:open={openSections.cast}>
+      {#snippet summary()}
+        {#if draft?.cast}
+          <span class="badge badge-success">On</span>
+          <span class="badge tabular">{draft.cast.templates.length} template{draft.cast.templates.length === 1 ? "" : "s"}</span>
+          <span class="badge tabular">{draft.cast.actions.length} action{draft.cast.actions.length === 1 ? "" : "s"}</span>
+        {:else}
+          <span class="badge">Off</span>
+        {/if}
+      {/snippet}
+      {#snippet actions()}
+        <label class="toggle-row compact">
+          <input
+            type="checkbox"
+            checked={Boolean(draft?.cast)}
             onchange={(e) => toggleCast((e.currentTarget as HTMLInputElement).checked)}
           />
           <span>Enable</span>
         </label>
-      </div>
-      <div class="panel-body form-stack">
+      {/snippet}
+      <div class="form-stack">
         {#if draft.cast}
           <div class="grid-3">
             <label class="field">
@@ -2420,7 +2569,7 @@ $effect(() => {
           <p class="empty-note">Disabled. Enable to add procedural family, friends, partners, pets, and active relationship actions (adds a 3rd Cast tab in the web shell).</p>
         {/if}
       </div>
-    </section>
+    </CollapsibleSection>
 
     <div class="cli-hint mono">
       <span>CLI:</span>
@@ -2434,8 +2583,8 @@ $effect(() => {
     padding: 20px 28px 48px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    max-width: 1180px;
+    gap: 12px;
+    max-width: 1080px;
     width: 100%;
   }
   .toolbar {
@@ -2472,11 +2621,42 @@ $effect(() => {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
   }
-  .grid-2-panels {
+  .split-columns {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+    gap: 24px;
     align-items: start;
+  }
+  .sub-section {
+    min-width: 0;
+  }
+  .sub-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .sub-section-header h3 {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ink-primary);
+  }
+  .mini-swatches {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 99px;
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+  }
+  .mini-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid rgba(24, 38, 46, 0.22);
+    display: inline-block;
   }
   .chip-row {
     display: flex;
@@ -2584,13 +2764,64 @@ $effect(() => {
   .ending-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
   .ending-card {
     padding: 12px;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
     background: var(--bg-recessed);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ending-card.compact-collapsed {
+    padding: 0;
+    gap: 0;
+  }
+  .ending-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    width: 100%;
+    padding: 9px 12px;
+    border: none;
+    background: transparent;
+    color: var(--ink-primary);
+    text-align: left;
+    cursor: pointer;
+    border-radius: var(--radius-md);
+  }
+  .ending-card:not(.compact-collapsed) .ending-toggle {
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 0;
+  }
+  .ending-toggle:hover .ending-summary-title {
+    color: var(--accent);
+  }
+  .ending-chevron {
+    display: inline-flex;
+    align-items: center;
+    color: var(--ink-muted);
+    transition: transform var(--dur-fast) var(--ease-out);
+  }
+  .ending-chevron.rotated {
+    transform: rotate(90deg);
+    color: var(--accent);
+  }
+  .ending-summary-title {
+    flex: 1;
+    min-width: 120px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ending-details {
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -2710,7 +2941,7 @@ $effect(() => {
   }
 
   @media (max-width: 960px) {
-    .grid-2-panels,
+    .split-columns,
     .grid-4 {
       grid-template-columns: 1fr;
     }
