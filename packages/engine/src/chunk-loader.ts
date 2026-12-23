@@ -154,6 +154,7 @@ export class ChunkLoader {
   private globalChunk: GlobalChunk | null = null;
   private identityPool: IdentityPool | null = null;
   private characterPack: AnyCharacterAssetManifest | null = null;
+  private characterPacks = new Map<string, AnyCharacterAssetManifest>();
   private currentLocale = "";
   private readonly storyletChunks = new Map<string, StoryletChunk>();
   private readonly localeChunks = new Map<string, Map<string, LocaleChunk>>();
@@ -282,6 +283,31 @@ export class ChunkLoader {
           })
       : Promise.resolve(null);
 
+    const characterPacksEntries = Object.entries(manifest.characterPacks ?? {});
+    const characterPacksPromise: Promise<Array<[string, AnyCharacterAssetManifest | null]>> =
+      Promise.all(
+        characterPacksEntries.map(async ([profileId, ref]) => {
+          try {
+            const raw = await this.fetchJsonWithRetry(this.buildUrl(ref.path));
+            return [profileId, assertCharacterAssetManifest(raw)] as [
+              string,
+              AnyCharacterAssetManifest | null,
+            ];
+          } catch (err) {
+            const globalConsole = (
+              globalThis as { console?: { error?: (...args: unknown[]) => void } }
+            ).console;
+            globalConsole?.error?.("[zerostory]", {
+              assetKind: "character-pack",
+              profileId,
+              path: ref.path,
+              err,
+            });
+            return [profileId, null] as [string, AnyCharacterAssetManifest | null];
+          }
+        }),
+      );
+
     const [
       rawGlobal,
       rawInitialChunk,
@@ -289,6 +315,7 @@ export class ChunkLoader {
       rawInitialLocale,
       loadedIdentityPool,
       loadedCharacterPack,
+      loadedCharacterPacks,
     ] = await Promise.all([
       this.fetchJsonWithRetry(this.buildUrl("chunks/global.json")),
       this.fetchJsonWithRetry(this.buildUrl(`chunks/${manifest.initialChunkId}.json`)),
@@ -298,6 +325,7 @@ export class ChunkLoader {
       ),
       identityPoolPromise,
       characterPackPromise,
+      characterPacksPromise,
     ]);
 
     const globalChunk = assertGlobalChunk(rawGlobal);
@@ -308,6 +336,10 @@ export class ChunkLoader {
     this.globalChunk = globalChunk;
     this.identityPool = loadedIdentityPool;
     this.characterPack = loadedCharacterPack;
+    this.characterPacks.clear();
+    for (const [profileId, pack] of loadedCharacterPacks) {
+      if (pack) this.characterPacks.set(profileId, pack);
+    }
     this.currentLocale = chosenLocale;
     this.storyletChunks.set(initialChunk.chunkId, initialChunk);
 
@@ -525,6 +557,17 @@ export class ChunkLoader {
 
   getCharacterPack(): AnyCharacterAssetManifest | null {
     return this.characterPack;
+  }
+
+  getCharacterPackByProfile(profileId?: string): AnyCharacterAssetManifest | null {
+    if (!profileId || profileId === "mc") {
+      return this.characterPack;
+    }
+    return this.characterPacks.get(profileId) ?? null;
+  }
+
+  getCharacterPacks(): ReadonlyMap<string, AnyCharacterAssetManifest> {
+    return this.characterPacks;
   }
 
   tryTranslate(

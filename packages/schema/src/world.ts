@@ -146,6 +146,7 @@ export const GlobalChunkSchema = z.object({
   globalStorylets: z.array(StoryletSchema),
   palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
   character: GlobalCharacterConfigSchema.optional(),
+  characterProfiles: z.record(EntityIdSchema, GlobalCharacterConfigSchema).optional(),
   items: z.array(ItemDefinitionSchema).optional(),
   cast: CastConfigSchema.optional(),
   maxItemActionsPerPhase: z.number().int().min(0).max(20).optional(),
@@ -218,6 +219,7 @@ export const WorldManifestSchema = z.object({
   chunks: z.record(z.string(), ChunkManifestEntrySchema),
   assets: z.record(z.string(), AssetManifestEntrySchema),
   characterPack: PathRefSchema.optional(),
+  characterPacks: z.record(EntityIdSchema, PathRefSchema).optional(),
   identityPool: PathRefSchema.optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifestSchema>;

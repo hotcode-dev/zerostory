@@ -536,7 +536,7 @@ export function loadWorldSource(
 
   // Bundle media assets
   const mediaRes: BundledAssetsResult = options.skipMedia
-    ? { assets: {}, files: new Map(), diagnostics: [] }
+    ? { assets: {}, files: new Map(), characterManifests: {}, diagnostics: [] }
     : bundleWorldAssets(worldDir, world, { strict: options.strict });
   diagnostics.push(...mediaRes.diagnostics);
   for (const [tag, entry] of Object.entries(mediaRes.assets)) {
@@ -581,6 +581,16 @@ export function loadWorldSource(
     ...(mediaRes.characterManifest
       ? { characterPack: { path: "assets/characters/pack.json" } }
       : {}),
+    ...(Object.keys(mediaRes.characterManifests).length > 0
+      ? {
+          characterPacks: Object.fromEntries(
+            Object.keys(mediaRes.characterManifests).map((profileId) => [
+              profileId,
+              { path: `assets/characters/${profileId}/pack.json` },
+            ]),
+          ),
+        }
+      : {}),
     ...(identityPool ? { identityPool: { path: "assets/identity-pool.json" } } : {}),
   };
 
@@ -609,6 +619,11 @@ export function loadWorldSource(
             initialAffinity: t.initialAffinity,
             namePoolId: t.namePoolId,
             traitCount: t.traitCount,
+            ...(t.characterProfileId ? { characterProfileId: t.characterProfileId } : {}),
+            ...(t.initialAgeOffset !== undefined ? { initialAgeOffset: t.initialAgeOffset } : {}),
+            ...(t.slotOverrides && Object.keys(t.slotOverrides).length > 0
+              ? { slotOverrides: t.slotOverrides }
+              : {}),
           })),
           actions: world.cast.actions.map((a) => ({
             id: a.id,
@@ -676,6 +691,21 @@ export function loadWorldSource(
           },
         }
       : {}),
+    ...(world.characterProfiles && Object.keys(world.characterProfiles).length > 0
+      ? {
+          characterProfiles: Object.fromEntries(
+            Object.entries(world.characterProfiles).map(([profileId, cfg]) => [
+              profileId,
+              {
+                moodRules: cfg.moodRules,
+                ...(cfg.ageStages ? { ageStages: cfg.ageStages } : {}),
+                defaultMood: cfg.defaultMood,
+                ...(cfg.rules ? { rules: cfg.rules } : {}),
+              },
+            ]),
+          ),
+        }
+      : {}),
     ...(world.items
       ? {
           items: world.items.map((it) => ({
@@ -717,7 +747,17 @@ export function loadWorldSource(
   return {
     worldDir,
     world,
-    bundle: { manifest, globalChunk, chunks, locales, identityPool },
+    bundle: {
+      manifest,
+      globalChunk,
+      chunks,
+      locales,
+      identityPool,
+      ...(mediaRes.characterManifest ? { characterPack: mediaRes.characterManifest } : {}),
+      ...(Object.keys(mediaRes.characterManifests).length > 0
+        ? { characterPacks: mediaRes.characterManifests }
+        : {}),
+    },
     worldHash,
     assetFiles: mediaRes.files,
     provenance,

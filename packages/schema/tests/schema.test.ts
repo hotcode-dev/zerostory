@@ -867,4 +867,117 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
       }).success,
     ).toBe(false);
   });
+
+  test("validates characterProfiles, flexible ageStages, npc_status predicate, and NpcTemplate character overrides", () => {
+    expect(
+      PredicateSchema.safeParse({
+        op: "npc_status",
+        target: "$self",
+        status: "deceased",
+      }).success,
+    ).toBe(true);
+
+    const validWorld = WorldSourceConfigSchema.safeParse({
+      sourceSchemaVersion: 2,
+      slug: "cast-rig-test",
+      defaultLocale: "en",
+      locales: ["en"],
+      title: "Cast Rig Test",
+      chunkStrategy: "single",
+      ticksPerPhase: 3,
+      maxPhase: 10,
+      chunks: [{ id: "main" }],
+      stats: [{ id: "hp", label: "HP", initial: 100, min: 0, max: 100 }],
+      endings: [
+        {
+          id: "end_ok",
+          title: "Done",
+          epilogue: "Done.",
+          category: "rescue",
+          condition: { op: "cmp_phase", cmp: "gte", value: 10 },
+          priority: 1,
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_ok",
+      character: {
+        defaultMood: "neutral",
+        moodRules: [],
+        ageStages: [
+          { stage: "child", minPhase: 1 },
+          { stage: "adult", minPhase: 5 },
+        ],
+      },
+      characterProfiles: {
+        pet_dog: {
+          defaultMood: "happy",
+          moodRules: [],
+          ageStages: [
+            { stage: "puppy", minPhase: 1 },
+            { stage: "adult", minPhase: 3 },
+          ],
+          rules: [
+            {
+              slot: "collar",
+              priority: 10,
+              part: "gold_collar",
+              condition: { op: "npc_affinity", target: "$self", cmp: "gte", value: 70 },
+            },
+          ],
+        },
+      },
+      cast: {
+        namePools: { names: { en: ["Alex", "Rex"] } },
+        templates: [
+          {
+            id: "parent",
+            category: "family",
+            role: "Parent",
+            namePoolId: "names",
+            characterProfileId: "mc",
+            initialAgeOffset: 25,
+            slotOverrides: { outfit: "coat" },
+          },
+          {
+            id: "dog",
+            category: "pet",
+            role: "Companion",
+            namePoolId: "names",
+            characterProfileId: "pet_dog",
+          },
+        ],
+      },
+    });
+    expect(validWorld.success).toBe(true);
+
+    // Reserved "mc" key in characterProfiles must be rejected
+    const reservedMc = WorldSourceConfigSchema.safeParse({
+      sourceSchemaVersion: 2,
+      slug: "cast-rig-reserved",
+      defaultLocale: "en",
+      locales: ["en"],
+      title: "Reserved",
+      chunkStrategy: "single",
+      ticksPerPhase: 3,
+      maxPhase: 10,
+      chunks: [{ id: "main" }],
+      stats: [{ id: "hp", label: "HP", initial: 100, min: 0, max: 100 }],
+      endings: [
+        {
+          id: "end_ok",
+          title: "Done",
+          epilogue: "Done.",
+          category: "rescue",
+          condition: { op: "cmp_phase", cmp: "gte", value: 10 },
+          priority: 1,
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_ok",
+      characterProfiles: {
+        mc: { defaultMood: "neutral", moodRules: [] },
+      },
+    });
+    expect(reservedMc.success).toBe(false);
+  });
 });

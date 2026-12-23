@@ -12,11 +12,15 @@ import {
 
 export { NpcCategorySchema, type NpcCategory, NpcStatusSchema, type NpcStatus };
 
+export const NpcNamePoolIdSchema = z.union([EntityIdSchema, z.literal("$identity")]);
+export type NpcNamePoolId = z.infer<typeof NpcNamePoolIdSchema>;
+
 export const NpcRecordSchema = z.object({
   id: z.string().min(1),
   templateId: EntityIdSchema,
   category: NpcCategorySchema,
   nameIndex: z.number().int().nonnegative(),
+  countryIndex: z.number().int().nonnegative().optional(),
   traitIndices: z.array(z.number().int().nonnegative()),
   status: NpcStatusSchema,
   affinity: z.number().finite().min(0).max(100),
@@ -31,8 +35,11 @@ export const NpcTemplateSchema = z.object({
   roleKey: z.string().min(1),
   initialCount: z.number().int().min(0).max(6).default(0),
   initialAffinity: z.number().finite().min(0).max(100).default(50),
-  namePoolId: EntityIdSchema,
+  namePoolId: NpcNamePoolIdSchema,
   traitCount: z.number().int().min(0).max(3).default(1),
+  characterProfileId: EntityIdSchema.optional(),
+  initialAgeOffset: z.number().int().min(0).max(1000).optional(),
+  slotOverrides: z.record(EntityIdSchema, EntityIdSchema).optional(),
 });
 export type NpcTemplate = z.infer<typeof NpcTemplateSchema>;
 
@@ -42,8 +49,11 @@ export const SourceNpcTemplateSchema = z.object({
   role: z.string().min(1),
   initialCount: z.number().int().min(0).max(6).default(0),
   initialAffinity: z.number().finite().min(0).max(100).default(50),
-  namePoolId: EntityIdSchema,
+  namePoolId: NpcNamePoolIdSchema,
   traitCount: z.number().int().min(0).max(3).default(1),
+  characterProfileId: EntityIdSchema.optional(),
+  initialAgeOffset: z.number().int().min(0).max(1000).optional(),
+  slotOverrides: z.record(EntityIdSchema, EntityIdSchema).optional(),
 });
 export type SourceNpcTemplate = z.infer<typeof SourceNpcTemplateSchema>;
 

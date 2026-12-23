@@ -2,9 +2,11 @@
   "sourceSchemaVersion": 2,
   "slug": "lighthouse-test",
   "defaultLocale": "en",
-  "locales": ["en", "th"],
+  "locales": [
+    "en",
+    "th"
+  ],
   "title": "2-Night Storm Lighthouse",
-  "authorNotes": "Deterministic reference world: keep the beacon lit across a two-night cyclone until dawn breaks.",
   "allowFreeText": false,
   "uiLabels": {
     "ui.phase_label": "Night",
@@ -47,16 +49,58 @@
   "ticksPerPhase": 3,
   "maxPhase": 2,
   "chunks": [
-    { "id": "chunk_day1", "prefetchNext": ["chunk_day2"] },
-    { "id": "chunk_day2", "prefetchNext": false }
+    {
+      "id": "chunk_day1",
+      "prefetchNext": [
+        "chunk_day2"
+      ]
+    },
+    {
+      "id": "chunk_day2",
+      "prefetchNext": false
+    }
   ],
   "stats": [
-    { "id": "lantern", "label": "Lantern", "initial": 70, "min": 0, "max": 100 },
-    { "id": "sanity", "label": "Sanity", "initial": 75, "min": 0, "max": 100 },
-    { "id": "money", "label": "Stipend", "initial": 150, "min": 0 }
+    {
+      "id": "lantern",
+      "label": "Lantern",
+      "initial": 70,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "id": "sanity",
+      "label": "Sanity",
+      "initial": 75,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "id": "money",
+      "label": "Stipend",
+      "initial": 150,
+      "min": 0
+    }
   ],
-  "axes": [{ "id": "resolve", "label": "Resolve", "initial": 0, "min": -10, "max": 10 }],
-  "maxItemActionsPerPhase": 3,
+  "axes": [
+    {
+      "id": "resolve",
+      "label": "Resolve",
+      "initial": 0,
+      "min": -10,
+      "max": 10
+    }
+  ],
+  "milestones": [
+    {
+      "id": "first_watch",
+      "label": "Held the First Watch"
+    },
+    {
+      "id": "storm_held",
+      "label": "Braced the Eye Wall"
+    }
+  ],
   "items": [
     {
       "id": "thermos_tea",
@@ -64,8 +108,17 @@
       "description": "Hot spiced tea that steadies frayed nerves.",
       "kind": "consumable",
       "maxStack": 5,
-      "price": { "stat": "money", "amount": 30 },
-      "useEffects": [{ "op": "stat_delta", "stat": "sanity", "delta": 8 }]
+      "price": {
+        "stat": "money",
+        "amount": 30
+      },
+      "useEffects": [
+        {
+          "op": "stat_delta",
+          "stat": "sanity",
+          "delta": 8
+        }
+      ]
     },
     {
       "id": "spiced_biscuits",
@@ -73,7 +126,10 @@
       "description": "A tin of ginger biscuits welcome on any watch.",
       "kind": "gift",
       "maxStack": 5,
-      "price": { "stat": "money", "amount": 25 },
+      "price": {
+        "stat": "money",
+        "amount": 25
+      },
       "giftAffinityDelta": 15
     },
     {
@@ -81,9 +137,18 @@
       "label": "Brass Spyglass",
       "description": "A salt-scarred telescope for scanning the reef.",
       "kind": "keepsake",
-      "price": { "stat": "money", "amount": 80 },
+      "price": {
+        "stat": "money",
+        "amount": 80
+      },
       "shopLimitPerRun": 1,
-      "onAcquire": [{ "op": "stat_delta", "stat": "sanity", "delta": 5 }]
+      "onAcquire": [
+        {
+          "op": "stat_delta",
+          "stat": "sanity",
+          "delta": 5
+        }
+      ]
     }
   ],
   "cast": {
@@ -91,17 +156,39 @@
     "maxSocialActionsPerPhase": 2,
     "namePools": {
       "keepers": {
-        "en": ["Clara", "Owen", "Nora"],
-        "th": ["คลาร่า", "โอเว่น", "นอร่า"]
+        "en": [
+          "Clara",
+          "Owen",
+          "Nora"
+        ],
+        "th": [
+          "คลาร่า",
+          "โอเว่น",
+          "นอร่า"
+        ]
       },
       "hounds": {
-        "en": ["Barnacle", "Scout"],
-        "th": ["บาร์นาเคิล", "สเกาต์"]
+        "en": [
+          "Barnacle",
+          "Scout"
+        ],
+        "th": [
+          "บาร์นาเคิล",
+          "สเกาต์"
+        ]
       }
     },
     "traitPool": {
-      "en": ["Steady", "Sharp-Eyed", "Warmhearted"],
-      "th": ["สุขุม", "สายตาคม", "อบอุ่น"]
+      "en": [
+        "Steady",
+        "Sharp-Eyed",
+        "Warmhearted"
+      ],
+      "th": [
+        "สุขุม",
+        "สายตาคม",
+        "อบอุ่น"
+      ]
     },
     "templates": [
       {
@@ -111,7 +198,8 @@
         "initialCount": 1,
         "initialAffinity": 65,
         "namePoolId": "keepers",
-        "traitCount": 1
+        "traitCount": 1,
+        "characterProfileId": "mc"
       },
       {
         "id": "harbor_mate",
@@ -120,7 +208,8 @@
         "initialCount": 1,
         "initialAffinity": 55,
         "namePoolId": "keepers",
-        "traitCount": 1
+        "traitCount": 1,
+        "characterProfileId": "mc"
       },
       {
         "id": "watch_dog",
@@ -137,72 +226,118 @@
         "id": "radio_check",
         "label": "Radio Check-In",
         "outcomeText": "{{npc.name}} answers through the storm static, lifting your spirits.",
-        "categories": ["family", "friend"],
+        "categories": [
+          "family",
+          "friend"
+        ],
         "cooldownPhases": 1,
         "affinityDelta": 10,
-        "effects": [{ "op": "stat_delta", "stat": "sanity", "delta": 3 }]
+        "effects": [
+          {
+            "op": "stat_delta",
+            "stat": "sanity",
+            "delta": 3
+          }
+        ]
       },
       {
         "id": "pat_hound",
         "label": "Share Warmth",
         "outcomeText": "{{npc.name}} leans against your boots beside the stove.",
-        "categories": ["pet"],
+        "categories": [
+          "pet"
+        ],
         "cooldownPhases": 1,
         "affinityDelta": 12,
-        "effects": [{ "op": "stat_delta", "stat": "sanity", "delta": 4 }]
+        "effects": [
+          {
+            "op": "stat_delta",
+            "stat": "sanity",
+            "delta": 4
+          }
+        ]
       }
     ]
   },
-  "milestones": [
-    { "id": "first_watch", "label": "Held the First Watch" },
-    { "id": "storm_held", "label": "Braced the Eye Wall" }
-  ],
+  "maxItemActionsPerPhase": 3,
   "endings": [
     {
       "id": "ending_beacon_lit",
       "title": "Beacon Against the Dawn",
       "epilogue": "As the cyclone breaks, your steady beam guides the Coast Guard cutter clear of the reef. Keeper {{persona.name}} from {{persona.city}} signs the dawn log.",
       "category": "rescue",
-      "priority": 1,
-      "bgTag": "lantern_room",
-      "audioTag": "beacon_victory",
-      "archetypeId": "steady_keeper",
       "condition": {
         "op": "and",
         "predicates": [
-          { "op": "cmp_phase", "cmp": "gte", "value": 3 },
-          { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 55 },
-          { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "gte", "value": 40 }
+          {
+            "op": "cmp_phase",
+            "cmp": "gte",
+            "value": 3
+          },
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "lantern",
+            "cmp": "gte",
+            "value": 55
+          },
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "sanity",
+            "cmp": "gte",
+            "value": 40
+          }
         ]
-      }
+      },
+      "priority": 1,
+      "bgTag": "lantern_room",
+      "audioTag": "beacon_victory",
+      "archetypeId": "steady_keeper"
     },
     {
       "id": "ending_dark_watch",
       "title": "Blackout in the Squall",
       "epilogue": "The lens goes cold and the horn falls silent. Somewhere past the white foam, {{persona.name}} listens to the breaker roar in total dark.",
       "category": "death",
-      "priority": 2,
-      "bgTag": "rocky_base",
-      "audioTag": "blackout_loss",
-      "archetypeId": "watchman",
       "condition": {
         "op": "or",
         "predicates": [
-          { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 20 },
-          { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 20 }
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "lantern",
+            "cmp": "lte",
+            "value": 20
+          },
+          {
+            "op": "cmp",
+            "target": "stat",
+            "id": "sanity",
+            "cmp": "lte",
+            "value": 20
+          }
         ]
-      }
+      },
+      "priority": 2,
+      "bgTag": "rocky_base",
+      "audioTag": "blackout_loss",
+      "archetypeId": "watchman"
     },
     {
       "id": "ending_lost_at_sea",
       "title": "Lost in the Sea Mist",
       "epilogue": "Morning arrives gray and dim. The glass stayed intact, yet the beam drifted too faint to reach the channel before {{persona.name}} ran out of oil.",
       "category": "death",
+      "condition": {
+        "op": "cmp_phase",
+        "cmp": "gte",
+        "value": 3
+      },
       "priority": 10,
       "bgTag": "rocky_base",
       "audioTag": "blackout_loss",
-      "archetypeId": "watchman",
-      "condition": { "op": "cmp_phase", "cmp": "gte", "value": 3 }
+      "archetypeId": "watchman"
     }
   ],
   "fallbackEndingId": "ending_lost_at_sea",
@@ -211,7 +346,13 @@
       "id": "steady_keeper",
       "title": "Steady Keeper",
       "priority": 1,
-      "condition": { "op": "cmp", "target": "axis", "id": "resolve", "cmp": "gte", "value": 2 }
+      "condition": {
+        "op": "cmp",
+        "target": "axis",
+        "id": "resolve",
+        "cmp": "gte",
+        "value": 2
+      }
     },
     {
       "id": "watchman",
@@ -219,10 +360,27 @@
       "priority": 10
     }
   ],
-  "palette": ["#0B132B", "#1C2541", "#3A506B", "#5BC0BE", "#F4A261", "#E76F51"],
+  "palette": [
+    "#0B132B",
+    "#1C2541",
+    "#3A506B",
+    "#5BC0BE",
+    "#F4A261",
+    "#E76F51"
+  ],
   "media": {
-    "sceneAspect": { "width": 1, "height": 1, "tolerance": 0.05 },
-    "pixelated": false
+    "sceneAspect": {
+      "width": 1,
+      "height": 1,
+      "tolerance": 0.05
+    },
+    "pixelated": false,
+    "maxSvgBytes": 32768,
+    "maxSvgElements": 300,
+    "maxRasterBytes": 524288,
+    "maxImageDimension": 4096,
+    "maxImagePixels": 16777216,
+    "maxAudioBytes": 5242880
   },
   "audio": {
     "generator": {
@@ -230,101 +388,209 @@
       "seed": "lighthouse-mock-audio",
       "sampleRate": 22050,
       "tracks": [
-        { "tag": "storm_ambient", "preset": "storm", "durationSec": 2.4, "loop": true },
-        { "tag": "lantern_hum", "preset": "hum", "durationSec": 2.0, "loop": true },
-        { "tag": "choice_click", "preset": "click", "loop": false },
-        { "tag": "beacon_victory", "preset": "victory", "loop": false },
-        { "tag": "blackout_loss", "preset": "failure", "loop": false }
+        {
+          "tag": "storm_ambient",
+          "preset": "storm",
+          "durationSec": 2.4,
+          "loop": true
+        },
+        {
+          "tag": "lantern_hum",
+          "preset": "hum",
+          "durationSec": 2,
+          "loop": true
+        },
+        {
+          "tag": "choice_click",
+          "preset": "click",
+          "loop": false
+        },
+        {
+          "tag": "beacon_victory",
+          "preset": "victory",
+          "loop": false
+        },
+        {
+          "tag": "blackout_loss",
+          "preset": "failure",
+          "loop": false
+        }
       ]
     }
   },
   "qa": {
-    "winRateBand": [0.15, 0.85],
+    "winRateBand": [
+      0.15,
+      0.85
+    ],
     "maxEndingShare": 0.85,
     "i18nProfile": "generic",
     "dedupThreshold": 0.78
   },
   "character": {
-    "packPath": "assets/characters",
-    "defaultMood": "neutral",
     "moodRules": [
       {
         "mood": "distressed",
         "priority": 10,
-        "condition": { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 25 }
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "sanity",
+          "cmp": "lte",
+          "value": 25
+        }
       },
       {
         "mood": "stressed",
         "priority": 5,
-        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 45 }
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "lantern",
+          "cmp": "lte",
+          "value": 45
+        }
       },
       {
         "mood": "happy",
         "priority": 2,
-        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 75 }
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "lantern",
+          "cmp": "gte",
+          "value": 75
+        }
       }
     ],
-    "ageStages": [{ "stage": "adult", "minPhase": 1 }],
+    "ageStages": [
+      {
+        "stage": "adult",
+        "minPhase": 1
+      }
+    ],
+    "defaultMood": "neutral",
+    "packPath": "assets/characters",
     "rules": [
       {
         "slot": "lantern",
-        "part": "bright_lantern",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "lantern",
+          "cmp": "gte",
+          "value": 50
+        },
         "priority": 10,
-        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 50 }
+        "part": "bright_lantern"
       },
       {
         "slot": "lantern",
-        "part": "dim_lantern",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "lantern",
+          "cmp": "lte",
+          "value": 45
+        },
         "priority": 20,
-        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 45 }
+        "part": "dim_lantern"
       },
       {
         "slot": "lantern",
-        "hide": true,
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "lantern",
+          "cmp": "lte",
+          "value": 20
+        },
         "priority": 30,
-        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 20 }
+        "hide": true
       },
       {
         "slot": "eyes",
-        "variant": "happy",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "lantern",
+          "cmp": "gte",
+          "value": 75
+        },
         "priority": 10,
-        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "gte", "value": 75 }
+        "variant": "happy"
       },
       {
         "slot": "eyes",
-        "variant": "stressed",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "lantern",
+          "cmp": "lte",
+          "value": 45
+        },
         "priority": 20,
-        "condition": { "op": "cmp", "target": "stat", "id": "lantern", "cmp": "lte", "value": 45 }
+        "variant": "stressed"
       },
       {
         "slot": "eyes",
-        "variant": "distressed",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "sanity",
+          "cmp": "lte",
+          "value": 35
+        },
         "priority": 30,
-        "condition": { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 35 }
+        "variant": "distressed"
       },
       {
         "slot": "status_fx",
-        "part": "rain_spray",
+        "condition": {
+          "op": "cmp_phase",
+          "cmp": "gte",
+          "value": 2
+        },
         "priority": 10,
-        "condition": { "op": "cmp_phase", "cmp": "gte", "value": 2 }
+        "part": "rain_spray"
       },
       {
         "slot": "status_fx",
-        "part": "resolve_aura",
+        "condition": {
+          "op": "cmp",
+          "target": "axis",
+          "id": "resolve",
+          "cmp": "gte",
+          "value": 1
+        },
         "priority": 15,
-        "condition": { "op": "cmp", "target": "axis", "id": "resolve", "cmp": "gte", "value": 1 }
+        "part": "resolve_aura"
       },
       {
         "slot": "status_fx",
-        "part": "stress_lines",
+        "condition": {
+          "op": "cmp",
+          "target": "stat",
+          "id": "sanity",
+          "cmp": "lte",
+          "value": 55
+        },
         "priority": 20,
-        "condition": { "op": "cmp", "target": "stat", "id": "sanity", "cmp": "lte", "value": 55 }
+        "part": "stress_lines"
       }
     ]
   },
   "identity": {
     "weighting": "population",
-    "countries": ["TH", "JP", "GB", "US", "NL", "SE"],
+    "countries": [
+      "TH",
+      "JP",
+      "GB",
+      "US",
+      "NL",
+      "SE"
+    ],
     "enableProseTokens": true
-  }
+  },
+  "authorNotes": "Deterministic reference world: keep the beacon lit across a two-night cyclone until dawn breaks."
 }

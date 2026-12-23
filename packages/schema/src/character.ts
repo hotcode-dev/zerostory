@@ -22,10 +22,10 @@ export const CharacterMoodSchema = z.enum([
 ]);
 export type CharacterMood = z.infer<typeof CharacterMoodSchema>;
 
-export const CharacterAgeStageSchema = z.enum(["child", "young", "adult", "elder"]);
+export const CharacterAgeStageSchema = RigEntityIdSchema;
 export type CharacterAgeStage = z.infer<typeof CharacterAgeStageSchema>;
 
-export const CharacterStyleIdSchema = z.enum(["open-peeps", "notionists"]);
+export const CharacterStyleIdSchema = z.enum(["open-peeps", "notionists", "dogs"]);
 export type CharacterStyleId = z.infer<typeof CharacterStyleIdSchema>;
 
 export const CharacterFormatSchema = z.enum(["svg", "webp", "png", "jpeg"]);

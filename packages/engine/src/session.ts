@@ -106,6 +106,10 @@ export interface NpcView {
   affinity: number;
   actions: NpcActionView[];
   canGift: boolean;
+  characterProfileId?: string;
+  characterState?: CharacterResolvedState;
+  characterLayers?: ResolvedCharacterLayer[];
+  characterCanvas?: { width: number; height: number };
 }
 
 export interface ActionView {
@@ -193,6 +197,7 @@ export interface SessionView {
   inventoryItems: InventoryItemView[];
   shopItems: ShopItemView[];
   cast?: NpcView[];
+  activeNpc?: NpcView;
   remainingSocialActions: number;
   remainingItemActions: number;
   milestones: string[];
@@ -438,7 +443,7 @@ export class GameSession {
     const persona = identityPool
       ? rollPersonaIndices(runSeed, identityPool, manifest.defaultLocale)
       : undefined;
-    const fresh = createInitialState(globalChunk, manifest, runSeed, persona);
+    const fresh = createInitialState(globalChunk, manifest, runSeed, persona, identityPool);
     const hydratedIds = await this.loader.ensureChunksForState(fresh);
     let state: GameState = { ...fresh, loadedChunkIds: hydratedIds };
     this.lastOutcomeTextKey = null;
@@ -492,6 +497,8 @@ export class GameSession {
       routeResult.timeCost,
       globalChunk,
       this.currentStorylet.id,
+      this.loader.getIdentityPool(),
+      this.loader.getManifest().defaultLocale,
     );
     this.lastOutcomeTextKey = routeResult.outcomeTextKey;
     this.turnDelta = projectTurnDelta(diffLog);
@@ -605,7 +612,11 @@ export class GameSession {
     if (!npcId || !globalChunk.cast || !state.cast) return undefined;
     const npc = state.cast[npcId];
     if (!npc) return undefined;
-    return resolveNpcContext(npc, globalChunk.cast, (k) => this.loader.translate(k));
+    return resolveNpcContext(npc, globalChunk.cast, (k) => this.loader.translate(k), {
+      pool: this.loader.getIdentityPool(),
+      locale: this.loader.getLocale(),
+      defaultLocale: this.loader.getManifest().defaultLocale,
+    });
   }
 
   getResultCardPayload(): ResultCardPayload | null {
@@ -771,9 +782,18 @@ export class GameSession {
       .filter((item) => item.kind === "gift" && (state.inventory[item.id] ?? 0) >= 1)
       .map((item) => item.id);
 
+    const identityCtx = {
+      pool: this.loader.getIdentityPool(),
+      locale: this.loader.getLocale(),
+      defaultLocale: this.loader.getManifest().defaultLocale,
+    };
+
     return npcs.map((npc) => {
-      const { name, role, traits } = resolveNpcStrings(npc, castConfig, (k) =>
-        this.loader.translate(k),
+      const { name, role, traits } = resolveNpcStrings(
+        npc,
+        castConfig,
+        (k) => this.loader.translate(k),
+        identityCtx,
       );
       const actions: NpcActionView[] = castConfig.actions
         .filter((a) => a.categories.includes(npc.category))
@@ -810,6 +830,25 @@ export class GameSession {
             ).ok,
         );
 
+      const template = castConfig.templates.find((t) => t.id === npc.templateId);
+      const profileId = template?.characterProfileId;
+      const profileConfig =
+        profileId === "mc"
+          ? globalChunk.character
+          : profileId
+            ? globalChunk.characterProfiles?.[profileId]
+            : undefined;
+      const profilePack = profileId ? this.loader.getCharacterPackByProfile(profileId) : null;
+      const characterState = profileConfig
+        ? resolveCharacterState(state, profileConfig, { npc, template })
+        : undefined;
+      const characterLayers =
+        profileConfig && profilePack
+          ? resolveCharacterRig(state, profileConfig, profilePack, { npc, template })
+          : undefined;
+      const characterCanvas =
+        profilePack && profilePack.schemaVersion === 2 ? profilePack.canvas : undefined;
+
       return {
         id: npc.id,
         templateId: npc.templateId,
@@ -821,6 +860,10 @@ export class GameSession {
         affinity: npc.affinity,
         actions,
         canGift,
+        ...(profileId ? { characterProfileId: profileId } : {}),
+        ...(characterState ? { characterState } : {}),
+        ...(characterLayers && characterLayers.length > 0 ? { characterLayers } : {}),
+        ...(characterCanvas ? { characterCanvas } : {}),
       };
     });
   }
@@ -928,6 +971,9 @@ export class GameSession {
         ? resolveCharacterRig(state, globalChunk.character, charPack, this.currentEnding?.category)
         : undefined;
 
+    const activeNpcView =
+      state.activeNpcId && cast ? cast.find((n) => n.id === state.activeNpcId) : undefined;
+
     return {
       state,
       hydrationStatus: this.hydrationStatus,
@@ -947,6 +993,7 @@ export class GameSession {
       inventoryItems,
       shopItems,
       ...(cast !== undefined ? { cast } : {}),
+      ...(activeNpcView !== undefined ? { activeNpc: activeNpcView } : {}),
       remainingSocialActions: budgets.remainingSocial,
       remainingItemActions: budgets.remainingItem,
       milestones,

@@ -5,6 +5,8 @@ import type {
   AnyCharacterAssetManifest,
   GameState,
   GlobalCharacterConfig,
+  NpcRecord,
+  NpcStatus,
   Predicate,
   WorldSourceConfig,
 } from "@zerostory/schema";
@@ -12,17 +14,46 @@ import type {
 const {
   world,
   pack,
+  packs = {},
   packBaseUrl,
   cacheBust = "",
 }: {
   world: WorldSourceConfig;
-  pack: AnyCharacterAssetManifest;
+  pack?: AnyCharacterAssetManifest | null;
+  packs?: Record<string, AnyCharacterAssetManifest>;
   packBaseUrl: string;
   cacheBust?: string | number;
 } = $props();
 
+const allPacks = $derived.by(() => {
+  const map: Record<string, AnyCharacterAssetManifest> = {};
+  if (pack) map.mc = pack;
+  for (const [id, p] of Object.entries(packs)) {
+    map[id] = p;
+  }
+  return map;
+});
+
+const profileIds = $derived(Object.keys(allPacks));
+let selectedProfileId = $state("mc");
+
+$effect(() => {
+  if (profileIds.length > 0 && !profileIds.includes(selectedProfileId)) {
+    selectedProfileId = profileIds[0] ?? "mc";
+  }
+});
+
+const activePack = $derived(allPacks[selectedProfileId] ?? pack ?? null);
+const activeProfileConfig = $derived(
+  selectedProfileId === "mc" ? world.character : world.characterProfiles?.[selectedProfileId],
+);
+
 let seed = $state(1);
 let phase = $state(1);
+let npcPreviewMode = $state(false);
+let npcAffinity = $state(70);
+let npcStatus = $state<NpcStatus>("alive");
+let npcAgeOffset = $state(0);
 let stats = $state<Record<string, number>>({});
 let axes = $state<Record<string, number>>({});
 let activeFlags = $state<Record<string, boolean>>({});
@@ -31,6 +62,8 @@ let newFlag = $state("");
 let activeItems = $state<Record<string, boolean>>({});
 let showGrid = $state(false);
 let failedPaths = $state<Record<string, boolean>>({});
+
+const isNpcContext = $derived(selectedProfileId !== "mc" || npcPreviewMode);
 
 function initFromWorld(w: WorldSourceConfig): void {
   const nextStats: Record<string, number> = {};
@@ -42,6 +75,9 @@ function initFromWorld(w: WorldSourceConfig): void {
   axes = nextAxes;
 
   phase = 1;
+  npcAffinity = 70;
+  npcStatus = "alive";
+  npcAgeOffset = 0;
   activeFlags = {};
   activeItems = {};
   failedPaths = {};
@@ -70,10 +106,10 @@ function collectPredicateTokens(pred: Predicate, flags: Set<string>, items: Set<
 const discoveredTokens = $derived.by(() => {
   const flags = new Set<string>();
   const items = new Set<string>();
-  for (const rule of world.character?.rules ?? []) {
+  for (const rule of activeProfileConfig?.rules ?? []) {
     collectPredicateTokens(rule.condition, flags, items);
   }
-  for (const rule of world.character?.moodRules ?? []) {
+  for (const rule of activeProfileConfig?.moodRules ?? []) {
     collectPredicateTokens(rule.condition, flags, items);
   }
   return { flags: [...flags].sort(), items: [...items].sort() };
@@ -93,13 +129,26 @@ const allItems = $derived.by(() => {
   return [...map.entries()].map(([id, label]) => ({ id, label }));
 });
 
-const canvasSize = $derived(pack.schemaVersion === 2 ? pack.canvas : { width: 168, height: 168 });
+const canvasSize = $derived(
+  activePack?.schemaVersion === 2 ? activePack.canvas : { width: 168, height: 168 },
+);
 
 const globalCharConfig = $derived<GlobalCharacterConfig>({
-  defaultMood: world.character?.defaultMood ?? "neutral",
-  moodRules: world.character?.moodRules ?? [],
-  ...(world.character?.ageStages ? { ageStages: world.character.ageStages } : {}),
-  ...(world.character?.rules ? { rules: world.character.rules } : {}),
+  defaultMood: activeProfileConfig?.defaultMood ?? "neutral",
+  moodRules: activeProfileConfig?.moodRules ?? [],
+  ...(activeProfileConfig?.ageStages ? { ageStages: activeProfileConfig.ageStages } : {}),
+  ...(activeProfileConfig?.rules ? { rules: activeProfileConfig.rules } : {}),
+});
+
+const simNpc = $derived<NpcRecord>({
+  id: "npc_preview",
+  templateId: selectedProfileId,
+  category: selectedProfileId === "mc" ? "friend" : "pet",
+  nameIndex: 0,
+  traitIndices: [],
+  status: npcStatus,
+  affinity: npcAffinity,
+  joinedPhase: 1,
 });
 
 const simState = $derived.by<GameState>(() => {
@@ -134,10 +183,20 @@ const simState = $derived.by<GameState>(() => {
     loadedChunkIds: [world.chunks[0]?.id ?? "chunk_1"],
     seed,
     rngState: seed,
+    ...(isNpcContext ? { cast: { npc_preview: simNpc }, activeNpcId: "npc_preview" } : {}),
   };
 });
 
-const layers = $derived(resolveCharacterRig(simState, globalCharConfig, pack));
+const layers = $derived(
+  activePack
+    ? resolveCharacterRig(
+        simState,
+        globalCharConfig,
+        activePack,
+        isNpcContext ? { npc: simNpc, template: { initialAgeOffset: npcAgeOffset } } : undefined,
+      )
+    : [],
+);
 
 function layerUrl(relPath: string): string {
   const cleanBase = packBaseUrl.replace(/\/+$/, "");
@@ -179,7 +238,7 @@ function fileStem(path: string): string {
     <div class="rig-title-group">
       <h2>Character Rig Preview</h2>
       <span class="badge mono tabular">
-        {#if pack.schemaVersion === 2}
+        {#if activePack?.schemaVersion === 2}
           v2 · {canvasSize.width}×{canvasSize.height}
         {:else}
           v1 flat
@@ -203,6 +262,26 @@ function fileStem(path: string): string {
   </div>
 
   <div class="rig-body">
+    {#if profileIds.length > 1}
+      <div class="profile-switcher" role="tablist" aria-label="Character profile">
+        {#each profileIds as pid (pid)}
+          <button
+            type="button"
+            role="tab"
+            class="toggle-chip mono"
+            class:on={selectedProfileId === pid}
+            aria-selected={selectedProfileId === pid}
+            onclick={() => {
+              selectedProfileId = pid;
+              failedPaths = {};
+            }}
+          >
+            {pid === "mc" ? "MC" : pid}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
     <!-- Visual Stage + Seed -->
     <div class="stage-column">
       <div
@@ -312,6 +391,51 @@ function fileStem(path: string): string {
           <span class="slider-val mono tabular">{phase} / {world.maxPhase}</span>
         </div>
       </div>
+
+      <!-- NPC Simulation Controls -->
+      {#if selectedProfileId === "mc"}
+        <div class="control-group">
+          <label class="npc-sim-toggle">
+            <input type="checkbox" bind:checked={npcPreviewMode} />
+            <span class="control-label">Simulate as Cast NPC</span>
+          </label>
+        </div>
+      {/if}
+      {#if isNpcContext}
+        <div class="control-group">
+          <span class="control-label">NPC Context ($self)</span>
+          <div class="slider-row">
+            <label class="slider-label" for="rig-npc-aff">Affinity</label>
+            <input id="rig-npc-aff" type="range" min="0" max="100" step="1" bind:value={npcAffinity} />
+            <span class="slider-val mono tabular">{npcAffinity}</span>
+          </div>
+          <div class="slider-row">
+            <label class="slider-label" for="rig-npc-age">Age Offset</label>
+            <input
+              id="rig-npc-age"
+              class="input input-seed mono tabular"
+              type="number"
+              min="0"
+              max="200"
+              step="1"
+              bind:value={npcAgeOffset}
+            />
+            <span class="slider-val mono tabular">+{npcAgeOffset}</span>
+          </div>
+          <div class="chip-grid">
+            {#each (["alive", "departed", "deceased"] as const) as st}
+              <button
+                type="button"
+                class="toggle-chip mono"
+                class:on={npcStatus === st}
+                onclick={() => (npcStatus = st)}
+              >
+                {st}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
 
       <!-- Stats -->
       {#if world.stats.length > 0}
@@ -456,6 +580,17 @@ function fileStem(path: string): string {
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+  .profile-switcher {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .npc-sim-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
   }
   .stage-column {
     display: flex;

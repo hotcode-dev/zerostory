@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolveCharacterRig } from "@zerostory/engine";
@@ -152,5 +152,82 @@ describe("v2 character rig bundler E2E (lighthouse-test)", () => {
     expect(warn).toBeDefined();
     expect(warn?.severity).toBe("warning");
     expect(warn?.file).toBe("assets/characters/pack.json");
+  });
+
+  test("bundles multiple characterProfiles, binds Cast templates, and validates unknown profile / slotOverrides", () => {
+    const dir = makeTemp();
+    cpSync(LIGHTHOUSE_DIR, dir, { recursive: true });
+
+    // Create a second lightweight pet profile pack under assets/characters/pet_dog
+    const petDir = join(dir, "assets/characters/pet_dog");
+    cpSync(join(LIGHTHOUSE_DIR, "assets/characters"), petDir, { recursive: true });
+
+    const worldPath = join(dir, "world.json");
+    const worldJson = JSON.parse(readFileSync(worldPath, "utf8"));
+    worldJson.characterProfiles = {
+      pet_dog: {
+        defaultMood: "happy",
+        moodRules: [],
+        ageStages: [{ stage: "puppy", minPhase: 1 }],
+        rules: [
+          {
+            slot: "status_fx",
+            priority: 10,
+            part: "resolve_aura",
+            condition: { op: "npc_affinity", target: "$self", cmp: "gte", value: 70 },
+          },
+        ],
+      },
+    };
+    worldJson.cast.templates[0].characterProfileId = "mc";
+    worldJson.cast.templates[0].initialAgeOffset = 10;
+    worldJson.cast.templates.push({
+      id: "keeper_dog",
+      category: "pet",
+      role: "Lighthouse Dog",
+      initialCount: 1,
+      initialAffinity: 75,
+      namePoolId: Object.keys(worldJson.cast.namePools)[0],
+      traitCount: 0,
+      characterProfileId: "pet_dog",
+      slotOverrides: { coat: "coat_navy" },
+    });
+    writeFileSync(worldPath, `${JSON.stringify(worldJson, null, 2)}\n`, "utf8");
+
+    const loaded = loadWorldSource(dir, { skipMedia: false });
+    expect(loaded.bundle.manifest.characterPacks?.pet_dog?.path).toBe(
+      "assets/characters/pet_dog/pack.json",
+    );
+    expect(loaded.bundle.globalChunk.characterProfiles?.pet_dog).toBeDefined();
+    expect(loaded.bundle.characterPacks?.pet_dog?.schemaVersion).toBe(2);
+
+    const validation = validateWorldStatic(loaded.bundle, { provenance: loaded.provenance });
+    expect(
+      validation.diagnostics.filter((d) => d.code === "UNKNOWN_CHARACTER_PROFILE"),
+    ).toHaveLength(0);
+    expect(validation.diagnostics.filter((d) => d.code === "UNKNOWN_RIG_SLOT")).toHaveLength(0);
+
+    // Now break profile reference and slotOverrides to verify static validation catches both
+    worldJson.cast.templates.push({
+      id: "broken_npc",
+      category: "pet",
+      role: "Broken",
+      initialCount: 0,
+      initialAffinity: 50,
+      namePoolId: Object.keys(worldJson.cast.namePools)[0],
+      traitCount: 0,
+      characterProfileId: "missing_profile",
+    });
+    worldJson.cast.templates[worldJson.cast.templates.length - 2].slotOverrides = {
+      nonexistent_slot: "foo",
+    };
+    writeFileSync(worldPath, `${JSON.stringify(worldJson, null, 2)}\n`, "utf8");
+
+    const brokenLoaded = loadWorldSource(dir, { skipMedia: false });
+    const brokenVal = validateWorldStatic(brokenLoaded.bundle, {
+      provenance: brokenLoaded.provenance,
+    });
+    expect(brokenVal.diagnostics.some((d) => d.code === "UNKNOWN_CHARACTER_PROFILE")).toBe(true);
+    expect(brokenVal.diagnostics.some((d) => d.code === "UNKNOWN_RIG_SLOT")).toBe(true);
   });
 });

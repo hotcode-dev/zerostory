@@ -18,7 +18,8 @@
       ".zerostory/logs",
       ".impeccable",
       "playwright-report",
-      "test-results"
+      "test-results",
+      "**/world.json"
     ]
   },
   "formatter": {

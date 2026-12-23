@@ -71,8 +71,15 @@ export function renderLocaleTranscript(
     if (!id || !bundle.globalChunk.cast || !state.cast?.[id]) return undefined;
     const npc = state.cast[id];
     if (!npc) return undefined;
-    return resolveNpcContext(npc, bundle.globalChunk.cast, (k) =>
-      lookupLocalizedString(bundle, locale, "global", k),
+    return resolveNpcContext(
+      npc,
+      bundle.globalChunk.cast,
+      (k) => lookupLocalizedString(bundle, locale, "global", k),
+      {
+        pool: bundle.identityPool,
+        locale,
+        defaultLocale: bundle.manifest.defaultLocale,
+      },
     );
   };
 

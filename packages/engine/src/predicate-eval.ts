@@ -16,7 +16,16 @@ function compareNumbers(actual: number, op: CmpOp, expected: number): boolean {
   }
 }
 
-export function evaluatePredicate(predicate: Predicate, state: GameState): boolean {
+export interface PredicateEvalContext {
+  selfNpcId?: string;
+  phaseOverride?: number;
+}
+
+export function evaluatePredicate(
+  predicate: Predicate,
+  state: GameState,
+  ctx?: PredicateEvalContext,
+): boolean {
   switch (predicate.op) {
     case "cmp": {
       const source = predicate.target === "stat" ? state.stats : state.axes;
@@ -27,7 +36,7 @@ export function evaluatePredicate(predicate: Predicate, state: GameState): boole
       return compareNumbers(actual, predicate.cmp, predicate.value);
     }
     case "cmp_phase":
-      return compareNumbers(state.phase, predicate.cmp, predicate.value);
+      return compareNumbers(ctx?.phaseOverride ?? state.phase, predicate.cmp, predicate.value);
     case "has_flag":
       return state.flags.includes(predicate.flag);
     case "has_item":
@@ -44,15 +53,20 @@ export function evaluatePredicate(predicate: Predicate, state: GameState): boole
         }).length > 0
       );
     case "npc_affinity": {
-      const npc = resolveNpcTarget(state, predicate.target);
+      const npc = resolveNpcTarget(state, predicate.target, ctx?.selfNpcId);
       if (!npc) return false;
       return compareNumbers(npc.affinity, predicate.cmp, predicate.value);
     }
+    case "npc_status": {
+      const npc = resolveNpcTarget(state, predicate.target, ctx?.selfNpcId);
+      if (!npc) return false;
+      return npc.status === predicate.status;
+    }
     case "and":
-      return predicate.predicates.every((child) => evaluatePredicate(child, state));
+      return predicate.predicates.every((child) => evaluatePredicate(child, state, ctx));
     case "or":
-      return predicate.predicates.some((child) => evaluatePredicate(child, state));
+      return predicate.predicates.some((child) => evaluatePredicate(child, state, ctx));
     case "not":
-      return !evaluatePredicate(predicate.predicate, state);
+      return !evaluatePredicate(predicate.predicate, state, ctx);
   }
 }

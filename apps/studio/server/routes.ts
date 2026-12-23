@@ -287,17 +287,14 @@ export function discoverWorlds(rootDir: string): DiscoveredWorld[] {
   });
 }
 
-function inspectCharacterPack(
+function inspectSingleCharacterPackDir(
   worldDir: string,
-  world: unknown,
-): { hasCharacterPack: boolean; characterPack?: AnyCharacterPackManifest } {
-  const charRelDir =
-    (world as { character?: { packPath?: string } } | null)?.character?.packPath ??
-    "assets/characters";
+  charRelDir: string,
+): { hasPack: boolean; pack?: AnyCharacterPackManifest } {
   try {
     const safeCharRoot = confinePath(worldDir, charRelDir, "character pack");
     if (!existsSync(safeCharRoot)) {
-      return { hasCharacterPack: false };
+      return { hasPack: false };
     }
     const packJsonPath = join(safeCharRoot, "pack.json");
     if (existsSync(packJsonPath)) {
@@ -306,16 +303,44 @@ function inspectCharacterPack(
         JSON.parse(readFileSync(safePackJson, "utf8")),
       );
       return {
-        hasCharacterPack: true,
-        ...(parsed.success ? { characterPack: parsed.data } : {}),
+        hasPack: true,
+        ...(parsed.success ? { pack: parsed.data } : {}),
       };
     }
     const entries = readdirSync(safeCharRoot);
     const hasDefault = entries.some((name) => /^default\.(svg|png|webp|jpe?g)$/i.test(name));
-    return { hasCharacterPack: hasDefault };
+    return { hasPack: hasDefault };
   } catch {
-    return { hasCharacterPack: false };
+    return { hasPack: false };
   }
+}
+
+function inspectCharacterPack(
+  worldDir: string,
+  world: unknown,
+): {
+  hasCharacterPack: boolean;
+  characterPack?: AnyCharacterPackManifest;
+  characterPacks: Record<string, { hasPack: boolean; pack?: AnyCharacterPackManifest }>;
+} {
+  const w = world as {
+    character?: { packPath?: string };
+    characterProfiles?: Record<string, { packPath?: string }>;
+  } | null;
+  const charRelDir = w?.character?.packPath ?? "assets/characters";
+  const mc = inspectSingleCharacterPackDir(worldDir, charRelDir);
+  const characterPacks: Record<string, { hasPack: boolean; pack?: AnyCharacterPackManifest }> = {};
+  if (w?.characterProfiles) {
+    for (const [profileId, cfg] of Object.entries(w.characterProfiles)) {
+      const relDir = cfg?.packPath ?? `assets/characters/${profileId}`;
+      characterPacks[profileId] = inspectSingleCharacterPackDir(worldDir, relDir);
+    }
+  }
+  return {
+    hasCharacterPack: mc.hasPack,
+    ...(mc.pack ? { characterPack: mc.pack } : {}),
+    characterPacks,
+  };
 }
 
 function findWorld(rootDir: string, slug: string): DiscoveredWorld | null {
@@ -567,6 +592,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             diagnostics: validation.diagnostics,
             hasCharacterPack: packInfo.hasCharacterPack,
             ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
+            ...(Object.keys(packInfo.characterPacks).length > 0
+              ? { characterPacks: packInfo.characterPacks }
+              : {}),
           },
           200,
           { ETag: etag },
@@ -654,6 +682,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           diagnostics,
           hasCharacterPack: packInfo.hasCharacterPack,
           ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
+          ...(Object.keys(packInfo.characterPacks).length > 0
+            ? { characterPacks: packInfo.characterPacks }
+            : {}),
         },
         200,
         { ETag: nextEtag },

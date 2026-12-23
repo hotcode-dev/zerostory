@@ -23,6 +23,7 @@ let urls = $state<PreviewUrlResponse | null>(null);
 let manifest = $state<WorldManifest | null>(null);
 let world = $state<WorldSourceConfig | null>(null);
 let characterPack = $state<AnyCharacterAssetManifest | null>(null);
+let characterPacks = $state<Record<string, AnyCharacterAssetManifest>>({});
 let building = $state(false);
 let errorMsg = $state("");
 let diagnostics = $state<HarnessDiagnostic[]>([]);
@@ -67,9 +68,29 @@ async function loadMeta(): Promise<void> {
       } else {
         characterPack = null;
       }
+
+      const loadedPacks: Record<string, AnyCharacterAssetManifest> = {};
+      if (m.characterPacks) {
+        await Promise.all(
+          Object.entries(m.characterPacks).map(async ([profileId, ref]) => {
+            try {
+              const packRes = await fetch(
+                `${u.previewUrl}__pack__/${ref.path}?v=${encodeURIComponent(m.worldHash)}`,
+              );
+              if (packRes.ok) {
+                loadedPacks[profileId] = (await packRes.json()) as AnyCharacterAssetManifest;
+              }
+            } catch {
+              // ignore individual pack load errors
+            }
+          }),
+        );
+      }
+      characterPacks = loadedPacks;
     } else {
       manifest = null;
       characterPack = null;
+      characterPacks = {};
     }
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
@@ -181,12 +202,13 @@ $effect(() => {
         {/if}
       </div>
 
-      {#if (characterPack && world && urls) || hasLifeSimSummary || sceneEntries.length > 0}
+      {#if ((characterPack || Object.keys(characterPacks).length > 0) && world && urls) || hasLifeSimSummary || sceneEntries.length > 0}
         <aside class="preview-sidebar" aria-label="Rig preview, life-sim config, and compiled scene assets">
-          {#if characterPack && world && urls}
+          {#if (characterPack || Object.keys(characterPacks).length > 0) && world && urls}
             <CharacterRigPreview
               {world}
               pack={characterPack}
+              packs={characterPacks}
               packBaseUrl="{urls.previewUrl}__pack__"
               cacheBust={manifest?.worldHash ?? reloadKey}
             />
@@ -246,6 +268,9 @@ $effect(() => {
                           <li class="life-sim-row">
                             <span class="life-sim-name">{tpl.role}</span>
                             <span class="badge mono">{tpl.category}</span>
+                            {#if tpl.characterProfileId}
+                              <span class="badge mono">{tpl.characterProfileId}</span>
+                            {/if}
                             <span class="badge mono tabular">×{tpl.initialCount}</span>
                           </li>
                         {/each}

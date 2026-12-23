@@ -2,7 +2,6 @@ import type {
   AnyCharacterAssetManifest,
   CharacterAgeStage,
   CharacterAssetManifest,
-  CharacterLayerRule,
   CharacterMood,
   CharacterResolvedState,
   CharacterRigAssetManifest,
@@ -11,23 +10,67 @@ import type {
   EndingCategory,
   GameState,
   GlobalCharacterConfig,
+  NpcRecord,
+  NpcTemplate,
   ResolvedCharacterLayer,
 } from "@zerostory/schema";
-import { evaluatePredicate } from "./predicate-eval.ts";
+import { type PredicateEvalContext, evaluatePredicate } from "./predicate-eval.ts";
 import { SeededRNG } from "./rng.ts";
+
+export interface ResolveCharacterOptions {
+  endingCategory?: EndingCategory;
+  npc?: NpcRecord;
+  template?: Pick<NpcTemplate, "initialAgeOffset" | "slotOverrides">;
+}
+
+function normalizeOptions(
+  endingCategoryOrOpts?: EndingCategory | ResolveCharacterOptions,
+): ResolveCharacterOptions {
+  if (!endingCategoryOrOpts) return {};
+  if (typeof endingCategoryOrOpts === "string") {
+    return { endingCategory: endingCategoryOrOpts };
+  }
+  return endingCategoryOrOpts;
+}
 
 export function deriveCharacterSeed(gameSeed: number): number {
   return (gameSeed ^ 0x41564154) >>> 0;
 }
 
+export function deriveNpcCharacterSeed(gameSeed: number, npcId: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < npcId.length; i++) {
+    hash ^= npcId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return (gameSeed ^ 0x4e504352 ^ hash) >>> 0;
+}
+
+export function computeNpcEffectivePhase(
+  statePhase: number,
+  npc: Pick<NpcRecord, "joinedPhase">,
+  initialAgeOffset?: number,
+): number {
+  return Math.max(1, statePhase - npc.joinedPhase + 1 + (initialAgeOffset ?? 0));
+}
+
 export function resolveCharacterState(
   state: GameState,
   config: GlobalCharacterConfig,
-  endingCategory?: EndingCategory,
+  endingCategoryOrOpts?: EndingCategory | ResolveCharacterOptions,
 ): CharacterResolvedState {
-  const seed = deriveCharacterSeed(state.seed);
-  const mood = resolveCharacterMood(state, config, endingCategory);
-  const ageStage = resolveCharacterAgeStage(state, config);
+  const opts = normalizeOptions(endingCategoryOrOpts);
+  const seed = opts.npc
+    ? deriveNpcCharacterSeed(state.seed, opts.npc.id)
+    : deriveCharacterSeed(state.seed);
+  const effectivePhase = opts.npc
+    ? computeNpcEffectivePhase(state.phase, opts.npc, opts.template?.initialAgeOffset)
+    : state.phase;
+  const evalCtx: PredicateEvalContext | undefined = opts.npc
+    ? { selfNpcId: opts.npc.id, phaseOverride: effectivePhase }
+    : undefined;
+  const mood = resolveCharacterMood(state, config, opts, evalCtx);
+  const ageStage = resolveCharacterAgeStage(effectivePhase, config);
   return { seed, mood, ageStage };
 }
 
@@ -58,10 +101,11 @@ export function resolveCharacterRig(
   state: GameState,
   config: GlobalCharacterConfig,
   manifest: AnyCharacterAssetManifest,
-  endingCategory?: EndingCategory,
+  endingCategoryOrOpts?: EndingCategory | ResolveCharacterOptions,
 ): ResolvedCharacterLayer[] {
+  const opts = normalizeOptions(endingCategoryOrOpts);
   if (manifest.schemaVersion !== 2) {
-    const charState = resolveCharacterState(state, config, endingCategory);
+    const charState = resolveCharacterState(state, config, opts);
     const path = resolveCharacterAssetPath(charState, manifest);
     if (!path) return [];
     const entry = Object.values(manifest.entries).find((e) => e.path === path);
@@ -78,15 +122,19 @@ export function resolveCharacterRig(
     ];
   }
 
-  return resolveRigV2(state, config, manifest);
+  return resolveRigV2(state, config, manifest, opts);
 }
 
 function resolveRigV2(
   state: GameState,
   config: GlobalCharacterConfig,
   manifest: CharacterRigAssetManifest,
+  opts: ResolveCharacterOptions = {},
 ): ResolvedCharacterLayer[] {
-  const rng = new SeededRNG(deriveCharacterSeed(state.seed));
+  const seed = opts.npc
+    ? deriveNpcCharacterSeed(state.seed, opts.npc.id)
+    : deriveCharacterSeed(state.seed);
+  const rng = new SeededRNG(seed);
   const baseParts = new Map<string, CharacterRigAssetPart>();
 
   for (const slot of manifest.slots) {
@@ -98,9 +146,30 @@ function resolveRigV2(
     }
   }
 
+  if (opts.template?.slotOverrides) {
+    for (const [slotId, partId] of Object.entries(opts.template.slotOverrides)) {
+      const slotParts = manifest.parts[slotId] ?? [];
+      const found = slotParts.find((p) => p.id === partId);
+      if (found) {
+        baseParts.set(slotId, found);
+      }
+    }
+  }
+
+  const evalCtx: PredicateEvalContext | undefined = opts.npc
+    ? {
+        selfNpcId: opts.npc.id,
+        phaseOverride: computeNpcEffectivePhase(
+          state.phase,
+          opts.npc,
+          opts.template?.initialAgeOffset,
+        ),
+      }
+    : undefined;
+
   const rules = (config.rules ?? [])
     .map((rule, index) => ({ rule, index }))
-    .filter(({ rule }) => evaluatePredicate(rule.condition, state));
+    .filter(({ rule }) => evaluatePredicate(rule.condition, state, evalCtx));
 
   // Descending priority with declaration-index tie-breaker
   const descRules = [...rules].sort(
@@ -220,13 +289,19 @@ function resolveRigV2(
 function resolveCharacterMood(
   state: GameState,
   config: GlobalCharacterConfig,
-  endingCategory?: EndingCategory,
+  opts: ResolveCharacterOptions,
+  evalCtx?: PredicateEvalContext,
 ): CharacterMood {
-  if (endingCategory === "death") {
+  if (opts.npc?.status === "deceased") {
     return "dead";
   }
-  if (endingCategory === "rescue" || endingCategory === "secret") {
-    return "triumphant";
+  if (!opts.npc) {
+    if (opts.endingCategory === "death") {
+      return "dead";
+    }
+    if (opts.endingCategory === "rescue" || opts.endingCategory === "secret") {
+      return "triumphant";
+    }
   }
 
   const ordered = config.moodRules
@@ -234,7 +309,7 @@ function resolveCharacterMood(
     .sort((a, b) => b.rule.priority - a.rule.priority || a.index - b.index);
 
   for (const { rule } of ordered) {
-    if (evaluatePredicate(rule.condition, state)) {
+    if (evaluatePredicate(rule.condition, state, evalCtx)) {
       return rule.mood;
     }
   }
@@ -243,7 +318,7 @@ function resolveCharacterMood(
 }
 
 function resolveCharacterAgeStage(
-  state: GameState,
+  effectivePhase: number,
   config: GlobalCharacterConfig,
 ): CharacterAgeStage {
   const ageStages = config.ageStages;
@@ -254,7 +329,7 @@ function resolveCharacterAgeStage(
   const ordered = [...ageStages].sort((a, b) => a.minPhase - b.minPhase);
   let matched: CharacterAgeStage | null = null;
   for (const rule of ordered) {
-    if (rule.minPhase <= state.phase) {
+    if (rule.minPhase <= effectivePhase) {
       matched = rule.stage;
     } else {
       break;

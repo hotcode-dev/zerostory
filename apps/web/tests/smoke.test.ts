@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createVirtualPreviewServer } from "@zerostory/compiler";
 import { type Browser, chromium } from "playwright";
@@ -251,13 +252,23 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     expect(truncated[2]?.endsWith("…")).toBe(true);
   });
 
-  test("renders 2-tab non-opt-in shell on island-7-days/dist without Cast or Shop", async () => {
+  test("renders 2-tab non-opt-in shell without Cast or Shop", async () => {
     if (!browser) throw new Error("Browser missing");
     if (!existsSync(join(ISLAND_DIST_DIR, "manifest.json"))) {
       throw new Error("worlds/island-7-days/dist/ missing. Run `zerostory build` first.");
     }
+    const tmpDist = mkdtempSync(join(tmpdir(), "zs-non-opt-in-"));
+    cpSync(ISLAND_DIST_DIR, tmpDist, { recursive: true });
+    const globalPath = join(tmpDist, "chunks/global.json");
+    const {
+      cast: _cast,
+      items: _items,
+      ...strippedGlobal
+    } = JSON.parse(readFileSync(globalPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(globalPath, JSON.stringify(strippedGlobal), "utf8");
+
     const islandPreview = createVirtualPreviewServer({
-      distDir: ISLAND_DIST_DIR,
+      distDir: tmpDist,
       shellDir: DIST_SHELL_DIR,
     });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -273,6 +284,7 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     } finally {
       await context.close();
       islandPreview.stop();
+      rmSync(tmpDist, { recursive: true, force: true });
     }
   }, 30_000);
 

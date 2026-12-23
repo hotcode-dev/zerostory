@@ -46,6 +46,7 @@ export interface WorldResponse {
   diagnostics?: HarnessDiagnostic[];
   hasCharacterPack: boolean;
   characterPack?: AnyCharacterPackManifest;
+  characterPacks?: Record<string, { hasPack: boolean; pack?: AnyCharacterPackManifest }>;
 }
 
 export interface SaveWorldResponse {
@@ -56,6 +57,7 @@ export interface SaveWorldResponse {
   diagnostics: HarnessDiagnostic[];
   hasCharacterPack: boolean;
   characterPack?: AnyCharacterPackManifest;
+  characterPacks?: Record<string, { hasPack: boolean; pack?: AnyCharacterPackManifest }>;
 }
 
 export interface PreviewUrlResponse {

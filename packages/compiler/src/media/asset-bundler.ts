@@ -41,6 +41,7 @@ export interface BundledAssetsResult {
   assets: Record<string, AssetManifestEntry>;
   files: Map<string, Buffer>;
   characterManifest?: AnyCharacterAssetManifest;
+  characterManifests: Record<string, AnyCharacterAssetManifest>;
   diagnostics: HarnessDiagnostic[];
 }
 
@@ -229,182 +230,218 @@ export function bundleWorldAssets(
     }
   }
 
-  // 3. Static character pack in assets/characters/ (or world.character.packPath)
-  let characterManifest: AnyCharacterAssetManifest | undefined;
-  const charRelDir = world.character?.packPath ?? "assets/characters";
-  const charAbsDir = join(worldDir, charRelDir);
-  if (existsSync(charAbsDir)) {
-    try {
-      const safeCharRoot = confinePath(worldDir, charRelDir, "character pack");
-      const packJsonPath = join(safeCharRoot, "pack.json");
+  // 3. Static character packs (MC + optional named characterProfiles)
+  const bundleCharacterPack = (
+    charRelDir: string,
+    outPrefix: string,
+    labelPrefix: string,
+    required: boolean,
+    configLabel: string,
+  ): AnyCharacterAssetManifest | undefined => {
+    let manifest: AnyCharacterAssetManifest | undefined;
+    const charAbsDir = join(worldDir, charRelDir);
+    if (existsSync(charAbsDir)) {
+      try {
+        const safeCharRoot = confinePath(worldDir, charRelDir, `${configLabel} pack`);
+        const packJsonPath = join(safeCharRoot, "pack.json");
 
-      const bundleSinglePart = (
-        relPath: string,
-        label: string,
-        fmt: CharacterFormat,
-        pixelated: boolean,
-      ): CharacterRigAssetRef => {
-        const absFile = confinePackEntry(relPath, safeCharRoot, label);
-        const rawBuf = readFileSync(absFile);
-        let outBuf: Buffer;
-        let width: number;
-        let height: number;
-        if (fmt === "svg") {
-          const sanitized = sanitizeSvg(rawBuf.toString("utf8"), {
-            maxBytes: media.maxSvgBytes,
-            maxElements: media.maxSvgElements,
-          });
-          if (!sanitized.ok) {
-            throw new Error(`Character "${label}" failed SVG sanitization: ${sanitized.reason}`);
-          }
-          for (const warn of sanitized.warnings) {
-            diagnostics.push({
-              severity: "warning",
-              tier: 1,
-              code: warn.code,
-              entityId: `character:${label}`,
-              file: `${charRelDir}/${relPath}`,
-              message: warn.message,
+        const bundleSinglePart = (
+          relPath: string,
+          label: string,
+          fmt: CharacterFormat,
+          pixelated: boolean,
+        ): CharacterRigAssetRef => {
+          const absFile = confinePackEntry(relPath, safeCharRoot, label);
+          const rawBuf = readFileSync(absFile);
+          let outBuf: Buffer;
+          let width: number;
+          let height: number;
+          if (fmt === "svg") {
+            const sanitized = sanitizeSvg(rawBuf.toString("utf8"), {
+              maxBytes: media.maxSvgBytes,
+              maxElements: media.maxSvgElements,
             });
-          }
-          outBuf = Buffer.from(sanitized.svg, "utf8");
-          width = sanitized.width;
-          height = sanitized.height;
-        } else {
-          const probed = probeImageBuffer(rawBuf, fmt as ProbedImageFormat, {
-            maxBytes: media.maxRasterBytes,
-            maxDimension: media.maxImageDimension,
-            maxPixels: media.maxImagePixels,
-          });
-          outBuf = rawBuf;
-          width = probed.width;
-          height = probed.height;
-        }
-        const outPath = `assets/characters/${relPath.replace(/^[/\\]+/, "")}`;
-        files.set(outPath, outBuf);
-        return {
-          path: outPath,
-          format: fmt,
-          width,
-          height,
-          pixelated,
-          bytes: outBuf.byteLength,
-          sha256: sha256Hex(outBuf),
-        };
-      };
-
-      if (existsSync(packJsonPath)) {
-        const safePackJson = confinePath(safeCharRoot, "pack.json", "character pack.json");
-        const parsed = AnyCharacterPackManifestSchema.parse(
-          JSON.parse(readFileSync(safePackJson, "utf8")),
-        );
-
-        if (parsed.schemaVersion === 2) {
-          const compiledParts: Record<string, CharacterRigAssetPart[]> = {};
-          for (const [slotId, partList] of Object.entries(parsed.parts)) {
-            compiledParts[slotId] = partList.map((part) => {
-              const asset = bundleSinglePart(
-                part.path,
-                `${slotId}/${part.id}`,
-                parsed.format,
-                parsed.pixelated,
-              );
-              const compiledVariants: Record<string, CharacterRigAssetRef> = {};
-              if (part.variants) {
-                for (const [varId, varPath] of Object.entries(part.variants)) {
-                  compiledVariants[varId] = bundleSinglePart(
-                    varPath,
-                    `${slotId}/${part.id}:${varId}`,
-                    parsed.format,
-                    parsed.pixelated,
-                  );
-                }
-              }
-              return {
-                id: part.id,
-                asset,
-                ...(part.variants ? { variants: compiledVariants } : {}),
-                ...(part.anchors ? { anchors: part.anchors } : {}),
-              };
+            if (!sanitized.ok) {
+              throw new Error(`Character "${label}" failed SVG sanitization: ${sanitized.reason}`);
+            }
+            for (const warn of sanitized.warnings) {
+              diagnostics.push({
+                severity: "warning",
+                tier: 1,
+                code: warn.code,
+                entityId: `${labelPrefix}:${label}`,
+                file: `${charRelDir}/${relPath}`,
+                message: warn.message,
+              });
+            }
+            outBuf = Buffer.from(sanitized.svg, "utf8");
+            width = sanitized.width;
+            height = sanitized.height;
+          } else {
+            const probed = probeImageBuffer(rawBuf, fmt as ProbedImageFormat, {
+              maxBytes: media.maxRasterBytes,
+              maxDimension: media.maxImageDimension,
+              maxPixels: media.maxImagePixels,
             });
+            outBuf = rawBuf;
+            width = probed.width;
+            height = probed.height;
           }
-          characterManifest = {
-            schemaVersion: 2,
-            canvas: parsed.canvas,
-            pixelated: parsed.pixelated,
-            slots: parsed.slots,
-            parts: compiledParts,
+          const outPath = `${outPrefix}/${relPath.replace(/^[/\\]+/, "")}`;
+          files.set(outPath, outBuf);
+          return {
+            path: outPath,
+            format: fmt,
+            width,
+            height,
+            pixelated,
+            bytes: outBuf.byteLength,
+            sha256: sha256Hex(outBuf),
           };
-          files.set(
-            "assets/characters/pack.json",
-            Buffer.from(JSON.stringify(characterManifest, null, 2), "utf8"),
+        };
+
+        if (existsSync(packJsonPath)) {
+          const safePackJson = confinePath(safeCharRoot, "pack.json", `${configLabel} pack.json`);
+          const parsed = AnyCharacterPackManifestSchema.parse(
+            JSON.parse(readFileSync(safePackJson, "utf8")),
           );
-        } else {
-          const rootFormat = parsed.format;
-          const rootPixelated = parsed.pixelated ?? false;
-          const compiledEntries: Record<string, CharacterAssetEntry> = {};
-          for (const [key, entry] of Object.entries(parsed.entries)) {
-            const ext = extname(entry.path).toLowerCase();
-            const format = entry.format ?? rootFormat ?? IMAGE_EXTS[ext];
-            if (!format) {
-              throw new Error(
-                `Cannot infer image format for character entry "${key}" (${entry.path}).`,
+
+          if (parsed.schemaVersion === 2) {
+            const compiledParts: Record<string, CharacterRigAssetPart[]> = {};
+            for (const [slotId, partList] of Object.entries(parsed.parts)) {
+              compiledParts[slotId] = partList.map((part) => {
+                const asset = bundleSinglePart(
+                  part.path,
+                  `${slotId}/${part.id}`,
+                  parsed.format,
+                  parsed.pixelated,
+                );
+                const compiledVariants: Record<string, CharacterRigAssetRef> = {};
+                if (part.variants) {
+                  for (const [varId, varPath] of Object.entries(part.variants)) {
+                    compiledVariants[varId] = bundleSinglePart(
+                      varPath,
+                      `${slotId}/${part.id}:${varId}`,
+                      parsed.format,
+                      parsed.pixelated,
+                    );
+                  }
+                }
+                return {
+                  id: part.id,
+                  asset,
+                  ...(part.variants ? { variants: compiledVariants } : {}),
+                  ...(part.anchors ? { anchors: part.anchors } : {}),
+                };
+              });
+            }
+            manifest = {
+              schemaVersion: 2,
+              canvas: parsed.canvas,
+              pixelated: parsed.pixelated,
+              slots: parsed.slots,
+              parts: compiledParts,
+            };
+            files.set(
+              `${outPrefix}/pack.json`,
+              Buffer.from(JSON.stringify(manifest, null, 2), "utf8"),
+            );
+          } else {
+            const rootFormat = parsed.format;
+            const rootPixelated = parsed.pixelated ?? false;
+            const compiledEntries: Record<string, CharacterAssetEntry> = {};
+            for (const [key, entry] of Object.entries(parsed.entries)) {
+              const ext = extname(entry.path).toLowerCase();
+              const format = entry.format ?? rootFormat ?? IMAGE_EXTS[ext];
+              if (!format) {
+                throw new Error(
+                  `Cannot infer image format for character entry "${key}" (${entry.path}).`,
+                );
+              }
+              compiledEntries[key] = bundleSinglePart(
+                entry.path,
+                key,
+                format,
+                entry.pixelated ?? rootPixelated,
               );
             }
-            compiledEntries[key] = bundleSinglePart(
-              entry.path,
-              key,
-              format,
-              entry.pixelated ?? rootPixelated,
-            );
+            if (Object.keys(compiledEntries).length > 0) {
+              manifest = { entries: compiledEntries };
+              files.set(
+                `${outPrefix}/pack.json`,
+                Buffer.from(JSON.stringify(manifest, null, 2), "utf8"),
+              );
+            }
           }
-          if (Object.keys(compiledEntries).length > 0) {
-            characterManifest = { entries: compiledEntries };
-            files.set(
-              "assets/characters/pack.json",
-              Buffer.from(JSON.stringify(characterManifest, null, 2), "utf8"),
-            );
-          }
-        }
-      } else {
-        // Synthesize single "default" entry if default.<ext> exists
-        for (const fileName of readdirSync(safeCharRoot).sort()) {
-          const ext = extname(fileName).toLowerCase();
-          const fmt = IMAGE_EXTS[ext];
-          if (fmt && stemOf(fileName) === "default") {
-            const ref = bundleSinglePart(fileName, "default", fmt, false);
-            characterManifest = { entries: { default: ref } };
-            files.set(
-              "assets/characters/pack.json",
-              Buffer.from(JSON.stringify(characterManifest, null, 2), "utf8"),
-            );
-            break;
+        } else {
+          // Synthesize single "default" entry if default.<ext> exists
+          for (const fileName of readdirSync(safeCharRoot).sort()) {
+            const ext = extname(fileName).toLowerCase();
+            const fmt = IMAGE_EXTS[ext];
+            if (fmt && stemOf(fileName) === "default") {
+              const ref = bundleSinglePart(fileName, "default", fmt, false);
+              manifest = { entries: { default: ref } };
+              files.set(
+                `${outPrefix}/pack.json`,
+                Buffer.from(JSON.stringify(manifest, null, 2), "utf8"),
+              );
+              break;
+            }
           }
         }
+      } catch (err) {
+        diagnostics.push({
+          severity: "error",
+          tier: 1,
+          code: "INVALID_CHARACTER_PACK",
+          file: charRelDir,
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
-    } catch (err) {
-      diagnostics.push({
-        severity: "error",
-        tier: 1,
-        code: "INVALID_CHARACTER_PACK",
-        file: charRelDir,
-        message: err instanceof Error ? err.message : String(err),
-      });
+    }
+
+    if (required && !manifest) {
+      const alreadyErrored = diagnostics.some(
+        (d) => d.code === "INVALID_CHARACTER_PACK" && d.file === charRelDir,
+      );
+      if (!alreadyErrored) {
+        diagnostics.push({
+          severity: "warning",
+          tier: 1,
+          code: "MISSING_CHARACTER_PACK",
+          file: `${charRelDir}/pack.json`,
+          message: `${configLabel} is enabled, but no character pack was found at "${charRelDir}/pack.json" (or "${charRelDir}/default.<ext>").`,
+        });
+      }
+    }
+
+    return manifest;
+  };
+
+  const characterManifest = bundleCharacterPack(
+    world.character?.packPath ?? "assets/characters",
+    "assets/characters",
+    "character",
+    Boolean(world.character),
+    "world.character",
+  );
+
+  const characterManifests: Record<string, AnyCharacterAssetManifest> = {};
+  if (world.characterProfiles) {
+    for (const [profileId, profileCfg] of Object.entries(world.characterProfiles)) {
+      const relDir = profileCfg.packPath ?? `assets/characters/${profileId}`;
+      const bundled = bundleCharacterPack(
+        relDir,
+        `assets/characters/${profileId}`,
+        `character:${profileId}`,
+        true,
+        `world.characterProfiles.${profileId}`,
+      );
+      if (bundled) {
+        characterManifests[profileId] = bundled;
+      }
     }
   }
 
-  if (world.character && !characterManifest) {
-    const alreadyErrored = diagnostics.some((d) => d.code === "INVALID_CHARACTER_PACK");
-    if (!alreadyErrored) {
-      diagnostics.push({
-        severity: "warning",
-        tier: 1,
-        code: "MISSING_CHARACTER_PACK",
-        file: `${charRelDir}/pack.json`,
-        message: `world.character is enabled, but no character pack was found at "${charRelDir}/pack.json" (or "${charRelDir}/default.<ext>").`,
-      });
-    }
-  }
-
-  return { assets, files, characterManifest, diagnostics };
+  return { assets, files, characterManifest, characterManifests, diagnostics };
 }

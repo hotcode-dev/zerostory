@@ -34,12 +34,49 @@ export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> 
   try {
     const loaded = loadWorldSource(worldDir, { skipMedia: true });
     if (target === "characters") {
+      const profileFlag = getFlagString(flags, "profile");
+      if (profileFlag) {
+        const res = await generateDicebearCharacters(worldDir, loaded.world, profileFlag);
+        return emitEnvelope({
+          command: "generate characters",
+          worldDir,
+          diagnostics: [],
+          data: res,
+          json,
+        });
+      }
+      const extraProfilesWithGen = Object.entries(loaded.world.characterProfiles ?? {})
+        .filter(([, cfg]) => Boolean(cfg.generator))
+        .map(([id]) => id);
+      if (!loaded.world.character?.generator && extraProfilesWithGen.length > 0) {
+        const results = [];
+        for (const pid of extraProfilesWithGen) {
+          results.push({
+            profileId: pid,
+            ...(await generateDicebearCharacters(worldDir, loaded.world, pid)),
+          });
+        }
+        return emitEnvelope({
+          command: "generate characters",
+          worldDir,
+          diagnostics: [],
+          data: { profiles: results },
+          json,
+        });
+      }
       const res = await generateDicebearCharacters(worldDir, loaded.world);
+      const extraResults = [];
+      for (const pid of extraProfilesWithGen) {
+        extraResults.push({
+          profileId: pid,
+          ...(await generateDicebearCharacters(worldDir, loaded.world, pid)),
+        });
+      }
       return emitEnvelope({
         command: "generate characters",
         worldDir,
         diagnostics: [],
-        data: res,
+        data: extraResults.length > 0 ? { ...res, profiles: extraResults } : res,
         json,
       });
     }

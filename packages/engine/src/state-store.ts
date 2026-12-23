@@ -3,6 +3,7 @@ import type {
   Effect,
   GameState,
   GlobalChunk,
+  IdentityPool,
   ItemDefinition,
   NpcCategory,
   NpcRecord,
@@ -193,6 +194,7 @@ export function createInitialState(
   manifest: WorldManifest,
   seed: number,
   persona?: PersonaIndices,
+  identityPool?: IdentityPool | null,
 ): GameState {
   const stats: Record<string, number> = {};
   for (const stat of globalChunk.stats) {
@@ -204,7 +206,13 @@ export function createInitialState(
   }
 
   const normalizedSeed = seed | 0;
-  const initialCast = globalChunk.cast ? rollInitialCast(normalizedSeed, globalChunk.cast) : null;
+  const initialCast = globalChunk.cast
+    ? rollInitialCast(normalizedSeed, globalChunk.cast, {
+        identityPool,
+        defaultLocale: manifest.defaultLocale,
+        personaCountryIndex: persona?.countryIndex,
+      })
+    : null;
 
   return {
     schemaVersion: globalChunk.schemaVersion,
@@ -464,6 +472,8 @@ export function applyEffects(
   timeCost: number,
   globalChunk: GlobalChunk,
   visitedStoryletId?: string,
+  identityPool?: IdentityPool | null,
+  defaultLocale?: string,
 ): ApplyEffectsResult {
   const statBounds = new Map(globalChunk.stats.map((s) => [s.id, s]));
   const axisBounds = new Map(globalChunk.axes.map((a) => [a.id, a]));
@@ -526,6 +536,7 @@ export function applyEffects(
             globalChunk.cast,
             effect.templateId,
             effect.initialAffinity,
+            { identityPool, defaultLocale },
           );
           draft.cast = spawned.nextCast;
           draft.castSpawnCount = spawned.nextSpawnCount;

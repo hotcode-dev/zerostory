@@ -81,6 +81,35 @@ describe("generators", () => {
     expect(svg).not.toContain("<script");
   });
 
+  test("generateDicebearCharacters supports dogs style on extra characterProfiles", async () => {
+    const dir = makeTemp();
+    const world = sampleWorld();
+    world.characterProfiles = {
+      pet_dog: {
+        defaultMood: "happy",
+        moodRules: [],
+        ageStages: [
+          { stage: "puppy", minPhase: 1 },
+          { stage: "adult", minPhase: 3 },
+        ],
+        generator: { kind: "dicebear", styleId: "dogs", seed: "rex-01", variants: 1 },
+      },
+    };
+    const res = await generateDicebearCharacters(dir, world, "pet_dog");
+    expect(existsSync(res.packManifestPath)).toBe(true);
+    const manifest = CharacterPackManifestSchema.parse(
+      JSON.parse(readFileSync(res.packManifestPath, "utf8")),
+    );
+    expect(manifest.entries.puppy_happy).toBeDefined();
+    expect(manifest.entries.adult_dead).toBeDefined();
+    const puppySvg = readFileSync(
+      join(res.outDir, manifest.entries.puppy_happy?.path ?? ""),
+      "utf8",
+    );
+    expect(puppySvg).toContain("<svg");
+    expect(puppySvg).not.toContain("<script");
+  });
+
   test("generateIdentityPool emits valid identity-pool.json within gzip budget", async () => {
     const dir = makeTemp();
     const res = await generateIdentityPool(dir, sampleWorld());

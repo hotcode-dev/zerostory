@@ -1182,7 +1182,186 @@ button:focus-visible {
 
 .npc-card.status-departed,
 .npc-card.status-deceased {
-  opacity: 0.7;
+  opacity: 0.72;
+}
+
+.status-deceased .character-rig,
+.status-deceased .avatar-img {
+  filter: grayscale(1) contrast(0.92);
+}
+
+.status-departed .character-rig,
+.status-departed .avatar-img {
+  filter: grayscale(0.65) opacity(0.8);
+}
+
+.stage-portrait-pair {
+  position: absolute;
+  bottom: 8px;
+  left: 10px;
+  right: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.stage-portrait-pair > * {
+  pointer-events: auto;
+}
+
+.stage-portrait-pair .avatar-badge {
+  position: static;
+}
+
+.stage-npc-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 13, 11, 0.78);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-npc-wrap:hover {
+  transform: scale(1.04);
+}
+
+.stage-npc-wrap.stage-npc-solo {
+  position: absolute;
+  bottom: 8px;
+  right: 10px;
+  z-index: 2;
+}
+
+.stage-npc-wrap .avatar-badge.pair-npc {
+  position: static;
+  width: 44px;
+  height: 44px;
+  box-shadow: none;
+}
+
+.stage-npc-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.npc-portrait-btn {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  padding: 0;
+  border-radius: 12px;
+  border: 1.5px solid var(--rule-strong);
+  background: var(--paper-sunk);
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.npc-portrait-btn:hover {
+  transform: scale(1.05);
+  border-color: var(--accent);
+}
+
+.npc-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 13, 11, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.npc-detail-modal {
+  position: relative;
+  width: min(320px, 100%);
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule-strong);
+  border-radius: 16px;
+  padding: 20px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+}
+
+.npc-detail-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.npc-detail-portrait {
+  width: 120px;
+  height: 120px;
+  border-radius: 16px;
+  border: 2px solid var(--rule-strong);
+  background: var(--paper-sunk);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.npc-detail-icon {
+  width: 48px;
+  height: 48px;
+  color: var(--ink-muted);
+}
+
+.npc-detail-head {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.npc-detail-name {
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.npc-detail-role {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.npc-detail-pills,
+.npc-detail-traits {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.npc-detail-modal .npc-affinity-row {
+  width: 100%;
 }
 
 .npc-card-top {

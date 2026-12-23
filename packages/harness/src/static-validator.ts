@@ -35,6 +35,7 @@ export interface WorldBundleData {
   locales: Record<string, Record<string, LocaleChunk>>;
   identityPool?: IdentityPool;
   characterPack?: AnyCharacterAssetManifest;
+  characterPacks?: Record<string, AnyCharacterAssetManifest>;
 }
 
 export interface StaticValidationResult {
@@ -103,6 +104,7 @@ export function collectPredicateRefs(predicate: Predicate): {
         if (p.templateId) npcTemplates.push(p.templateId);
         break;
       case "npc_affinity":
+      case "npc_status":
         npcTargets.push(p.target);
         break;
       case "and":
@@ -271,6 +273,7 @@ export function predicateRequiresItem(predicate: Predicate | undefined, item: st
     case "tick_between":
     case "npc_exists":
     case "npc_affinity":
+    case "npc_status":
       return false;
   }
 }
@@ -402,7 +405,24 @@ export function validateWorldStatic(
 
   if (castConfig) {
     for (const tpl of castConfig.templates) {
-      if (!namePoolIds.has(tpl.namePoolId)) {
+      if (tpl.namePoolId === "$identity") {
+        if (!bundle.identityPool && !bundle.manifest.identityPool) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "warning",
+                tier: 1,
+                code: "MISSING_IDENTITY_POOL",
+                entityId: tpl.id,
+                message: `NPC template "${tpl.id}" uses "$identity" name pool, but identity-pool.json is not present.`,
+                hint: 'Enable world.identity and run "zerostory generate identity".',
+              },
+              `cast_template:${tpl.id}`,
+              provenance,
+            ),
+          );
+        }
+      } else if (!namePoolIds.has(tpl.namePoolId)) {
         diagnostics.push(
           attachProv(
             {
@@ -416,6 +436,70 @@ export function validateWorldStatic(
             provenance,
           ),
         );
+      }
+      if (tpl.characterProfileId) {
+        const isMc = tpl.characterProfileId === "mc";
+        const profileCfg = isMc
+          ? bundle.globalChunk.character
+          : bundle.globalChunk.characterProfiles?.[tpl.characterProfileId];
+        if (!profileCfg) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 1,
+                code: "UNKNOWN_CHARACTER_PROFILE",
+                entityId: tpl.id,
+                message: isMc
+                  ? `NPC template "${tpl.id}" references characterProfileId "mc", but world.character is not enabled.`
+                  : `NPC template "${tpl.id}" references unknown characterProfileId "${tpl.characterProfileId}".`,
+              },
+              `cast_template:${tpl.id}`,
+              provenance,
+            ),
+          );
+        } else if (tpl.slotOverrides) {
+          const pack = isMc
+            ? bundle.characterPack
+            : bundle.characterPacks?.[tpl.characterProfileId];
+          if (pack?.schemaVersion === 2) {
+            const slotIds = new Set(pack.slots.map((s) => s.id));
+            for (const [slotId, partId] of Object.entries(tpl.slotOverrides)) {
+              if (!slotIds.has(slotId)) {
+                diagnostics.push(
+                  attachProv(
+                    {
+                      severity: "error",
+                      tier: 1,
+                      code: "UNKNOWN_RIG_SLOT",
+                      entityId: tpl.id,
+                      message: `NPC template "${tpl.id}" slotOverrides references unknown slot "${slotId}" in profile "${tpl.characterProfileId}".`,
+                    },
+                    `cast_template:${tpl.id}`,
+                    provenance,
+                  ),
+                );
+              } else {
+                const parts = pack.parts[slotId] ?? [];
+                if (!parts.some((p) => p.id === partId)) {
+                  diagnostics.push(
+                    attachProv(
+                      {
+                        severity: "error",
+                        tier: 1,
+                        code: "UNKNOWN_RIG_PART",
+                        entityId: tpl.id,
+                        message: `NPC template "${tpl.id}" slotOverrides references unknown part "${partId}" in slot "${slotId}" of profile "${tpl.characterProfileId}".`,
+                      },
+                      `cast_template:${tpl.id}`,
+                      provenance,
+                    ),
+                  );
+                }
+              }
+            }
+          }
+        }
       }
     }
     for (const castAction of castConfig.actions) {
@@ -1084,19 +1168,23 @@ export function validateWorldStatic(
     }
   }
 
-  if (bundle.globalChunk.character) {
-    for (let i = 0; i < bundle.globalChunk.character.moodRules.length; i++) {
-      const rule = bundle.globalChunk.character.moodRules[i];
+  const validateCharacterConfig = (
+    label: string,
+    charCfg: NonNullable<WorldBundleData["globalChunk"]["character"]>,
+    charPack?: AnyCharacterAssetManifest,
+  ): void => {
+    for (let i = 0; i < charCfg.moodRules.length; i++) {
+      const rule = charCfg.moodRules[i];
       if (!rule) continue;
       const refs = collectPredicateRefs(rule.condition);
-      const consumerLabel = `character.moodRules[${i}]`;
+      const consumerLabel = `${label}.moodRules[${i}]`;
       for (const s of refs.stats) {
         if (!statIds.has(s)) {
           diagnostics.push({
             severity: "error",
             tier: 2,
             code: "UNKNOWN_STAT",
-            message: `Character mood rule #${i} ("${rule.mood}") references unknown stat "${s}".`,
+            message: `${label} mood rule #${i} ("${rule.mood}") references unknown stat "${s}".`,
           });
         }
       }
@@ -1106,7 +1194,7 @@ export function validateWorldStatic(
             severity: "error",
             tier: 2,
             code: "UNKNOWN_AXIS",
-            message: `Character mood rule #${i} ("${rule.mood}") references unknown axis "${a}".`,
+            message: `${label} mood rule #${i} ("${rule.mood}") references unknown axis "${a}".`,
           });
         }
       }
@@ -1116,25 +1204,23 @@ export function validateWorldStatic(
         addEntry(producerConsumerMap.items, item, "consumers", consumerLabel);
     }
 
-    const layerRules = bundle.globalChunk.character.rules ?? [];
+    const layerRules = charCfg.rules ?? [];
     const rigSlots =
-      bundle.characterPack?.schemaVersion === 2
-        ? new Map(bundle.characterPack.slots.map((s) => [s.id, s]))
-        : null;
-    const rigParts = bundle.characterPack?.schemaVersion === 2 ? bundle.characterPack.parts : null;
+      charPack?.schemaVersion === 2 ? new Map(charPack.slots.map((s) => [s.id, s])) : null;
+    const rigParts = charPack?.schemaVersion === 2 ? charPack.parts : null;
 
     for (let i = 0; i < layerRules.length; i++) {
       const rule = layerRules[i];
       if (!rule) continue;
       const refs = collectPredicateRefs(rule.condition);
-      const consumerLabel = `character.rules[${i}]`;
+      const consumerLabel = `${label}.rules[${i}]`;
       for (const s of refs.stats) {
         if (!statIds.has(s)) {
           diagnostics.push({
             severity: "error",
             tier: 2,
             code: "UNKNOWN_STAT",
-            message: `Character layer rule #${i} (slot "${rule.slot}") references unknown stat "${s}".`,
+            message: `${label} layer rule #${i} (slot "${rule.slot}") references unknown stat "${s}".`,
           });
         }
       }
@@ -1144,7 +1230,7 @@ export function validateWorldStatic(
             severity: "error",
             tier: 2,
             code: "UNKNOWN_AXIS",
-            message: `Character layer rule #${i} (slot "${rule.slot}") references unknown axis "${a}".`,
+            message: `${label} layer rule #${i} (slot "${rule.slot}") references unknown axis "${a}".`,
           });
         }
       }
@@ -1159,7 +1245,7 @@ export function validateWorldStatic(
             severity: "error",
             tier: 1,
             code: "UNKNOWN_RIG_SLOT",
-            message: `Character layer rule #${i} references unknown slot "${rule.slot}".`,
+            message: `${label} layer rule #${i} references unknown slot "${rule.slot}".`,
           });
         } else if (rule.part) {
           const partsForSlot = rigParts[rule.slot] ?? [];
@@ -1169,14 +1255,14 @@ export function validateWorldStatic(
               severity: "error",
               tier: 1,
               code: "UNKNOWN_RIG_PART",
-              message: `Character layer rule #${i} references unknown part "${rule.part}" in slot "${rule.slot}".`,
+              message: `${label} layer rule #${i} references unknown part "${rule.part}" in slot "${rule.slot}".`,
             });
           } else if (rule.variant && !matchedPart.variants?.[rule.variant]) {
             diagnostics.push({
               severity: "warning",
               tier: 1,
               code: "UNKNOWN_RIG_VARIANT",
-              message: `Character layer rule #${i} references missing variant "${rule.variant}" on part "${rule.part}".`,
+              message: `${label} layer rule #${i} references missing variant "${rule.variant}" on part "${rule.part}".`,
             });
           }
         }
@@ -1190,7 +1276,7 @@ export function validateWorldStatic(
             severity: "error",
             tier: 1,
             code: "UNKNOWN_RIG_ANCHOR_PARENT",
-            message: `Rig slot "${slot.id}" anchorFrom references unknown slot "${slot.anchorFrom}".`,
+            message: `${label} rig slot "${slot.id}" anchorFrom references unknown slot "${slot.anchorFrom}".`,
           });
           continue;
         }
@@ -1202,7 +1288,7 @@ export function validateWorldStatic(
               severity: "error",
               tier: 1,
               code: "CYCLIC_RIG_ANCHOR",
-              message: `Rig slot "${slot.id}" has a cyclic anchorFrom chain through "${cur}".`,
+              message: `${label} rig slot "${slot.id}" has a cyclic anchorFrom chain through "${cur}".`,
             });
             break;
           }
@@ -1210,6 +1296,19 @@ export function validateWorldStatic(
           cur = rigSlots.get(cur)?.anchorFrom;
         }
       }
+    }
+  };
+
+  if (bundle.globalChunk.character) {
+    validateCharacterConfig("character", bundle.globalChunk.character, bundle.characterPack);
+  }
+  if (bundle.globalChunk.characterProfiles) {
+    for (const [profileId, profileCfg] of Object.entries(bundle.globalChunk.characterProfiles)) {
+      validateCharacterConfig(
+        `characterProfiles.${profileId}`,
+        profileCfg,
+        bundle.characterPacks?.[profileId],
+      );
     }
   }
 

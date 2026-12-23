@@ -50,6 +50,12 @@ export const NpcAffinityPredicateSchema = z.object({
   value: z.number().finite(),
 });
 
+export const NpcStatusPredicateSchema = z.object({
+  op: z.literal("npc_status"),
+  target: z.string().min(1),
+  status: NpcStatusSchema,
+});
+
 export const LeafPredicateSchema = z.discriminatedUnion("op", [
   CmpPredicateSchema,
   CmpPhasePredicateSchema,
@@ -58,6 +64,7 @@ export const LeafPredicateSchema = z.discriminatedUnion("op", [
   TickBetweenPredicateSchema,
   NpcExistsPredicateSchema,
   NpcAffinityPredicateSchema,
+  NpcStatusPredicateSchema,
 ]);
 export type LeafPredicate = z.infer<typeof LeafPredicateSchema>;
 
@@ -76,6 +83,7 @@ export const PredicateSchema: z.ZodType<Predicate> = z.lazy(() =>
     TickBetweenPredicateSchema,
     NpcExistsPredicateSchema,
     NpcAffinityPredicateSchema,
+    NpcStatusPredicateSchema,
     z.object({
       op: z.literal("and"),
       predicates: z.array(PredicateSchema).min(1),

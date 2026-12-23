@@ -1,22 +1,26 @@
 <script lang="ts">
 import { page } from "$app/state";
-import { ApiError, connectStudioEvents, studioApi } from "$lib/api";
+import { ApiError, type PreviewUrlResponse, connectStudioEvents, studioApi } from "$lib/api";
+import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
 import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
 import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import {
+  type AnyCharacterAssetManifest,
   type AnyCharacterPackManifest,
   type CharacterAgeStage,
   type CharacterLayerRule,
   type CharacterMood,
+  type CharacterStyleId,
   type EndingCategory,
   type HarnessDiagnostic,
   IDENTITY_COUNTRY_CODES,
   type IdentityCountryCode,
   type ItemKind,
   type NpcCategory,
+  type WorldManifest,
   type WorldSourceConfig,
   WorldSourceConfigSchema,
 } from "@zerostory/schema";
@@ -36,6 +40,7 @@ const CHARACTER_MOODS: CharacterMood[] = [
   "triumphant",
   "dead",
 ];
+const CHARACTER_STYLE_IDS: CharacterStyleId[] = ["open-peeps", "notionists", "dogs"];
 const CHARACTER_AGE_STAGES: CharacterAgeStage[] = ["child", "young", "adult", "elder"];
 
 let mode = $state<EditorMode>("form");
@@ -55,6 +60,14 @@ let statusOk = $state(true);
 let diagnostics = $state<HarnessDiagnostic[]>([]);
 let hasCharacterPack = $state(false);
 let characterPack = $state<AnyCharacterPackManifest | undefined>(undefined);
+let characterPacks = $state<Record<string, { hasPack: boolean; pack?: AnyCharacterPackManifest }>>(
+  {},
+);
+let previewUrls = $state<PreviewUrlResponse | null>(null);
+let previewHash = $state<string>("");
+let builtCharacterPack = $state<AnyCharacterAssetManifest | null>(null);
+let builtCharacterPacks = $state<Record<string, AnyCharacterAssetManifest>>({});
+let activeCharProfileTab = $state<string>("mc");
 let sseConnected = $state(false);
 
 let newLocale = $state("");
@@ -100,6 +113,8 @@ async function loadWorld(): Promise<void> {
     diagnostics = res.diagnostics ?? [];
     hasCharacterPack = res.hasCharacterPack;
     characterPack = res.characterPack;
+    characterPacks = res.characterPacks ?? {};
+    void loadBuiltCharacterPacks();
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
   } finally {
@@ -175,6 +190,8 @@ async function handleSave(): Promise<boolean> {
     diagnostics = res.diagnostics;
     hasCharacterPack = res.hasCharacterPack;
     characterPack = res.characterPack;
+    characterPacks = res.characterPacks ?? {};
+    void loadBuiltCharacterPacks();
     const errs = res.diagnostics.filter((d) => d.severity === "error").length;
     const warns = res.diagnostics.filter((d) => d.severity === "warning").length;
     statusOk = errs === 0;
@@ -402,7 +419,8 @@ function updateTraitLocaleList(loc: string, raw: string): void {
 function addNpcTemplate(): void {
   if (!draft?.cast) return;
   const nextIdx = draft.cast.templates.length + 1;
-  const firstPool = Object.keys(draft.cast.namePools)[0] ?? "default_names";
+  const firstPool =
+    Object.keys(draft.cast.namePools)[0] ?? (draft.identity ? "$identity" : "default_names");
   draft.cast.templates = [
     ...draft.cast.templates,
     {
@@ -545,6 +563,49 @@ function updateCharacterRules(next: CharacterLayerRule[]): void {
   draft.character.rules = next.length > 0 ? next : undefined;
 }
 
+async function loadBuiltCharacterPacks(): Promise<void> {
+  if (!slug) return;
+  try {
+    const u = await studioApi.getPreviewUrls(slug);
+    previewUrls = u;
+    const res = await fetch(u.manifestUrl);
+    if (!res.ok) {
+      builtCharacterPack = null;
+      builtCharacterPacks = {};
+      return;
+    }
+    const m = (await res.json()) as WorldManifest;
+    previewHash = m.worldHash;
+    if (m.characterPack?.path) {
+      const pRes = await fetch(
+        `${u.previewUrl}__pack__/${m.characterPack.path}?v=${encodeURIComponent(m.worldHash)}`,
+      );
+      builtCharacterPack = pRes.ok ? ((await pRes.json()) as AnyCharacterAssetManifest) : null;
+    } else {
+      builtCharacterPack = null;
+    }
+    const extra: Record<string, AnyCharacterAssetManifest> = {};
+    if (m.characterPacks) {
+      await Promise.all(
+        Object.entries(m.characterPacks).map(async ([pid, ref]) => {
+          try {
+            const pRes = await fetch(
+              `${u.previewUrl}__pack__/${ref.path}?v=${encodeURIComponent(m.worldHash)}`,
+            );
+            if (pRes.ok) extra[pid] = (await pRes.json()) as AnyCharacterAssetManifest;
+          } catch {
+            // ignore individual pack load errors
+          }
+        }),
+      );
+    }
+    builtCharacterPacks = extra;
+  } catch {
+    builtCharacterPack = null;
+    builtCharacterPacks = {};
+  }
+}
+
 function addAgeStage(): void {
   if (!draft?.character) return;
   const stages = draft.character.ageStages ?? [];
@@ -554,6 +615,92 @@ function addAgeStage(): void {
 function removeAgeStage(index: number): void {
   if (!draft?.character?.ageStages) return;
   draft.character.ageStages = draft.character.ageStages.filter((_, i) => i !== index);
+}
+
+function addCharacterProfile(): void {
+  if (!draft) return;
+  const existing = draft.characterProfiles ?? {};
+  let idx = Object.keys(existing).length + 1;
+  let id = `pet_${idx}`;
+  while (existing[id] || id === "mc") {
+    idx += 1;
+    id = `pet_${idx}`;
+  }
+  draft.characterProfiles = {
+    ...existing,
+    [id]: {
+      defaultMood: "neutral",
+      moodRules: [],
+      ageStages: [],
+      rules: [],
+    },
+  };
+  activeCharProfileTab = id;
+}
+
+function removeCharacterProfile(profileId: string): void {
+  if (!draft?.characterProfiles) return;
+  const { [profileId]: _removed, ...rest } = draft.characterProfiles;
+  draft.characterProfiles = Object.keys(rest).length > 0 ? rest : undefined;
+  if (activeCharProfileTab === profileId) {
+    activeCharProfileTab = "mc";
+  }
+}
+
+function renameCharacterProfile(oldId: string, nextRaw: string): void {
+  if (!draft?.characterProfiles) return;
+  const nextId = nextRaw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "_");
+  if (!nextId || nextId === oldId || nextId === "mc" || draft.characterProfiles[nextId]) return;
+  const next: typeof draft.characterProfiles = {};
+  for (const [k, v] of Object.entries(draft.characterProfiles)) {
+    next[k === oldId ? nextId : k] = v;
+  }
+  draft.characterProfiles = next;
+  if (activeCharProfileTab === oldId) {
+    activeCharProfileTab = nextId;
+  }
+  if (draft.cast) {
+    for (const tpl of draft.cast.templates) {
+      if (tpl.characterProfileId === oldId) tpl.characterProfileId = nextId;
+    }
+  }
+}
+
+function addProfileAgeStage(profileId: string): void {
+  const cfg = draft?.characterProfiles?.[profileId];
+  if (!cfg) return;
+  cfg.ageStages = [...(cfg.ageStages ?? []), { stage: "adult", minPhase: 1 }];
+}
+
+function removeProfileAgeStage(profileId: string, index: number): void {
+  const cfg = draft?.characterProfiles?.[profileId];
+  if (!cfg?.ageStages) return;
+  cfg.ageStages = cfg.ageStages.filter((_, i) => i !== index);
+}
+
+function setTemplateSlotOverridesText(tplIndex: number, raw: string): void {
+  const tpl = draft?.cast?.templates[tplIndex];
+  if (!tpl) return;
+  const pairs = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const next: Record<string, string> = {};
+  for (const pair of pairs) {
+    const [slot, part] = pair.split("=").map((s) => s.trim());
+    if (slot && part) next[slot] = part;
+  }
+  tpl.slotOverrides = Object.keys(next).length > 0 ? next : undefined;
+}
+
+function formatSlotOverrides(overrides?: Record<string, string>): string {
+  if (!overrides) return "";
+  return Object.entries(overrides)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(", ");
 }
 
 function toggleIdentity(enabled: boolean): void {
@@ -1479,22 +1626,55 @@ $effect(() => {
       </div>
     </section>
 
-    <!-- 8. Opt-in Systems: Reactive Character & Identity Pool -->
+    <!-- 8. Opt-in Systems: Reactive Characters & Identity Pool -->
     <div class="grid-2-panels">
       <section class="panel">
         <div class="panel-header">
-          <h2>Reactive Character (Opt-In)</h2>
-          <label class="toggle-row compact">
-            <input
-              type="checkbox"
-              checked={Boolean(draft.character)}
-              onchange={(e) => toggleCharacter((e.currentTarget as HTMLInputElement).checked)}
-            />
-            <span>Enable</span>
-          </label>
+          <h2>Reactive Characters ({(draft.character ? 1 : 0) + Object.keys(draft.characterProfiles ?? {}).length})</h2>
+          <div class="header-actions">
+            <button type="button" class="btn btn-sm" onclick={addCharacterProfile}>
+              <Icon name="plus" size={13} /> Add Profile
+            </button>
+          </div>
         </div>
         <div class="panel-body form-stack">
-          {#if draft.character}
+          <div class="profile-tab-bar" role="tablist" aria-label="Reactive character profiles">
+            <button
+              type="button"
+              role="tab"
+              class="btn btn-sm"
+              class:btn-primary={activeCharProfileTab === "mc"}
+              aria-selected={activeCharProfileTab === "mc"}
+              onclick={() => (activeCharProfileTab = "mc")}
+            >
+              MC (Default){draft.character ? "" : " · off"}
+            </button>
+            {#each Object.keys(draft.characterProfiles ?? {}) as pid (pid)}
+              <button
+                type="button"
+                role="tab"
+                class="btn btn-sm mono"
+                class:btn-primary={activeCharProfileTab === pid}
+                aria-selected={activeCharProfileTab === pid}
+                onclick={() => (activeCharProfileTab = pid)}
+              >
+                {pid}
+              </button>
+            {/each}
+          </div>
+
+          {#if activeCharProfileTab === "mc"}
+            <label class="toggle-row compact">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.character)}
+                onchange={(e) => toggleCharacter((e.currentTarget as HTMLInputElement).checked)}
+              />
+              <span>Enable MC Reactive Character (human Cast templates can reuse <code class="mono">mc</code>)</span>
+            </label>
+          {/if}
+
+          {#if activeCharProfileTab === "mc" && draft.character}
             {#if !hasCharacterPack}
               <div class="banner banner-warning" role="status">
                 <span>
@@ -1536,6 +1716,65 @@ $effect(() => {
               </label>
             </div>
 
+            <div class="grid-3">
+              <label class="field">
+                <span class="field-label">DiceBear Generator</span>
+                <select
+                  class="select mono"
+                  aria-label="MC DiceBear style"
+                  value={draft.character.generator?.styleId ?? ""}
+                  onchange={(e) => {
+                    if (!draft?.character) return;
+                    const val = (e.currentTarget as HTMLSelectElement).value;
+                    if (val === "") {
+                      draft.character.generator = undefined;
+                    } else {
+                      draft.character.generator = {
+                        kind: "dicebear",
+                        styleId: val as CharacterStyleId,
+                        seed: draft.character.generator?.seed ?? draft.slug,
+                      };
+                    }
+                  }}
+                >
+                  <option value="">None (static pack)</option>
+                  {#each CHARACTER_STYLE_IDS as styleId}
+                    <option value={styleId}>{styleId}</option>
+                  {/each}
+                </select>
+              </label>
+              {#if draft.character.generator}
+                <label class="field">
+                  <span class="field-label">Generator Seed</span>
+                  <input
+                    class="input mono"
+                    type="text"
+                    aria-label="MC DiceBear seed"
+                    bind:value={draft.character.generator.seed}
+                  />
+                </label>
+                <label class="field">
+                  <span class="field-label">Variants</span>
+                  <input
+                    class="input tabular"
+                    type="number"
+                    min="1"
+                    max="16"
+                    step="1"
+                    aria-label="MC DiceBear variants"
+                    value={draft.character.generator.variants ?? 1}
+                    oninput={(e) => {
+                      if (!draft?.character?.generator) return;
+                      const n = Number((e.currentTarget as HTMLInputElement).value);
+                      draft.character.generator.variants = Number.isFinite(n)
+                        ? Math.max(1, Math.min(16, Math.trunc(n)))
+                        : 1;
+                    }}
+                  />
+                </label>
+              {/if}
+            </div>
+
             <CharacterRulesEditor
               rules={draft.character.rules ?? []}
               onChange={updateCharacterRules}
@@ -1555,13 +1794,20 @@ $effect(() => {
               {#if !draft.character.ageStages || draft.character.ageStages.length === 0}
                 <p class="empty-note">No phase-based age stages.</p>
               {:else}
+                <datalist id="mc-age-stage-options">
+                  {#each CHARACTER_AGE_STAGES as s}
+                    <option value={s}></option>
+                  {/each}
+                </datalist>
                 {#each draft.character.ageStages as st, i}
                   <div class="pair-row">
-                    <select class="select mono" aria-label="Age stage {i + 1}" bind:value={st.stage}>
-                      {#each CHARACTER_AGE_STAGES as s}
-                        <option value={s}>{s}</option>
-                      {/each}
-                    </select>
+                    <input
+                      class="input mono"
+                      type="text"
+                      list="mc-age-stage-options"
+                      aria-label="Age stage {i + 1}"
+                      bind:value={st.stage}
+                    />
                     <input
                       class="input tabular"
                       type="number"
@@ -1590,8 +1836,198 @@ $effect(() => {
                 Edit mood rules in JSON
               </button>
             </div>
-          {:else}
-            <p class="empty-note">Disabled. Enable to configure mood/rig rules, age stages, and character packs.</p>
+          {:else if activeCharProfileTab === "mc"}
+            <p class="empty-note">Disabled. Enable MC Reactive Character above, or click <strong>Add Profile</strong> to create a profile for pets or non-human Cast types.</p>
+          {:else if draft.characterProfiles?.[activeCharProfileTab]}
+            {@const profileId = activeCharProfileTab}
+            {@const profileCfg = draft.characterProfiles[profileId]}
+            {@const packMeta = characterPacks[profileId]}
+            {#if profileCfg}
+            <div class="ending-top">
+              <label class="field" style="flex: 0 0 150px;">
+                <span class="field-label">Profile ID</span>
+                <input
+                  class="input mono"
+                  type="text"
+                  aria-label="Profile ID {profileId}"
+                  value={profileId}
+                  onchange={(e) =>
+                    renameCharacterProfile(profileId, (e.currentTarget as HTMLInputElement).value)}
+                />
+              </label>
+              <label class="field" style="flex: 0 0 130px;">
+                <span class="field-label">Default Mood</span>
+                <select
+                  class="select mono"
+                  aria-label="Profile {profileId} default mood"
+                  value={profileCfg.defaultMood ?? "neutral"}
+                  onchange={(e) => {
+                    profileCfg.defaultMood = (e.currentTarget as HTMLSelectElement)
+                      .value as CharacterMood;
+                  }}
+                >
+                  {#each CHARACTER_MOODS as mood}
+                    <option value={mood}>{mood}</option>
+                  {/each}
+                </select>
+              </label>
+              <label class="field" style="flex: 1; min-width: 140px;">
+                <span class="field-label">Pack Path (optional)</span>
+                <input
+                  class="input mono"
+                  type="text"
+                  placeholder="assets/characters/{profileId}"
+                  aria-label="Profile {profileId} pack path"
+                  value={profileCfg.packPath ?? ""}
+                  oninput={(e) => {
+                    const val = (e.currentTarget as HTMLInputElement).value;
+                    profileCfg.packPath = val === "" ? undefined : val;
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                style="align-self: flex-end;"
+                aria-label="Remove profile {profileId}"
+                onclick={() => removeCharacterProfile(profileId)}
+              >
+                <Icon name="trash" size={14} /> Remove
+              </button>
+            </div>
+
+            {#if packMeta && !packMeta.hasPack}
+              <div class="banner banner-warning" role="status">
+                <span>
+                  Missing character pack: <code class="mono">{profileCfg.packPath || `assets/characters/${profileId}`}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found.
+                </span>
+              </div>
+            {/if}
+
+            <div class="grid-3">
+              <label class="field">
+                <span class="field-label">DiceBear Generator</span>
+                <select
+                  class="select mono"
+                  aria-label="Profile {profileId} DiceBear style"
+                  value={profileCfg.generator?.styleId ?? ""}
+                  onchange={(e) => {
+                    const val = (e.currentTarget as HTMLSelectElement).value;
+                    if (val === "") {
+                      profileCfg.generator = undefined;
+                    } else {
+                      profileCfg.generator = {
+                        kind: "dicebear",
+                        styleId: val as CharacterStyleId,
+                        seed: profileCfg.generator?.seed ?? `${draft?.slug ?? "world"}-${profileId}`,
+                      };
+                    }
+                  }}
+                >
+                  <option value="">None (static pack)</option>
+                  {#each CHARACTER_STYLE_IDS as styleId}
+                    <option value={styleId}>{styleId}</option>
+                  {/each}
+                </select>
+              </label>
+              {#if profileCfg.generator}
+                <label class="field">
+                  <span class="field-label">Generator Seed</span>
+                  <input
+                    class="input mono"
+                    type="text"
+                    aria-label="Profile {profileId} DiceBear seed"
+                    bind:value={profileCfg.generator.seed}
+                  />
+                </label>
+                <label class="field">
+                  <span class="field-label">Variants</span>
+                  <input
+                    class="input tabular"
+                    type="number"
+                    min="1"
+                    max="16"
+                    step="1"
+                    aria-label="Profile {profileId} DiceBear variants"
+                    value={profileCfg.generator.variants ?? 1}
+                    oninput={(e) => {
+                      if (!profileCfg.generator) return;
+                      const n = Number((e.currentTarget as HTMLInputElement).value);
+                      profileCfg.generator.variants = Number.isFinite(n)
+                        ? Math.max(1, Math.min(16, Math.trunc(n)))
+                        : 1;
+                    }}
+                  />
+                </label>
+              {/if}
+            </div>
+
+            <CharacterRulesEditor
+              rules={profileCfg.rules ?? []}
+              onChange={(next) => {
+                profileCfg.rules = next.length > 0 ? next : undefined;
+              }}
+              stats={draft.stats}
+              axes={draft.axes}
+              items={draft.items ?? []}
+              characterPack={packMeta?.pack}
+              titleLabel={`characterProfiles.${profileId}.rules[]`}
+            />
+
+            <div class="sub-list">
+              <div class="sub-list-header">
+                <span class="field-label">Age Stages (optional — 0, 2, or N stages)</span>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  onclick={() => addProfileAgeStage(profileId)}
+                >
+                  <Icon name="plus" size={13} /> Add Stage
+                </button>
+              </div>
+              {#if !profileCfg.ageStages || profileCfg.ageStages.length === 0}
+                <p class="empty-note">No age stages (static / non-aging profile).</p>
+              {:else}
+                {#each profileCfg.ageStages as st, stIdx}
+                  <div class="pair-row">
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="puppy / adult"
+                      aria-label="Profile {profileId} stage {stIdx + 1}"
+                      bind:value={st.stage}
+                    />
+                    <input
+                      class="input tabular"
+                      type="number"
+                      min="1"
+                      step="1"
+                      aria-label="Profile {profileId} stage {stIdx + 1} minPhase"
+                      bind:value={st.minPhase}
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      aria-label="Remove profile {profileId} stage {stIdx + 1}"
+                      onclick={() => removeProfileAgeStage(profileId, stIdx)}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                {/each}
+              {/if}
+            </div>
+            {/if}
+          {/if}
+
+          {#if previewUrls && (builtCharacterPack || Object.keys(builtCharacterPacks).length > 0)}
+            <CharacterRigPreview
+              world={draft}
+              pack={builtCharacterPack}
+              packs={builtCharacterPacks}
+              packBaseUrl="{previewUrls.previewUrl}__pack__"
+              cacheBust={previewHash}
+            />
           {/if}
         </div>
       </section>
@@ -1703,6 +2139,9 @@ $effect(() => {
             <div class="sub-list-header">
               <span class="field-label">Name Pools (comma-separated, equal length per locale)</span>
               <div class="inline-add">
+                {#if draft.identity}
+                  <span class="badge mono">Identity Pool ($identity) active</span>
+                {/if}
                 <input
                   class="input input-compact mono"
                   type="text"
@@ -1804,6 +2243,9 @@ $effect(() => {
                     <label class="field">
                       <span class="field-label">Name Pool</span>
                       <select class="select mono" bind:value={tpl.namePoolId}>
+                        {#if draft.identity || tpl.namePoolId === "$identity"}
+                          <option value="$identity">Identity Pool ($identity)</option>
+                        {/if}
                         {#each Object.keys(draft.cast.namePools) as poolId}
                           <option value={poolId}>{poolId}</option>
                         {/each}
@@ -1820,6 +2262,57 @@ $effect(() => {
                     <label class="field">
                       <span class="field-label">Trait Count</span>
                       <input class="input tabular" type="number" min="0" max="3" step="1" bind:value={tpl.traitCount} />
+                    </label>
+                  </div>
+                  <div class="grid-3">
+                    <label class="field">
+                      <span class="field-label">Character Profile</span>
+                      <select
+                        class="select mono"
+                        aria-label="Template {i + 1} character profile"
+                        value={tpl.characterProfileId ?? ""}
+                        onchange={(e) => {
+                          const val = (e.currentTarget as HTMLSelectElement).value;
+                          tpl.characterProfileId = val === "" ? undefined : val;
+                        }}
+                      >
+                        <option value="">None (icon only)</option>
+                        {#if draft.character}
+                          <option value="mc">mc (Reuse MC)</option>
+                        {/if}
+                        {#each Object.keys(draft.characterProfiles ?? {}) as pid}
+                          <option value={pid}>{pid}</option>
+                        {/each}
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Initial Age Offset</span>
+                      <input
+                        class="input tabular"
+                        type="number"
+                        min="0"
+                        max="1000"
+                        step="1"
+                        placeholder="0"
+                        aria-label="Template {i + 1} initial age offset"
+                        value={tpl.initialAgeOffset ?? ""}
+                        oninput={(e) => {
+                          const raw = (e.currentTarget as HTMLInputElement).value;
+                          tpl.initialAgeOffset = raw === "" ? undefined : Math.max(0, Number(raw));
+                        }}
+                      />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Slot Overrides (slot=part)</span>
+                      <input
+                        class="input mono"
+                        type="text"
+                        placeholder="breed=corgi, outfit=suit"
+                        aria-label="Template {i + 1} slot overrides"
+                        value={formatSlotOverrides(tpl.slotOverrides)}
+                        onchange={(e) =>
+                          setTemplateSlotOverridesText(i, (e.currentTarget as HTMLInputElement).value)}
+                      />
                     </label>
                   </div>
                 </div>
@@ -2200,6 +2693,14 @@ $effect(() => {
     color: var(--ink-primary);
     resize: vertical;
   }
+  .profile-tab-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
   .cli-hint {
     font-size: 12px;
     color: var(--ink-muted);

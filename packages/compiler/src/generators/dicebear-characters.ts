@@ -37,47 +37,70 @@ export interface GenerateCharactersResult {
 export async function generateDicebearCharacters(
   worldDir: string,
   world: WorldSourceConfig,
+  profileId?: string,
 ): Promise<GenerateCharactersResult> {
-  const gen = world.character?.generator;
+  const extraProfileId = profileId && profileId !== "mc" ? profileId : undefined;
+  const isExtraProfile = Boolean(extraProfileId);
+  const profileCfg = extraProfileId ? world.characterProfiles?.[extraProfileId] : world.character;
+  const gen = profileCfg?.generator;
   if (!gen || gen.kind !== "dicebear") {
     throw new Error(
-      'world.json does not define character.generator ({ kind: "dicebear", styleId, seed, variants? }).',
+      isExtraProfile
+        ? `world.json characterProfiles.${profileId} does not define generator ({ kind: "dicebear", styleId, seed, variants? }).`
+        : 'world.json does not define character.generator ({ kind: "dicebear", styleId, seed, variants? }).',
     );
   }
 
-  let createAvatar: (style: unknown, options: Record<string, unknown>) => { toString(): string };
-  let styleMod: unknown;
+  let AvatarCtor: new (style: unknown, options: Record<string, unknown>) => { toString(): string };
+  let StyleCtor: new (definition: unknown) => unknown;
+  let styleDef: unknown;
   try {
     const core = (await import("@dicebear/core")) as {
-      createAvatar: typeof createAvatar;
+      Avatar: typeof AvatarCtor;
+      Style: typeof StyleCtor;
     };
-    createAvatar = core.createAvatar;
+    AvatarCtor = core.Avatar;
+    StyleCtor = core.Style;
     if (gen.styleId === "open-peeps") {
-      styleMod = await import("@dicebear/open-peeps");
+      const mod = (await import("@dicebear/styles/open-peeps.json", {
+        with: { type: "json" },
+      })) as { default: unknown };
+      styleDef = mod.default;
+    } else if (gen.styleId === "dogs") {
+      const mod = (await import("@dicebear/styles/dogs.json", {
+        with: { type: "json" },
+      })) as { default: unknown };
+      styleDef = mod.default;
     } else {
-      styleMod = await import("@dicebear/notionists");
+      const mod = (await import("@dicebear/styles/notionists.json", {
+        with: { type: "json" },
+      })) as { default: unknown };
+      styleDef = mod.default;
     }
   } catch {
     throw new OptionalDependencyError(
-      `@dicebear/core, @dicebear/${gen.styleId}`,
+      "@dicebear/core, @dicebear/styles",
       "zerostory generate characters",
     );
   }
+  const style = new StyleCtor(styleDef);
 
-  const relOut = world.character?.packPath ?? "assets/characters";
+  const relOut =
+    profileCfg?.packPath ??
+    (isExtraProfile ? `assets/characters/${profileId}` : "assets/characters");
   const outDir = confinePath(worldDir, relOut, relOut);
   if (!existsSync(outDir)) mkdirSync(outDir, { recursive: true });
 
   const moods = Array.from(
     new Set<CharacterMood>([
-      world.character?.defaultMood ?? "neutral",
+      profileCfg?.defaultMood ?? "neutral",
       ...DEFAULT_MOODS,
-      ...(world.character?.moodRules.map((r) => r.mood) ?? []),
+      ...(profileCfg?.moodRules.map((r) => r.mood) ?? []),
     ]),
   );
   const ageStages: CharacterAgeStage[] =
-    world.character?.ageStages && world.character.ageStages.length > 0
-      ? Array.from(new Set(world.character.ageStages.map((a) => a.stage)))
+    profileCfg?.ageStages && profileCfg.ageStages.length > 0
+      ? Array.from(new Set(profileCfg.ageStages.map((a) => a.stage)))
       : ["adult"];
   const variants = gen.variants ?? 1;
 
@@ -91,7 +114,7 @@ export async function generateDicebearCharacters(
         const key = variants > 1 ? `v${v}_${ageStage}_${mood}` : `${ageStage}_${mood}`;
         const fileName = `${key}.svg`;
         const options = buildStyleOptions(gen.styleId, baseSeed, mood, ageStage);
-        const rawSvg = createAvatar(styleMod, {
+        const rawSvg = new AvatarCtor(style, {
           seed: baseSeed,
           size: 168,
           ...options,
@@ -116,7 +139,7 @@ export async function generateDicebearCharacters(
 
   const packManifest: CharacterPackManifest = {
     schemaVersion: 1,
-    id: `${world.slug}-dicebear`,
+    id: isExtraProfile ? `${world.slug}-dicebear-${profileId}` : `${world.slug}-dicebear`,
     format: "svg",
     width: 168,
     height: 168,
@@ -132,13 +155,37 @@ export async function generateDicebearCharacters(
 }
 
 function buildStyleOptions(
-  styleId: "open-peeps" | "notionists",
+  styleId: "open-peeps" | "notionists" | "dogs",
   seed: string,
   mood: CharacterMood,
   ageStage: CharacterAgeStage,
 ): Record<string, unknown> {
-  const isOlder = ageStage === "adult" || ageStage === "elder";
+  const isOlder = ageStage === "adult" || ageStage === "elder" || ageStage === "senior";
   const hasBeard = isOlder && (seed.charCodeAt(0) & 1) === 1;
+
+  if (styleId === "dogs") {
+    const dogMap: Record<
+      CharacterMood,
+      { eyesVariant: string[]; mouthVariant: string[]; toyProbability?: number }
+    > = {
+      neutral: {
+        eyesVariant: ageStage === "puppy" || ageStage === "child" ? ["puppy"] : ["round"],
+        mouthVariant: ["line"],
+      },
+      happy: {
+        eyesVariant: ageStage === "elder" || ageStage === "senior" ? ["relaxed"] : ["happy"],
+        mouthVariant: ["smile"],
+      },
+      stressed: { eyesVariant: ["sideeye"], mouthVariant: ["ooh"] },
+      distressed: { eyesVariant: ["squint"], mouthVariant: ["pant"] },
+      triumphant: { eyesVariant: ["wink"], mouthVariant: ["grin"], toyProbability: 100 },
+      dead: { eyesVariant: ["sleepy"], mouthVariant: ["tongue"] },
+    };
+    return {
+      ...dogMap[mood],
+      collarProbability: isOlder ? 100 : 30,
+    };
+  }
 
   if (styleId === "open-peeps") {
     const faceMap: Record<CharacterMood, string[]> = {
@@ -150,21 +197,46 @@ function buildStyleOptions(
       dead: ["eyesClosed"],
     };
     return {
-      face: faceMap[mood],
+      expressionVariant: faceMap[mood],
       facialHairProbability: hasBeard ? 100 : 0,
-      ...(ageStage === "elder"
-        ? { headContrastColor: ["9e9e9e", "bdbdbd"], accessoriesProbability: 50 }
-        : {}),
+      ...(ageStage === "elder" ? { accessoriesProbability: 50 } : {}),
     };
   }
 
-  const notionMap: Record<CharacterMood, { eyes: string[]; brows: string[]; lips: string[] }> = {
-    neutral: { eyes: ["variant01"], brows: ["variant01"], lips: ["variant01"] },
-    happy: { eyes: ["variant02"], brows: ["variant02"], lips: ["variant05"] },
-    stressed: { eyes: ["variant03"], brows: ["variant08"], lips: ["variant12"] },
-    distressed: { eyes: ["variant04"], brows: ["variant10"], lips: ["variant18"] },
-    triumphant: { eyes: ["variant05"], brows: ["variant04"], lips: ["variant22"] },
-    dead: { eyes: ["variant04"], brows: ["variant12"], lips: ["variant28"] },
+  const notionMap: Record<
+    CharacterMood,
+    { eyesVariant: string[]; eyebrowsVariant: string[]; mouthVariant: string[] }
+  > = {
+    neutral: {
+      eyesVariant: ["variant01"],
+      eyebrowsVariant: ["variant01"],
+      mouthVariant: ["variant01"],
+    },
+    happy: {
+      eyesVariant: ["variant02"],
+      eyebrowsVariant: ["variant02"],
+      mouthVariant: ["variant05"],
+    },
+    stressed: {
+      eyesVariant: ["variant03"],
+      eyebrowsVariant: ["variant08"],
+      mouthVariant: ["variant12"],
+    },
+    distressed: {
+      eyesVariant: ["variant04"],
+      eyebrowsVariant: ["variant10"],
+      mouthVariant: ["variant18"],
+    },
+    triumphant: {
+      eyesVariant: ["variant05"],
+      eyebrowsVariant: ["variant04"],
+      mouthVariant: ["variant22"],
+    },
+    dead: {
+      eyesVariant: ["variant04"],
+      eyebrowsVariant: ["variant12"],
+      mouthVariant: ["variant28"],
+    },
   };
   return {
     ...notionMap[mood],

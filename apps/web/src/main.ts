@@ -167,6 +167,7 @@ async function boot(): Promise<void> {
   let busy = false;
   let activeTab: "story" | "cast" | "character" = "story";
   let openGiftNpcId: string | null = null;
+  let detailNpcId: string | null = null;
   let errorMessage: string | null = null;
   let retryHandler: (() => Promise<void>) | null = null;
   let renderedCardFile: File | null = null;
@@ -181,10 +182,19 @@ async function boot(): Promise<void> {
   const audio = createAudioPlayer(storage);
   const randomSeed = () => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
 
-  function toCardLayers(layers?: ResolvedCharacterLayer[]): CharacterCardLayer[] | undefined {
-    if (!characterPack || characterFailed || !layers || layers.length === 0) return undefined;
-    const canvasW = characterPack.schemaVersion === 2 ? characterPack.canvas.width : undefined;
-    const canvasH = characterPack.schemaVersion === 2 ? characterPack.canvas.height : undefined;
+  function toCardLayers(
+    layers?: ResolvedCharacterLayer[],
+    canvas?: { width: number; height: number },
+    isMc = true,
+  ): CharacterCardLayer[] | undefined {
+    if (!layers || layers.length === 0) return undefined;
+    if (isMc && (!characterPack || characterFailed)) return undefined;
+    const canvasW =
+      canvas?.width ??
+      (isMc && characterPack?.schemaVersion === 2 ? characterPack.canvas.width : undefined);
+    const canvasH =
+      canvas?.height ??
+      (isMc && characterPack?.schemaVersion === 2 ? characterPack.canvas.height : undefined);
     return layers.map((layer) => ({
       url: `${packBase}/${layer.path.replace(/^\/+/, "")}?v=${encodeURIComponent(manifest.worldHash)}`,
       pixelated: layer.pixelated,
@@ -195,8 +205,12 @@ async function boot(): Promise<void> {
     }));
   }
 
-  function buildCharacterRigEl(layers?: ResolvedCharacterLayer[]): HTMLElement | null {
-    const cardLayers = toCardLayers(layers);
+  function buildCharacterRigEl(
+    layers?: ResolvedCharacterLayer[],
+    canvas?: { width: number; height: number },
+    isMc = true,
+  ): HTMLElement | null {
+    const cardLayers = toCardLayers(layers, canvas, isMc);
     if (!cardLayers || cardLayers.length === 0) return null;
     if (cardLayers.length === 1 && cardLayers[0]?.x === 0 && cardLayers[0]?.y === 0) {
       const only = cardLayers[0];
@@ -204,7 +218,7 @@ async function boot(): Promise<void> {
       img.src = only.url;
       img.alt = "";
       img.addEventListener("error", () => {
-        characterFailed = true;
+        if (isMc) characterFailed = true;
         img.hidden = true;
       });
       return img;
@@ -405,13 +419,90 @@ async function boot(): Promise<void> {
     stageTop.appendChild(charBtn);
     stage.appendChild(stageTop);
 
-    if (
-      characterPack &&
-      view.characterLayers &&
-      view.characterLayers.length > 0 &&
-      !characterFailed
-    ) {
-      const badge = createEl("div", "avatar-badge avatar-badge-static");
+    const hasMcPortrait = Boolean(
+      characterPack && view.characterLayers && view.characterLayers.length > 0 && !characterFailed,
+    );
+    const activeNpc = view.activeNpc;
+    const hasNpcPortrait = Boolean(
+      activeNpc?.characterLayers && activeNpc.characterLayers.length > 0,
+    );
+
+    if (hasMcPortrait && hasNpcPortrait && activeNpc) {
+      const pair = createEl("div", "stage-portrait-pair");
+      const mcBtn = createEl("button", "avatar-badge avatar-badge-static pair-mc");
+      mcBtn.type = "button";
+      mcBtn.setAttribute("aria-label", ui("ui.character_btn", "Character"));
+      mcBtn.addEventListener("click", () => {
+        activeTab = "character";
+        render(session.getView());
+      });
+      const mcRig = buildCharacterRigEl(view.characterLayers);
+      if (mcRig) {
+        mcBtn.appendChild(mcRig);
+        pair.appendChild(mcBtn);
+      }
+
+      const npcWrap = createEl("button", `stage-npc-wrap status-${activeNpc.status}`);
+      npcWrap.type = "button";
+      npcWrap.dataset.action = "open-npc-detail";
+      npcWrap.dataset.npcId = activeNpc.id;
+      npcWrap.setAttribute("aria-label", `${activeNpc.name} (${activeNpc.role})`);
+      npcWrap.addEventListener("click", () => {
+        detailNpcId = activeNpc.id;
+        render(session.getView());
+      });
+      const npcAvatar = createEl("div", "avatar-badge pair-npc");
+      const npcRig = buildCharacterRigEl(
+        activeNpc.characterLayers,
+        activeNpc.characterCanvas,
+        false,
+      );
+      if (npcRig) npcAvatar.appendChild(npcRig);
+      npcWrap.appendChild(npcAvatar);
+      const npcPill = createEl(
+        "span",
+        "stage-npc-pill",
+        `${activeNpc.name} · ${activeNpc.affinity}`,
+      );
+      npcWrap.appendChild(npcPill);
+      pair.appendChild(npcWrap);
+      stage.appendChild(pair);
+    } else if (hasNpcPortrait && activeNpc) {
+      const npcWrap = createEl(
+        "button",
+        `stage-npc-wrap stage-npc-solo status-${activeNpc.status}`,
+      );
+      npcWrap.type = "button";
+      npcWrap.dataset.action = "open-npc-detail";
+      npcWrap.dataset.npcId = activeNpc.id;
+      npcWrap.setAttribute("aria-label", `${activeNpc.name} (${activeNpc.role})`);
+      npcWrap.addEventListener("click", () => {
+        detailNpcId = activeNpc.id;
+        render(session.getView());
+      });
+      const npcAvatar = createEl("div", "avatar-badge pair-npc");
+      const npcRig = buildCharacterRigEl(
+        activeNpc.characterLayers,
+        activeNpc.characterCanvas,
+        false,
+      );
+      if (npcRig) npcAvatar.appendChild(npcRig);
+      npcWrap.appendChild(npcAvatar);
+      const npcPill = createEl(
+        "span",
+        "stage-npc-pill",
+        `${activeNpc.name} · ${activeNpc.affinity}`,
+      );
+      npcWrap.appendChild(npcPill);
+      stage.appendChild(npcWrap);
+    } else if (hasMcPortrait) {
+      const badge = createEl("button", "avatar-badge avatar-badge-static");
+      badge.type = "button";
+      badge.setAttribute("aria-label", ui("ui.character_btn", "Character"));
+      badge.addEventListener("click", () => {
+        activeTab = "character";
+        render(session.getView());
+      });
       const rigEl = buildCharacterRigEl(view.characterLayers);
       if (rigEl) {
         badge.appendChild(rigEl);
@@ -526,9 +617,35 @@ async function boot(): Promise<void> {
       card.dataset.npcCategory = npc.category;
 
       const top = createEl("div", "npc-card-top");
-      const badge = createEl("div", `npc-badge cat-${npc.category}`);
-      badge.appendChild(createIconSvg(CATEGORY_ICONS[npc.category], "npc-badge-icon"));
-      top.appendChild(badge);
+      const npcRig =
+        npc.characterLayers && npc.characterLayers.length > 0
+          ? buildCharacterRigEl(npc.characterLayers, npc.characterCanvas, false)
+          : null;
+      if (npcRig) {
+        const portraitBtn = createEl("button", `npc-portrait-btn status-${npc.status}`);
+        portraitBtn.type = "button";
+        portraitBtn.dataset.action = "open-npc-detail";
+        portraitBtn.dataset.npcId = npc.id;
+        portraitBtn.setAttribute("aria-label", `${npc.name} details`);
+        portraitBtn.addEventListener("click", () => {
+          detailNpcId = npc.id;
+          render(session.getView());
+        });
+        portraitBtn.appendChild(npcRig);
+        top.appendChild(portraitBtn);
+      } else {
+        const badge = createEl("button", `npc-badge cat-${npc.category}`);
+        badge.type = "button";
+        badge.dataset.action = "open-npc-detail";
+        badge.dataset.npcId = npc.id;
+        badge.setAttribute("aria-label", `${npc.name} details`);
+        badge.addEventListener("click", () => {
+          detailNpcId = npc.id;
+          render(session.getView());
+        });
+        badge.appendChild(createIconSvg(CATEGORY_ICONS[npc.category], "npc-badge-icon"));
+        top.appendChild(badge);
+      }
 
       const meta = createEl("div", "npc-meta");
       const nameRow = createEl("div", "npc-name-row");
@@ -856,6 +973,97 @@ async function boot(): Promise<void> {
     return nav;
   }
 
+  function renderNpcDetailModal(view: SessionView): HTMLElement | null {
+    if (!detailNpcId || !view.cast) return null;
+    const npc = view.cast.find((n) => n.id === detailNpcId);
+    if (!npc) return null;
+
+    const backdrop = createEl("div", "npc-detail-backdrop");
+    backdrop.dataset.npcDetailModal = npc.id;
+    backdrop.addEventListener("click", (ev) => {
+      if (ev.target === backdrop) {
+        detailNpcId = null;
+        render(session.getView());
+      }
+    });
+
+    const modal = createEl("div", `npc-detail-modal status-${npc.status}`);
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", npc.name);
+
+    const closeBtn = createEl("button", "npc-detail-close", "×");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", ui("ui.close", "Close"));
+    closeBtn.addEventListener("click", () => {
+      detailNpcId = null;
+      render(session.getView());
+    });
+    modal.appendChild(closeBtn);
+
+    const portraitBox = createEl("div", `npc-detail-portrait status-${npc.status}`);
+    const rigEl =
+      npc.characterLayers && npc.characterLayers.length > 0
+        ? buildCharacterRigEl(npc.characterLayers, npc.characterCanvas, false)
+        : null;
+    if (rigEl) {
+      portraitBox.appendChild(rigEl);
+    } else {
+      portraitBox.appendChild(createIconSvg(CATEGORY_ICONS[npc.category], "npc-detail-icon"));
+    }
+    modal.appendChild(portraitBox);
+
+    const head = createEl("div", "npc-detail-head");
+    head.appendChild(createEl("h2", "npc-detail-name", npc.name));
+    head.appendChild(createEl("p", "npc-detail-role", npc.role));
+    const pills = createEl("div", "npc-detail-pills");
+    pills.appendChild(createEl("span", `npc-status-pill ${npc.status}`, npc.status));
+    pills.appendChild(createEl("span", "dossier-tag", npc.category));
+    if (npc.characterState?.mood) {
+      pills.appendChild(createEl("span", "dossier-tag", npc.characterState.mood));
+    }
+    if (npc.characterState?.ageStage) {
+      pills.appendChild(createEl("span", "dossier-tag", npc.characterState.ageStage));
+    }
+    head.appendChild(pills);
+    modal.appendChild(head);
+
+    if (npc.traits.length > 0) {
+      const traitRow = createEl("div", "npc-detail-traits");
+      for (const trait of npc.traits) {
+        traitRow.appendChild(createEl("span", "dossier-tag", trait));
+      }
+      modal.appendChild(traitRow);
+    }
+
+    const affRow = createEl("div", "npc-affinity-row");
+    const affBar = createEl("div", "dossier-bar");
+    const affFill = createEl("div", "dossier-bar-fill");
+    affFill.style.width = `${Math.max(0, Math.min(100, npc.affinity))}%`;
+    affBar.appendChild(affFill);
+    affRow.appendChild(affBar);
+    affRow.appendChild(createEl("span", "npc-affinity-val", `${npc.affinity}/100`));
+    modal.appendChild(affRow);
+
+    if (activeTab !== "cast" && view.cast !== undefined) {
+      const goCastBtn = createEl(
+        "button",
+        "action-btn primary",
+        ui("ui.view_in_cast", "Open in Cast"),
+      );
+      goCastBtn.type = "button";
+      goCastBtn.addEventListener("click", () => {
+        detailNpcId = null;
+        activeTab = "cast";
+        render(session.getView());
+      });
+      modal.appendChild(goCastBtn);
+    }
+
+    backdrop.appendChild(modal);
+    return backdrop;
+  }
+
   function render(view: SessionView): void {
     if (activeTab === "cast" && view.cast === undefined) {
       activeTab = "story";
@@ -885,6 +1093,8 @@ async function boot(): Promise<void> {
     }
     frag.appendChild(viewport);
     frag.appendChild(renderBottomNav(view));
+    const detailModal = renderNpcDetailModal(view);
+    if (detailModal) frag.appendChild(detailModal);
     root.replaceChildren(frag);
   }
 

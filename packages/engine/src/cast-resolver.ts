@@ -1,6 +1,52 @@
-import type { CastConfig, GameState, NpcCategory, NpcRecord, NpcStatus } from "@zerostory/schema";
-import { clampIndex } from "./identity-resolver.ts";
+import type {
+  CastConfig,
+  GameState,
+  IdentityPool,
+  NpcCategory,
+  NpcRecord,
+  NpcStatus,
+} from "@zerostory/schema";
+import { clampIndex, pickLocalizedValue } from "./identity-resolver.ts";
 import { SeededRNG } from "./rng.ts";
+
+export interface CastIdentityRollOptions {
+  identityPool?: IdentityPool | null;
+  defaultLocale?: string;
+  personaCountryIndex?: number;
+}
+
+export interface CastIdentityResolveContext {
+  pool?: IdentityPool | null;
+  locale: string;
+  defaultLocale: string;
+}
+
+function rollIdentityNameIndices(
+  rng: SeededRNG,
+  category: NpcCategory,
+  opts?: CastIdentityRollOptions,
+): { nameIndex: number; countryIndex?: number } {
+  const pool = opts?.identityPool;
+  if (!pool || pool.countries.length === 0) {
+    return { nameIndex: rng.nextInt(0x7fffffff) };
+  }
+  const countryIndex =
+    category === "family" && opts.personaCountryIndex !== undefined
+      ? clampIndex(opts.personaCountryIndex, pool.countries.length)
+      : (rng.pickWeighted(
+          pool.countries.map((country, index) => ({
+            item: index,
+            weight: country.weight,
+          })),
+        ) ?? 0);
+  const country = pool.countries[clampIndex(countryIndex, pool.countries.length)];
+  const defaultLocale = opts.defaultLocale ?? "en";
+  const names = country
+    ? (pickLocalizedValue(country.names, defaultLocale, defaultLocale) ?? [])
+    : [];
+  const nameIndex = names.length > 0 ? rng.nextInt(names.length) : 0;
+  return { nameIndex, countryIndex };
+}
 
 const CAST_INIT_SEED_XOR = 0x3c6ef372;
 const CAST_SPAWN_SEED_XOR = 0x6b43a9b5;
@@ -62,6 +108,7 @@ export function countLivingNpcs(cast: Record<string, NpcRecord> | undefined): nu
 export function rollInitialCast(
   seed: number,
   castConfig: CastConfig,
+  identityOpts?: CastIdentityRollOptions,
 ): { cast: Record<string, NpcRecord>; castSpawnCount: number } {
   const isolatedSeed = (seed ^ CAST_INIT_SEED_XOR) >>> 0;
   const rng = new SeededRNG(isolatedSeed);
@@ -75,8 +122,16 @@ export function rollInitialCast(
       if (livingCount >= castConfig.maxCastSize || spawnCount >= MAX_CAST_ARCHIVE_SIZE) {
         return { cast, castSpawnCount: spawnCount };
       }
-      const poolSize = castConfig.namePoolSizes[template.namePoolId] ?? 1;
-      const nameIndex = poolSize > 0 ? rng.nextInt(poolSize) : 0;
+      let nameIndex = 0;
+      let countryIndex: number | undefined;
+      if (template.namePoolId === "$identity") {
+        const rolled = rollIdentityNameIndices(rng, template.category, identityOpts);
+        nameIndex = rolled.nameIndex;
+        countryIndex = rolled.countryIndex;
+      } else {
+        const poolSize = castConfig.namePoolSizes[template.namePoolId] ?? 1;
+        nameIndex = poolSize > 0 ? rng.nextInt(poolSize) : 0;
+      }
       const traitIndices = rollTraitIndices(rng, template.traitCount, castConfig.traitPoolSize);
       const id = `npc_${spawnCount}`;
       cast[id] = {
@@ -84,6 +139,7 @@ export function rollInitialCast(
         templateId: template.id,
         category: template.category,
         nameIndex,
+        ...(countryIndex !== undefined ? { countryIndex } : {}),
         traitIndices,
         status: "alive",
         affinity: clampAffinity(template.initialAffinity),
@@ -102,6 +158,7 @@ export function spawnNpcFromTemplate(
   castConfig: CastConfig,
   templateId: string,
   initialAffinity?: number,
+  identityOpts?: CastIdentityRollOptions,
 ): { npc: NpcRecord | null; nextCast: Record<string, NpcRecord>; nextSpawnCount: number } {
   const existingCast = state.cast ?? {};
   const nextCast: Record<string, NpcRecord> = {};
@@ -130,8 +187,19 @@ export function spawnNpcFromTemplate(
     ((state.seed ^ CAST_SPAWN_SEED_XOR) + Math.imul(currentSpawnCount, CAST_SPAWN_STEP_MULT)) >>> 0;
   const rng = new SeededRNG(isolatedSeed);
 
-  const poolSize = castConfig.namePoolSizes[template.namePoolId] ?? 1;
-  const nameIndex = poolSize > 0 ? rng.nextInt(poolSize) : 0;
+  let nameIndex = 0;
+  let countryIndex: number | undefined;
+  if (template.namePoolId === "$identity") {
+    const rolled = rollIdentityNameIndices(rng, template.category, {
+      ...identityOpts,
+      personaCountryIndex: identityOpts?.personaCountryIndex ?? state.persona?.countryIndex,
+    });
+    nameIndex = rolled.nameIndex;
+    countryIndex = rolled.countryIndex;
+  } else {
+    const poolSize = castConfig.namePoolSizes[template.namePoolId] ?? 1;
+    nameIndex = poolSize > 0 ? rng.nextInt(poolSize) : 0;
+  }
   const traitIndices = rollTraitIndices(rng, template.traitCount, castConfig.traitPoolSize);
 
   let nextIdx = currentSpawnCount;
@@ -144,6 +212,7 @@ export function spawnNpcFromTemplate(
     templateId: template.id,
     category: template.category,
     nameIndex,
+    ...(countryIndex !== undefined ? { countryIndex } : {}),
     traitIndices,
     status: "alive",
     affinity: clampAffinity(initialAffinity ?? template.initialAffinity),
@@ -162,7 +231,7 @@ export function resolveNpcTarget(
   const cast = state.cast;
   if (!cast) return null;
 
-  if (target === "$active") {
+  if (target === "$active" || target === "$self") {
     const activeId = overrideActiveNpcId ?? state.activeNpcId;
     if (!activeId || !Object.hasOwn(cast, activeId)) return null;
     return cast[activeId] ?? null;
@@ -215,11 +284,33 @@ export function resolveNpcStrings(
   npc: NpcRecord,
   castConfig: CastConfig,
   translate: (key: string) => string,
+  identity?: CastIdentityResolveContext,
 ): { name: string; role: string; traits: string[] } {
   const template = castConfig.templates.find((t) => t.id === npc.templateId);
-  const poolSize = template ? (castConfig.namePoolSizes[template.namePoolId] ?? 1) : 1;
-  const nameIdx = clampIndex(npc.nameIndex, poolSize);
-  const name = template ? translate(`cast.pool.${template.namePoolId}.${nameIdx}`) : npc.id;
+  let name: string;
+  if (template?.namePoolId === "$identity") {
+    const pool = identity?.pool;
+    if (pool && pool.countries.length > 0) {
+      const countryIdx =
+        npc.countryIndex !== undefined
+          ? clampIndex(npc.countryIndex, pool.countries.length)
+          : Math.abs(npc.nameIndex) % pool.countries.length;
+      const country = pool.countries[countryIdx];
+      const nameList = country
+        ? (pickLocalizedValue(country.names, identity.locale, identity.defaultLocale) ?? [])
+        : [];
+      name =
+        nameList.length > 0
+          ? (nameList[Math.abs(npc.nameIndex) % nameList.length] ?? npc.id)
+          : npc.id;
+    } else {
+      name = npc.id;
+    }
+  } else {
+    const poolSize = template ? (castConfig.namePoolSizes[template.namePoolId] ?? 1) : 1;
+    const nameIdx = clampIndex(npc.nameIndex, poolSize);
+    name = template ? translate(`cast.pool.${template.namePoolId}.${nameIdx}`) : npc.id;
+  }
   const role = template ? translate(template.roleKey) : npc.templateId;
   const traits: string[] = [];
   if (castConfig.traitPoolSize > 0) {
@@ -235,8 +326,9 @@ export function resolveNpcContext(
   npc: NpcRecord,
   castConfig: CastConfig,
   translate: (key: string) => string,
+  identity?: CastIdentityResolveContext,
 ): ActiveNpcContext {
-  const { name, role, traits } = resolveNpcStrings(npc, castConfig, translate);
+  const { name, role, traits } = resolveNpcStrings(npc, castConfig, translate, identity);
   return {
     name,
     role,

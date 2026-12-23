@@ -18,6 +18,7 @@ const {
   axes,
   items,
   characterPack,
+  titleLabel = "character.rules[]",
 }: {
   rules: CharacterLayerRule[];
   onChange: (next: CharacterLayerRule[]) => void;
@@ -25,6 +26,7 @@ const {
   axes: WorldSourceConfig["axes"];
   items: NonNullable<WorldSourceConfig["items"]>;
   characterPack?: AnyCharacterPackManifest;
+  titleLabel?: string;
 } = $props();
 
 let compoundDrafts = $state<Record<number, string>>({});
@@ -134,6 +136,10 @@ function switchConditionOp(index: number, nextKind: string): void {
     rule.condition = { op: "has_item", item: items[0]?.id ?? "item_id" };
   } else if (nextKind === "tick_between") {
     rule.condition = { op: "tick_between", min: 0, max: 2 };
+  } else if (nextKind === "npc_affinity") {
+    rule.condition = { op: "npc_affinity", target: "$self", cmp: "gte", value: 70 };
+  } else if (nextKind === "npc_status") {
+    rule.condition = { op: "npc_status", target: "$self", status: "deceased" };
   } else if (nextKind === "compound") {
     const wrapped: Predicate = isCompound(rule.condition)
       ? rule.condition
@@ -177,7 +183,7 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
 <div class="rules-section">
   <div class="rules-header">
     <div class="rules-title">
-      <span class="field-label">Rig Layer Rules (<code class="mono">character.rules[]</code>)</span>
+      <span class="field-label">Rig Layer Rules (<code class="mono">{titleLabel}</code>)</span>
       <span class="badge tabular">{rules.length}</span>
     </div>
     <button type="button" class="btn btn-sm" onclick={addRule}>
@@ -307,6 +313,8 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
                 <option value="has_flag">has_flag</option>
                 <option value="has_item">has_item</option>
                 <option value="tick_between">tick_between</option>
+                <option value="npc_affinity">npc_affinity</option>
+                <option value="npc_status">npc_status</option>
                 <option value="compound">compound (JSON)</option>
               </select>
 
@@ -415,6 +423,49 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
                   aria-label="Rule {i + 1} max tick"
                   bind:value={rule.condition.max}
                 />
+              {:else if rule.condition.op === "npc_affinity"}
+                <input
+                  class="input input-sm mono"
+                  type="text"
+                  placeholder="$self"
+                  aria-label="Rule {i + 1} NPC target"
+                  bind:value={rule.condition.target}
+                />
+                <select
+                  class="select select-sm mono cond-cmp"
+                  aria-label="Rule {i + 1} affinity comparator"
+                  bind:value={rule.condition.cmp}
+                >
+                  {#each CMP_OPS as op}
+                    <option value={op}>{op}</option>
+                  {/each}
+                </select>
+                <input
+                  class="input input-sm tabular cond-num"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  aria-label="Rule {i + 1} affinity value"
+                  bind:value={rule.condition.value}
+                />
+              {:else if rule.condition.op === "npc_status"}
+                <input
+                  class="input input-sm mono"
+                  type="text"
+                  placeholder="$self"
+                  aria-label="Rule {i + 1} NPC target"
+                  bind:value={rule.condition.target}
+                />
+                <select
+                  class="select select-sm mono"
+                  aria-label="Rule {i + 1} NPC status"
+                  bind:value={rule.condition.status}
+                >
+                  <option value="alive">alive</option>
+                  <option value="departed">departed</option>
+                  <option value="deceased">deceased</option>
+                </select>
               {:else}
                 <span class="badge mono">{rule.condition.op.toUpperCase()}</span>
               {/if}

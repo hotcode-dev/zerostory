@@ -30,6 +30,7 @@ import {
   resolveCharacterAssetPath,
   resolveCharacterRig,
   resolveCharacterState,
+  resolveNpcStrings,
   resolvePersonaView,
   rollInitialCast,
   rollPersonaIndices,
@@ -863,5 +864,225 @@ describe("@zerostory/engine", () => {
       JSON.stringify({ ...st, inventory: JSON.parse('{"__proto__": 1}') }),
     );
     expect(isValidGameState(pollutedInv)).toBe(false);
+  });
+
+  test("resolves Cast NPC Reactive Characters with MC rule reuse, initialAgeOffset, slotOverrides, $self predicates, and deceased fallback", () => {
+    const assetRef = (path: string) => ({
+      path,
+      format: "svg" as const,
+      width: 64,
+      height: 64,
+      pixelated: false,
+      bytes: 100,
+      sha256: "a".repeat(64),
+    });
+
+    const humanRig = {
+      schemaVersion: 2 as const,
+      canvas: { width: 64, height: 64 },
+      pixelated: false,
+      slots: [
+        { id: "body", z: 0, optional: false, stack: false },
+        { id: "hair", z: 1, optional: false, stack: false },
+        { id: "fx", z: 2, optional: true, stack: true },
+      ],
+      parts: {
+        body: [
+          { id: "young_body", asset: assetRef("assets/characters/young.svg") },
+          { id: "elder_body", asset: assetRef("assets/characters/elder.svg") },
+        ],
+        hair: [
+          { id: "short_hair", asset: assetRef("assets/characters/short.svg") },
+          { id: "long_hair", asset: assetRef("assets/characters/long.svg") },
+        ],
+        fx: [
+          { id: "halo", asset: assetRef("assets/characters/halo.svg") },
+          { id: "heart", asset: assetRef("assets/characters/heart.svg") },
+        ],
+      },
+    };
+
+    const mcConfig = {
+      defaultMood: "neutral" as const,
+      moodRules: [],
+      ageStages: [
+        { stage: "young", minPhase: 1 },
+        { stage: "elder", minPhase: 20 },
+      ],
+      rules: [
+        {
+          slot: "body",
+          priority: 10,
+          part: "elder_body",
+          condition: { op: "cmp_phase" as const, cmp: "gte" as const, value: 20 },
+        },
+        {
+          slot: "fx",
+          priority: 20,
+          part: "heart",
+          condition: {
+            op: "npc_affinity" as const,
+            target: "$self",
+            cmp: "gte" as const,
+            value: 75,
+          },
+        },
+        {
+          slot: "fx",
+          priority: 30,
+          part: "halo",
+          condition: { op: "npc_status" as const, target: "$self", status: "deceased" as const },
+        },
+      ],
+    };
+
+    const parentNpc = {
+      id: "npc_0",
+      templateId: "parent",
+      category: "family" as const,
+      nameIndex: 0,
+      traitIndices: [],
+      status: "alive" as const,
+      affinity: 80,
+      joinedPhase: 1,
+    };
+    const petNpc = {
+      id: "npc_1",
+      templateId: "dog",
+      category: "pet" as const,
+      nameIndex: 1,
+      traitIndices: [],
+      status: "deceased" as const,
+      affinity: 50,
+      joinedPhase: 2,
+    };
+
+    const state: GameState = {
+      schemaVersion: 4,
+      worldHash: "test",
+      phase: 2,
+      tick: 0,
+      turn: 1,
+      stats: { hp: 100 },
+      axes: {},
+      inventory: {},
+      flags: [],
+      visitedStorylets: {},
+      milestones: [],
+      loadedChunkIds: ["c1"],
+      seed: 42,
+      rngState: 42,
+      cast: { npc_0: parentNpc, npc_1: petNpc },
+    };
+
+    // Parent reuses MC rules verbatim with initialAgeOffset: 25 -> effectivePhase = 27 >= 20 -> elder_body + heart fx + pinned hair
+    const parentLayers = resolveCharacterRig(state, mcConfig, humanRig, {
+      npc: parentNpc,
+      template: { initialAgeOffset: 25, slotOverrides: { hair: "long_hair" } },
+    });
+    expect(parentLayers.find((l) => l.slotId === "body")?.partId).toBe("elder_body");
+    expect(parentLayers.find((l) => l.slotId === "hair")?.partId).toBe("long_hair");
+    expect(parentLayers.find((l) => l.slotId === "fx")?.partId).toBe("heart");
+
+    // Deceased pet: v1 mood automatically resolves "dead", custom ageStages ("puppy"/"adult") evaluated from joinedPhase
+    const petConfig = {
+      defaultMood: "happy" as const,
+      moodRules: [],
+      ageStages: [
+        { stage: "puppy", minPhase: 1 },
+        { stage: "adult", minPhase: 3 },
+      ],
+      rules: [
+        {
+          slot: "fx",
+          priority: 10,
+          part: "halo",
+          condition: { op: "npc_status" as const, target: "$self", status: "deceased" as const },
+        },
+      ],
+    };
+    const petState = resolveCharacterState(state, petConfig, { npc: petNpc });
+    expect(petState.mood).toBe("dead");
+    expect(petState.ageStage).toBe("puppy");
+
+    const petLayers = resolveCharacterRig(state, petConfig, humanRig, { npc: petNpc });
+    expect(petLayers.find((l) => l.slotId === "fx")?.partId).toBe("halo");
+  });
+
+  test("resolves Cast NPC names from Identity Pool ($identity) with locale switching and family country inheritance", () => {
+    const identityPool = {
+      schemaVersion: 1 as const,
+      countries: [
+        {
+          code: "TH" as const,
+          weight: 1,
+          labels: { en: "Thailand", th: "ไทย" },
+          names: { en: ["Somchai", "Niran"], th: ["สมชาย", "นิรันดร์"] },
+          cities: { en: ["Bangkok"], th: ["กรุงเทพฯ"] },
+        },
+        {
+          code: "JP" as const,
+          weight: 100,
+          labels: { en: "Japan", th: "ญี่ปุ่น" },
+          names: { en: ["Haruto", "Yuki"], th: ["ฮารุโตะ", "ยูกิ"] },
+          cities: { en: ["Tokyo"], th: ["โตเกียว"] },
+        },
+      ],
+      jobs: { en: ["Keeper"], th: ["ผู้เฝ้าประภาคาร"] },
+    };
+
+    const castConfig = {
+      maxCastSize: 6,
+      maxSocialActionsPerPhase: 2,
+      namePoolSizes: {},
+      traitPoolSize: 0,
+      templates: [
+        {
+          id: "sibling",
+          category: "family" as const,
+          roleKey: "cast.role.sibling",
+          initialCount: 1,
+          initialAffinity: 60,
+          namePoolId: "$identity" as const,
+          traitCount: 0,
+        },
+        {
+          id: "friend",
+          category: "friend" as const,
+          roleKey: "cast.role.friend",
+          initialCount: 1,
+          initialAffinity: 50,
+          namePoolId: "$identity" as const,
+          traitCount: 0,
+        },
+      ],
+      actions: [],
+    };
+
+    // MC persona is in countryIndex 0 (TH) -> family NPC inherits TH even though JP has weight 100
+    const { cast } = rollInitialCast(77, castConfig, {
+      identityPool,
+      defaultLocale: "en",
+      personaCountryIndex: 0,
+    });
+    const sibling = cast.npc_0;
+    const friend = cast.npc_1;
+    expect(sibling).toBeDefined();
+    expect(friend).toBeDefined();
+    if (!sibling || !friend) throw new Error("expected npcs");
+    expect(sibling.countryIndex).toBe(0);
+
+    const sibEn = resolveNpcStrings(sibling, castConfig, (k) => k, {
+      pool: identityPool,
+      locale: "en",
+      defaultLocale: "en",
+    });
+    const sibTh = resolveNpcStrings(sibling, castConfig, (k) => k, {
+      pool: identityPool,
+      locale: "th",
+      defaultLocale: "en",
+    });
+    expect(["Somchai", "Niran"]).toContain(sibEn.name);
+    expect(["สมชาย", "นิรันดร์"]).toContain(sibTh.name);
   });
 });

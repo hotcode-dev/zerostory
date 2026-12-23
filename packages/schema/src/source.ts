@@ -152,6 +152,7 @@ export const WorldSourceConfigSchema = z
     audio: AudioConfigSchema.optional(),
     qa: WorldQaConfigSchema.optional(),
     character: CharacterConfigSchema.optional(),
+    characterProfiles: z.record(EntityIdSchema, CharacterConfigSchema).optional(),
     identity: IdentityConfigSchema.optional(),
     authorNotes: z.string().optional(),
   })
@@ -176,6 +177,13 @@ export const WorldSourceConfigSchema = z
         code: "custom",
         path: ["fallbackEndingId"],
         message: `fallbackEndingId "${val.fallbackEndingId}" does not match any ending ID.`,
+      });
+    }
+    if (val.characterProfiles && Object.hasOwn(val.characterProfiles, "mc")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["characterProfiles", "mc"],
+        message: 'characterProfiles key "mc" is reserved for the main character (world.character).',
       });
     }
   });
