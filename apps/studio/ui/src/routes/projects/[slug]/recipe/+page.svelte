@@ -69,6 +69,7 @@ let previewHash = $state<string>("");
 let builtCharacterPack = $state<AnyCharacterAssetManifest | null>(null);
 let builtCharacterPacks = $state<Record<string, AnyCharacterAssetManifest>>({});
 let activeCharProfileTab = $state<string>("mc");
+let generatingProfile = $state<string>("");
 let sseConnected = $state(false);
 
 let newLocale = $state("");
@@ -275,12 +276,42 @@ async function runOp(kind: "validate" | "simulate" | "build"): Promise<void> {
     diagnostics = res.diagnostics;
     statusOk = res.ok;
     statusMsg = `${kind}: ${res.ok ? "OK" : "FAILED"} (${res.summary.errorCount} err, ${res.summary.warningCount} warn)`;
-    if (kind === "build" && res.ok) stale = false;
+    if (kind === "build" && res.ok) {
+      stale = false;
+      void loadBuiltCharacterPacks();
+    }
     await workspace.refreshProjects();
   } catch (err) {
     errorMsg = err instanceof Error ? err.message : String(err);
   } finally {
     runningOp = "";
+  }
+}
+
+async function handleGenerateCharacters(profileId: string): Promise<void> {
+  if (!slug || generatingProfile) return;
+  errorMsg = "";
+  statusMsg = "";
+  if (isDirty) {
+    const saved = await handleSave();
+    if (!saved) return;
+  }
+  generatingProfile = profileId;
+  try {
+    const res = await studioApi.generateCharacters(slug, profileId, true);
+    hasCharacterPack = res.hasCharacterPack;
+    characterPack = res.characterPack;
+    characterPacks = res.characterPacks ?? {};
+    diagnostics = res.diagnostics;
+    stale = res.stale;
+    await loadBuiltCharacterPacks();
+    await workspace.refreshProjects();
+    statusOk = true;
+    statusMsg = `Generated ${res.fileCount} files for "${res.profileId}"${res.rebuilt ? " and rebuilt dist/" : ""}.`;
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : String(err);
+  } finally {
+    generatingProfile = "";
   }
 }
 
@@ -1809,8 +1840,21 @@ $effect(() => {
           {#if !hasCharacterPack}
             <div class="banner banner-warning" role="status">
               <span>
-                Missing character pack: <code class="mono">{draft.character.packPath || "assets/characters"}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found. Add a pack or run <code class="mono">zerostory generate characters</code>.
+                Missing character pack: <code class="mono">{draft.character.packPath || "assets/characters"}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found.
+                {#if !draft.character.generator}
+                  Select a DiceBear Generator below or run <code class="mono">zerostory generate characters</code>.
+                {/if}
               </span>
+              {#if draft.character.generator}
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  disabled={Boolean(generatingProfile) || saving}
+                  onclick={() => handleGenerateCharacters("mc")}
+                >
+                  {generatingProfile === "mc" ? "Generating..." : "Generate Pack"}
+                </button>
+              {/if}
             </div>
           {/if}
 
@@ -1905,6 +1949,21 @@ $effect(() => {
               </label>
             {/if}
           </div>
+          {#if draft.character.generator}
+            <div class="gen-action-row">
+              <button
+                type="button"
+                class="btn btn-sm"
+                class:btn-primary={!hasCharacterPack}
+                disabled={Boolean(generatingProfile) || saving}
+                onclick={() => handleGenerateCharacters("mc")}
+              >
+                <Icon name="bolt" size={13} />
+                <span>{generatingProfile === "mc" ? "Generating MC Pack..." : hasCharacterPack ? "Regenerate MC Pack" : "Generate MC Pack"}</span>
+              </button>
+              <span class="field-hint">Writes DiceBear SVGs + <code class="mono">pack.json</code> and rebuilds preview.</span>
+            </div>
+          {/if}
 
           <CharacterRulesEditor
             rules={draft.character.rules ?? []}
@@ -2027,11 +2086,24 @@ $effect(() => {
             </button>
           </div>
 
-          {#if packMeta && !packMeta.hasPack}
+          {#if !packMeta || !packMeta.hasPack}
             <div class="banner banner-warning" role="status">
               <span>
                 Missing character pack: <code class="mono">{profileCfg.packPath || `assets/characters/${profileId}`}/pack.json</code> (or <code class="mono">default.&lt;ext&gt;</code>) was not found.
+                {#if !profileCfg.generator}
+                  Select a DiceBear Generator below or run <code class="mono">zerostory generate characters --profile {profileId}</code>.
+                {/if}
               </span>
+              {#if profileCfg.generator}
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  disabled={Boolean(generatingProfile) || saving}
+                  onclick={() => handleGenerateCharacters(profileId)}
+                >
+                  {generatingProfile === profileId ? "Generating..." : "Generate Pack"}
+                </button>
+              {/if}
             </div>
           {/if}
 
@@ -2092,6 +2164,21 @@ $effect(() => {
               </label>
             {/if}
           </div>
+          {#if profileCfg.generator}
+            <div class="gen-action-row">
+              <button
+                type="button"
+                class="btn btn-sm"
+                class:btn-primary={!packMeta?.hasPack}
+                disabled={Boolean(generatingProfile) || saving}
+                onclick={() => handleGenerateCharacters(profileId)}
+              >
+                <Icon name="bolt" size={13} />
+                <span>{generatingProfile === profileId ? `Generating ${profileId} Pack...` : packMeta?.hasPack ? `Regenerate ${profileId} Pack` : `Generate ${profileId} Pack`}</span>
+              </button>
+              <span class="field-hint">Writes DiceBear SVGs + <code class="mono">pack.json</code> and rebuilds preview.</span>
+            </div>
+          {/if}
 
           <CharacterRulesEditor
             rules={profileCfg.rules ?? []}
@@ -2158,6 +2245,7 @@ $effect(() => {
             packs={builtCharacterPacks}
             packBaseUrl="{previewUrls.previewUrl}__pack__"
             cacheBust={previewHash}
+            activeProfileId={activeCharProfileTab}
           />
         {/if}
       </div>
@@ -2584,7 +2672,6 @@ $effect(() => {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    max-width: 1080px;
     width: 100%;
   }
   .toolbar {
@@ -2930,6 +3017,12 @@ $effect(() => {
     gap: 6px;
     padding-bottom: 6px;
     border-bottom: 1px solid var(--border-subtle);
+  }
+  .gen-action-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
   .cli-hint {

@@ -4,6 +4,7 @@ import { basename, join, resolve, sep } from "node:path";
 import {
   confinePath,
   exportWorld,
+  generateDicebearCharacters,
   loadWorldSource,
   serveVirtualPreviewRequest,
   writeFileAtomic,
@@ -793,6 +794,81 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           timestamp: Date.now(),
         });
         return jsonResponse(env);
+      } finally {
+        ctx.activeWorldOps.delete(world.slug);
+      }
+    }
+
+    // POST /api/projects/:slug/generate-characters
+    if (action === "generate-characters" && req.method === "POST") {
+      if (ctx.activeWorldOps.has(world.slug)) {
+        return jsonResponse({ error: "World operation already in progress." }, 409);
+      }
+      const payload = (await req.json().catch(() => ({}))) as {
+        profileId?: string;
+        rebuild?: boolean;
+      };
+      const rawProfile = payload.profileId?.trim();
+      const targetProfile = rawProfile && rawProfile !== "mc" ? rawProfile : undefined;
+
+      ctx.activeWorldOps.add(world.slug);
+      try {
+        const safePath = confinePath(world.dir, "world.json", "world.json");
+        const parsedWorld = WorldSourceConfigSchema.safeParse(
+          JSON.parse(readFileSync(safePath, "utf8")),
+        );
+        if (!parsedWorld.success) {
+          return jsonResponse(
+            { error: "world.json failed schema validation.", issues: parsedWorld.error.issues },
+            400,
+          );
+        }
+
+        const generated = await generateDicebearCharacters(
+          world.dir,
+          parsedWorld.data,
+          targetProfile,
+        );
+
+        let rebuilt = false;
+        const { loaded, diagnostics } = runValidationSafe(world.dir);
+        if (
+          payload.rebuild !== false &&
+          loaded &&
+          !diagnostics.some((d) => d.severity === "error")
+        ) {
+          const exported = exportWorld(loaded, {
+            withWebShell: false,
+            shellDir: ctx.shellDir,
+          });
+          rebuilt = true;
+          ctx.hub.emit({
+            type: "build_completed",
+            slug: world.slug,
+            ok: true,
+            worldHash: exported.worldHash,
+            timestamp: Date.now(),
+          });
+        }
+
+        const packInfo = inspectCharacterPack(world.dir, parsedWorld.data);
+        const staleInfo = computeStaleness(world.dir);
+        return jsonResponse({
+          ok: true,
+          profileId: targetProfile ?? "mc",
+          outDir: generated.outDir,
+          fileCount: generated.generatedFiles.length,
+          rebuilt,
+          stale: staleInfo.stale,
+          diagnostics,
+          hasCharacterPack: packInfo.hasCharacterPack,
+          ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
+          ...(Object.keys(packInfo.characterPacks).length > 0
+            ? { characterPacks: packInfo.characterPacks }
+            : {}),
+        });
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       } finally {
         ctx.activeWorldOps.delete(world.slug);
       }

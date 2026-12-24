@@ -17,12 +17,14 @@ const {
   packs = {},
   packBaseUrl,
   cacheBust = "",
+  activeProfileId,
 }: {
   world: WorldSourceConfig;
   pack?: AnyCharacterAssetManifest | null;
   packs?: Record<string, AnyCharacterAssetManifest>;
   packBaseUrl: string;
   cacheBust?: string | number;
+  activeProfileId?: string;
 } = $props();
 
 const allPacks = $derived.by(() => {
@@ -36,6 +38,13 @@ const allPacks = $derived.by(() => {
 
 const profileIds = $derived(Object.keys(allPacks));
 let selectedProfileId = $state("mc");
+
+$effect(() => {
+  if (activeProfileId && profileIds.includes(activeProfileId)) {
+    selectedProfileId = activeProfileId;
+    failedPaths = {};
+  }
+});
 
 $effect(() => {
   if (profileIds.length > 0 && !profileIds.includes(selectedProfileId)) {

@@ -16,6 +16,7 @@ const ALLOWED_TAGS = new Set([
   "stop",
   "clipPath",
   "mask",
+  "use",
 ]);
 
 const DRAWABLE_TAGS = new Set(["path", "rect", "circle", "ellipse", "polygon", "polyline", "line"]);
@@ -56,12 +57,15 @@ const ALLOWED_ATTRS = new Set([
   "preserveAspectRatio",
   "clip-path",
   "mask",
+  "href",
+  "xlink:href",
 ]);
 
 export const DEFAULT_MAX_SVG_BYTES = 32 * 1024;
 export const DEFAULT_MAX_SVG_ELEMENTS = 300;
 export const MAX_SVG_DEPTH = 32;
 const LOCAL_URL_REGEX = /^url\(#[-a-zA-Z0-9_]+\)$/;
+const LOCAL_FRAGMENT_REGEX = /^#[-a-zA-Z0-9_]+$/;
 
 export interface SvgSanitizerWarning {
   code: "SVG_STRIPPED_TAG" | "SVG_STRIPPED_ATTR";
@@ -221,7 +225,7 @@ function sanitizeNodeList(
         };
       }
       if (lowerAttr === "href" || lowerAttr === "xlink:href") {
-        if (!strVal.trim().startsWith("#")) {
+        if (!LOCAL_FRAGMENT_REGEX.test(strVal.trim())) {
           return {
             nodes: [],
             error: {

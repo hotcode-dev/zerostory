@@ -60,6 +60,19 @@ export interface SaveWorldResponse {
   characterPacks?: Record<string, { hasPack: boolean; pack?: AnyCharacterPackManifest }>;
 }
 
+export interface GenerateCharactersResponse {
+  ok: boolean;
+  profileId: string;
+  outDir: string;
+  fileCount: number;
+  rebuilt: boolean;
+  stale: boolean;
+  diagnostics: HarnessDiagnostic[];
+  hasCharacterPack: boolean;
+  characterPack?: AnyCharacterPackManifest;
+  characterPacks?: Record<string, { hasPack: boolean; pack?: AnyCharacterPackManifest }>;
+}
+
 export interface PreviewUrlResponse {
   previewUrl: string;
   reportUrl: string;
@@ -114,6 +127,14 @@ export const studioApi = {
       method: "POST",
       body: JSON.stringify({ withWeb }),
     }),
+  generateCharacters: (slug: string, profileId?: string, rebuild = true) =>
+    apiJson<GenerateCharactersResponse>(
+      `/api/projects/${encodeURIComponent(slug)}/generate-characters`,
+      {
+        method: "POST",
+        body: JSON.stringify({ profileId, rebuild }),
+      },
+    ),
   getPreviewUrls: (slug: string) =>
     apiJson<PreviewUrlResponse>(`/api/projects/${encodeURIComponent(slug)}/preview-url`),
 };

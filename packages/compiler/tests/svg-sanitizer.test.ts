@@ -82,4 +82,30 @@ describe("svg-sanitizer", () => {
       code: "SVG_MISSING_DIMENSIONS",
     });
   });
+
+  test("preserves local-fragment <use href='#id'> (DiceBear v11) and rejects external <use>", () => {
+    const res = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><g id="dog_body"><rect width="40" height="40" fill="#e0b771"/></g></defs><g><use href="#dog_body" x="10" y="10"/></g></svg>',
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.svg).toContain('<use href="#dog_body" x="10" y="10"/>');
+
+    expect(
+      sanitizeSvg('<svg viewBox="0 0 100 100"><use href="https://evil.example/a.svg#dog"/></svg>'),
+    ).toMatchObject({ ok: false, code: "SVG_EXTERNAL_REF" });
+  });
+
+  test("preserves local-fragment <use href='#id'> (DiceBear v11) and rejects external <use>", () => {
+    const res = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><g id="dog_body"><rect width="40" height="40" fill="#e0b771"/></g></defs><g><use href="#dog_body" x="10" y="10"/></g></svg>',
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.svg).toContain('<use href="#dog_body" x="10" y="10"/>');
+
+    expect(
+      sanitizeSvg('<svg viewBox="0 0 100 100"><use href="https://evil.example/a.svg#dog"/></svg>'),
+    ).toMatchObject({ ok: false, code: "SVG_EXTERNAL_REF" });
+  });
 });
