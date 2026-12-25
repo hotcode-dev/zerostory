@@ -342,4 +342,22 @@ describe("source-loader", () => {
       "/focusLoop/modes/0/logTexts/1",
     );
   });
+
+  test("merges optional locales/<lang>/global_storylets.json into locales.<lang>.global", () => {
+    const dir = makeWorldDir();
+    writeJson(dir, "world.json", baseWorldJson());
+    writeJson(dir, "storylets/global/g1.json", storylet("g1"));
+    writeJson(dir, "storylets/chunk_1/s1.json", storylet("s1"));
+    writeJson(dir, "locales/th/global.json", { "ui.world_title": "โลกทดสอบ" });
+    writeJson(dir, "locales/th/global_storylets.json", {
+      "storylet.g1.title": "เหตุการณ์กลาง",
+      "storylet.g1.body": "เนื้อหาเหตุการณ์กลาง",
+    });
+
+    const loaded = loadWorldSource(dir, { skipMedia: true });
+    expect(loaded.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    expect(loaded.bundle.locales.th?.global?.["ui.world_title"]).toBe("โลกทดสอบ");
+    expect(loaded.bundle.locales.th?.global?.["storylet.g1.title"]).toBe("เหตุการณ์กลาง");
+    expect(loaded.bundle.locales.th?.global_storylets).toBeUndefined();
+  });
 });

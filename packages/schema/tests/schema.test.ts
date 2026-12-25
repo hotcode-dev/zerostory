@@ -1155,4 +1155,35 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
       }).success,
     ).toBe(false);
   });
+
+  test("validates optional cityWeights and jobWeights in IdentityPoolSchema", () => {
+    const weightedPool = {
+      schemaVersion: 1,
+      countries: [
+        {
+          code: "TH",
+          weight: 100,
+          labels: { th: "ไทย", en: "Thailand" },
+          names: { th: ["ก้อง", "ฟ้า"], en: ["Kong", "Fah"] },
+          cities: { th: ["สายไหม", "พระนคร"], en: ["Sai Mai", "Phra Nakhon"] },
+          cityWeights: [20, 5],
+        },
+      ],
+      jobs: { th: ["แม่ค้า", "โปรแกรมเมอร์"], en: ["Vendor", "Coder"] },
+      jobWeights: [70, 30],
+    };
+    expect(IdentityPoolSchema.safeParse(weightedPool).success).toBe(true);
+    expect(
+      IdentityPoolSchema.safeParse({
+        ...weightedPool,
+        jobWeights: [70],
+      }).success,
+    ).toBe(false);
+    expect(
+      IdentityPoolSchema.safeParse({
+        ...weightedPool,
+        countries: [{ ...weightedPool.countries[0], cityWeights: [20, 5, 1] }],
+      }).success,
+    ).toBe(false);
+  });
 });

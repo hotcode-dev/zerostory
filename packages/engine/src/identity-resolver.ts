@@ -48,8 +48,28 @@ export function rollPersonaIndices(
   const jobs = pickLocalizedValue(pool.jobs, defaultLocale, defaultLocale) ?? [];
 
   const nameIndex = names.length > 0 ? rng.nextInt(names.length) : 0;
-  const cityIndex = cities.length > 0 ? rng.nextInt(cities.length) : 0;
-  const jobIndex = jobs.length > 0 ? rng.nextInt(jobs.length) : 0;
+  const cityIndex =
+    cities.length > 0
+      ? country?.cityWeights && country.cityWeights.length === cities.length
+        ? (rng.pickWeighted(
+            country.cityWeights.map((weight, index) => ({
+              item: index,
+              weight,
+            })),
+          ) ?? 0)
+        : rng.nextInt(cities.length)
+      : 0;
+  const jobIndex =
+    jobs.length > 0
+      ? pool.jobWeights && pool.jobWeights.length === jobs.length
+        ? (rng.pickWeighted(
+            pool.jobWeights.map((weight, index) => ({
+              item: index,
+              weight,
+            })),
+          ) ?? 0)
+        : rng.nextInt(jobs.length)
+      : 0;
 
   return {
     countryIndex,

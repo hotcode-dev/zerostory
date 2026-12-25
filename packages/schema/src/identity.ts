@@ -53,10 +53,21 @@ export const IdentityPoolCountrySchema = z
       ),
     names: z.record(z.string().min(2), z.array(z.string().min(1).max(24)).min(1)),
     cities: z.record(z.string().min(2), z.array(z.string().min(1).max(20)).min(1)),
+    cityWeights: z.array(z.number().positive()).min(1).optional(),
   })
   .superRefine((val, ctx) => {
     checkEqualLocaleArrayLengths(val.names, `Country "${val.code}" names`, ctx, ["names"]);
     checkEqualLocaleArrayLengths(val.cities, `Country "${val.code}" cities`, ctx, ["cities"]);
+    if (val.cityWeights !== undefined) {
+      const firstCityList = Object.values(val.cities)[0];
+      if (firstCityList && val.cityWeights.length !== firstCityList.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["cityWeights"],
+          message: `Country "${val.code}" cityWeights length (${val.cityWeights.length}) must match cities length (${firstCityList.length}).`,
+        });
+      }
+    }
   });
 export type IdentityPoolCountry = z.infer<typeof IdentityPoolCountrySchema>;
 
@@ -65,9 +76,20 @@ export const IdentityPoolSchema = z
     schemaVersion: z.literal(1),
     countries: z.array(IdentityPoolCountrySchema).min(1),
     jobs: z.record(z.string().min(2), z.array(z.string().min(1).max(24)).min(1)),
+    jobWeights: z.array(z.number().positive()).min(1).optional(),
   })
   .superRefine((val, ctx) => {
     checkEqualLocaleArrayLengths(val.jobs, "Pool jobs", ctx, ["jobs"]);
+    if (val.jobWeights !== undefined) {
+      const firstJobList = Object.values(val.jobs)[0];
+      if (firstJobList && val.jobWeights.length !== firstJobList.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["jobWeights"],
+          message: `Pool jobWeights length (${val.jobWeights.length}) must match jobs length (${firstJobList.length}).`,
+        });
+      }
+    }
   });
 export type IdentityPool = z.infer<typeof IdentityPoolSchema>;
 

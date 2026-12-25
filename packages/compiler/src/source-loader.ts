@@ -503,6 +503,7 @@ export function loadWorldSource(
       }
       const langMap: Record<string, LocaleChunk> = {};
       locales[lang] = langMap;
+      let globalStoryletsOverlay: LocaleChunk | undefined;
       for (const fileName of readdirSync(langAbs).sort()) {
         if (!fileName.endsWith(".json")) continue;
         const keyName = basename(fileName, ".json");
@@ -523,7 +524,11 @@ export function loadWorldSource(
             });
             continue;
           }
-          langMap[keyName] = res.data;
+          if (keyName === "global_storylets" && !chunks.global_storylets) {
+            globalStoryletsOverlay = res.data;
+          } else {
+            langMap[keyName] = res.data;
+          }
         } catch (err) {
           diagnostics.push({
             severity: "error",
@@ -534,6 +539,29 @@ export function loadWorldSource(
             message: err instanceof Error ? err.message : String(err),
           });
         }
+      }
+
+      // Optional split overlay: merge locales/<lang>/global_storylets.json into locales/<lang>/global
+      // unless the world explicitly declared a chunk named "global_storylets".
+      if (globalStoryletsOverlay) {
+        const mergedGlobal: LocaleChunk = { ...(langMap.global ?? {}) };
+        for (const [key, value] of Object.entries(globalStoryletsOverlay)) {
+          if (mergedGlobal[key] !== undefined) {
+            diagnostics.push({
+              severity: "error",
+              tier: 1,
+              code: "LOCALE_DUPLICATE_KEY",
+              file: `locales/${lang}/global_storylets.json`,
+              locale: lang,
+              chunkId: "global",
+              entityId: key,
+              message: `Key "${key}" is defined in both locales/${lang}/global.json and locales/${lang}/global_storylets.json.`,
+            });
+            continue;
+          }
+          mergedGlobal[key] = value;
+        }
+        langMap.global = mergedGlobal;
       }
     }
   }

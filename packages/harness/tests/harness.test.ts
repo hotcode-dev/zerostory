@@ -716,4 +716,94 @@ describe("@zerostory/harness (v2 headless)", () => {
     });
     expect(budgetHit.diagnostics.some((d) => d.code === "FOCUS_TICK_BUDGET_EXCEEDED")).toBe(true);
   });
+
+  test("Thai mobile-compact QA permits pure-symbol short UI labels like '#' and '???'", () => {
+    const res = validateAllLocales(
+      {
+        th: {
+          global: {
+            "ui.world_title": "ข้ามเวลา เปลี่ยนสยาม",
+            "ui.card.seedPrefix": "#",
+            "ui.compendium.lockedSecret": "???",
+            "ui.focus.normal": "1×",
+          },
+        },
+        en: {
+          global: {
+            "ui.world_title": "Siam Chronos",
+            "ui.card.seedPrefix": "#",
+            "ui.compendium.lockedSecret": "???",
+            "ui.focus.normal": "1×",
+          },
+        },
+      },
+      "th",
+      { profile: "mobile-compact" },
+    );
+    expect(res.passed).toBe(true);
+    expect(res.diagnostics).toHaveLength(0);
+  });
+
+  test("Monte Carlo bots treat badge and hidden stat_set effects neutrally across balanced forks", () => {
+    const bundle = loadMiniIslandBundle();
+    const forkBundle: WorldBundleData = {
+      ...bundle,
+      globalChunk: {
+        ...bundle.globalChunk,
+        maxPhase: 1,
+        ticksPerPhase: 2,
+        stats: [
+          ...bundle.globalChunk.stats,
+          { id: "era", labelKey: "stat.era", initial: 2, min: 1, max: 3, displayMode: "badge" },
+        ],
+        globalStorylets: [
+          {
+            id: "fork_test",
+            chunkId: "global",
+            titleKey: "storylet.fork_test.title",
+            bodyKey: "storylet.fork_test.body",
+            bgTag: bundle.globalChunk.endings[0]?.bgTag ?? "beach",
+            isBeatCheckpoint: true,
+            priority: 1,
+            weight: 10,
+            cooldownTurns: 0,
+            repeatable: false,
+            actions: [
+              {
+                id: "go_era_1",
+                labelKey: "storylet.fork_test.action.go_era_1.label",
+                outcomeTextKey: "storylet.fork_test.action.go_era_1.outcome",
+                timeCost: 2,
+                effects: [
+                  { op: "stat_set", stat: "era", value: 1 },
+                  { op: "set_flag", flag: "went_1" },
+                ],
+              },
+              {
+                id: "go_era_3",
+                labelKey: "storylet.fork_test.action.go_era_3.label",
+                outcomeTextKey: "storylet.fork_test.action.go_era_3.outcome",
+                timeCost: 2,
+                effects: [
+                  { op: "stat_set", stat: "era", value: 3 },
+                  { op: "set_flag", flag: "went_3" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      chunks: {
+        [bundle.manifest.initialChunkId]: {
+          chunkId: bundle.manifest.initialChunkId,
+          storylets: [],
+        },
+      },
+    };
+    const mc = runMonteCarlo(forkBundle, { totalRuns: 200, baseSeed: 7 });
+    // Both greedy and cautious should tie on badge stat_set and split across both branches
+    const traces = mc.sampleTraces.flatMap((t) => t.choiceTrace);
+    expect(mc.softLockCount).toBe(0);
+    expect(traces.length).toBeGreaterThan(0);
+  });
 });

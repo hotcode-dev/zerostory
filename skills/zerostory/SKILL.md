@@ -14,9 +14,9 @@ my-world/
   world.json                       # Rules, stats, axes, theme, focusLoop, milestones, endings, archetypes, media config
   storylets/<chunkId>/<id>.json    # One storylet per file (id MUST match filename stem)
   storylets/global/<id>.json       # Optional global storylets available in every chunk
-  locales/<lang>/<chunkId>.json    # Secondary locale flat key-value overlays
+  locales/<lang>/<chunkId>.json    # Secondary locale flat key-value overlays (+ optional global_storylets.json merged into global)
   .zerostory-i18n/<lang>.lock.json # Per-locale SHA-256 baseline for stale-key detection
-  identity-pool.json               # Optional persona pool (generated or hand-edited)
+  identity-pool.json               # Optional persona pool (supports optional cityWeights[] and jobWeights[])
   assets/scenes/<bgTag>.<ext>      # 1:1 scene art (.svg, .png, .webp, .jpeg)
   assets/characters/pack.json      # Character manifest (v1 flat entries or v2 layered rig)
   assets/audio/<audioTag>.<ext>    # Audio assets (.mp3, .ogg, .wav) for BGM/SFX

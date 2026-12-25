@@ -335,7 +335,17 @@ function pickOffStoryletCommand(
   return tied[botRng.nextInt(tied.length)] ?? null;
 }
 
-function getEffectiveStatDelta(effect: Action["effects"][number], state: GameState): number | null {
+function getEffectiveStatDelta(
+  effect: Action["effects"][number],
+  state: GameState,
+  globalChunk: GlobalChunk,
+): number | null {
+  if (effect.op === "stat_delta" || effect.op === "stat_set") {
+    const def = globalChunk.stats.find((s) => s.id === effect.stat);
+    if (def && (def.displayMode === "badge" || def.displayMode === "hidden")) {
+      return null;
+    }
+  }
   if (effect.op === "stat_delta") return effect.delta;
   if (effect.op === "stat_set") {
     const current = state.stats[effect.stat] ?? 0;
@@ -344,20 +354,28 @@ function getEffectiveStatDelta(effect: Action["effects"][number], state: GameSta
   return null;
 }
 
-function scorePositiveStatDelta(action: Action, state: GameState): number {
+function scorePositiveStatDelta(
+  action: Action,
+  state: GameState,
+  globalChunk: GlobalChunk,
+): number {
   let sum = 0;
   for (const effect of action.effects) {
-    const delta = getEffectiveStatDelta(effect, state);
+    const delta = getEffectiveStatDelta(effect, state, globalChunk);
     if (delta !== null && delta > 0) sum += delta;
     else if (effect.op === "axis_delta" && effect.delta > 0) sum += effect.delta * 0.5;
   }
   return sum;
 }
 
-function scoreNegativeStatMagnitude(action: Action, state: GameState): number {
+function scoreNegativeStatMagnitude(
+  action: Action,
+  state: GameState,
+  globalChunk: GlobalChunk,
+): number {
   let mag = 0;
   for (const effect of action.effects) {
-    const delta = getEffectiveStatDelta(effect, state);
+    const delta = getEffectiveStatDelta(effect, state, globalChunk);
     if (delta !== null && delta < 0) mag += Math.abs(delta);
     else if (effect.op === "axis_delta") mag += Math.abs(effect.delta) * 0.25;
   }
@@ -381,6 +399,7 @@ function pickActionForStrategy(
   strategy: BotStrategy,
   actions: ReadonlyArray<Action>,
   state: GameState,
+  globalChunk: GlobalChunk,
   rng: SeededRNG,
 ): Action {
   if (actions.length === 1 || strategy === "random") {
@@ -392,13 +411,13 @@ function pickActionForStrategy(
     let score = 0;
     switch (strategy) {
       case "greedy":
-        score = scorePositiveStatDelta(action, state);
+        score = scorePositiveStatDelta(action, state, globalChunk);
         break;
       case "reckless":
-        score = scoreNegativeStatMagnitude(action, state);
+        score = scoreNegativeStatMagnitude(action, state, globalChunk);
         break;
       case "cautious":
-        score = -scoreNegativeStatMagnitude(action, state);
+        score = -scoreNegativeStatMagnitude(action, state, globalChunk);
         break;
       case "explorer":
         score = scoreExplorerNovelty(action, state);
@@ -1072,7 +1091,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       break;
     }
 
-    const chosen = pickActionForStrategy(strategy, eligibleActions, state, botRng);
+    const chosen = pickActionForStrategy(strategy, eligibleActions, state, globalChunk, botRng);
     const predicateChecks = storylet.actions.map((a) => ({
       expr: a.condition ? JSON.stringify(a.condition) : "true",
       passed: a.condition === undefined || evaluatePredicate(a.condition, state),
@@ -1336,7 +1355,7 @@ export function runMonteCarlo(
           finishedEnding = getFallbackEnding(globalChunk);
           break;
         }
-        const action = pickActionForStrategy(strategy, eligibleActions, state, botRng);
+        const action = pickActionForStrategy(strategy, eligibleActions, state, globalChunk, botRng);
         choiceTrace.push(`story:${storylet.id}:${action.id}`);
 
         const { nextState: rawNext } = applyEffects(

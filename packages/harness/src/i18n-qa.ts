@@ -191,9 +191,9 @@ function checkThaiScriptEntry(
   diagnostics: HarnessDiagnostic[],
   failedKeySet: Set<string>,
 ): void {
-  const { thaiCount, ratio } = computeStrippedThaiRatio(val);
+  const { thaiCount, letterCount, ratio } = computeStrippedThaiRatio(val);
   if (isShortLabelKey(key)) {
-    if (thaiCount < 1) {
+    if (letterCount > 0 && thaiCount < 1) {
       failedKeySet.add(key);
       diagnostics.push({
         severity: "error",
@@ -204,7 +204,7 @@ function checkThaiScriptEntry(
         message: `Short label key "${key}" must contain at least 1 Thai character.`,
       });
     }
-  } else if (ratio < 0.5) {
+  } else if (letterCount > 0 && ratio < 0.5) {
     failedKeySet.add(key);
     diagnostics.push({
       severity: "error",

@@ -1655,4 +1655,34 @@ describe("@zerostory/engine", () => {
     const projected = projectCompendiumView(rawComp, globalChunk, loader);
     expect(projected.endings.totalCount).toBe(2);
   });
+
+  test("rollPersonaIndices respects optional cityWeights and jobWeights deterministically", () => {
+    const weightedPool: IdentityPool = {
+      schemaVersion: 1,
+      countries: [
+        {
+          code: "TH",
+          weight: 100,
+          labels: { th: "ไทย", en: "Thailand" },
+          names: { th: ["ก้อง", "ฟ้า"], en: ["Kong", "Fah"] },
+          cities: { th: ["สายไหม", "พระนคร"], en: ["Sai Mai", "Phra Nakhon"] },
+          cityWeights: [999, 1],
+        },
+      ],
+      jobs: { th: ["แม่ค้า", "นักบินอวกาศ"], en: ["Vendor", "Astronaut"] },
+      jobWeights: [999, 1],
+    };
+    let city0Count = 0;
+    let job0Count = 0;
+    for (let seed = 1; seed <= 50; seed++) {
+      const idx = rollPersonaIndices(seed, weightedPool, "th");
+      if (idx.cityIndex === 0) city0Count++;
+      if (idx.jobIndex === 0) job0Count++;
+    }
+    expect(city0Count).toBeGreaterThan(45);
+    expect(job0Count).toBeGreaterThan(45);
+    expect(rollPersonaIndices(42, weightedPool, "th")).toEqual(
+      rollPersonaIndices(42, weightedPool, "th"),
+    );
+  });
 });
