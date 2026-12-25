@@ -801,17 +801,41 @@ async function boot(): Promise<void> {
     storyMediaZoneEl.replaceChildren(stage);
   }
 
+  function buildEffectChipsEl(
+    effects: ReadonlyArray<{ statId: string; label: string; delta: number }> | undefined,
+    extraClass?: string,
+  ): HTMLElement | null {
+    if (!effects || effects.length === 0) return null;
+    const row = createEl("div", extraClass ? `effect-chips ${extraClass}` : "effect-chips");
+    for (const effect of effects) {
+      const sign = effect.delta > 0 ? `+${effect.delta}` : String(effect.delta);
+      const chip = createEl(
+        "span",
+        effect.delta > 0 ? "effect-chip pos" : "effect-chip neg",
+        `${effect.label} ${sign}`,
+      );
+      chip.dataset.effectStat = effect.statId;
+      row.appendChild(chip);
+    }
+    return row;
+  }
+
   function renderFocusControls(view: SessionView): HTMLElement {
     const bar = createEl("div", "focus-bar");
     bar.dataset.focusBar = "true";
 
     const modesRow = createEl("div", "focus-modes-row");
     for (const mode of view.focusModes ?? []) {
-      const btn = createEl("button", mode.active ? "focus-pill active" : "focus-pill", mode.label);
+      const btn = createEl("button", mode.active ? "focus-pill active" : "focus-pill");
       btn.type = "button";
       btn.disabled = busy || !mode.available;
       btn.dataset.focusMode = mode.id;
       btn.setAttribute("aria-pressed", String(mode.active));
+      btn.appendChild(createEl("span", "focus-pill-label", mode.label));
+      if (mode.available) {
+        const chips = buildEffectChipsEl(mode.statEffects, "focus-pill-effects");
+        if (chips) btn.appendChild(chips);
+      }
       btn.addEventListener("click", () => {
         if (busy || !mode.available) return;
         const nextView = session.setActiveFocus(mode.id);
@@ -978,7 +1002,11 @@ async function boot(): Promise<void> {
         btn.type = "button";
         btn.disabled = busy;
         btn.dataset.actionId = action.id;
-        btn.appendChild(createEl("span", undefined, action.label));
+        const content = createEl("span", "action-btn-content");
+        content.appendChild(createEl("span", "action-btn-label", action.label));
+        const chips = buildEffectChipsEl(action.statEffects, "action-btn-effects");
+        if (chips) content.appendChild(chips);
+        btn.appendChild(content);
         btn.appendChild(createIconSvg(ICON_CHEVRON, "action-btn-chevron"));
         btn.addEventListener("click", () => void handleChoice(action.id));
         actions.appendChild(btn);
@@ -1110,7 +1138,9 @@ async function boot(): Promise<void> {
             action.cooldownRemainingPhases && action.cooldownRemainingPhases > 0
               ? `${action.label} (${ui("ui.cooldown_label", "Cooldown")} ${action.cooldownRemainingPhases})`
               : action.label;
-          btn.textContent = labelText;
+          btn.appendChild(createEl("span", "mini-btn-label", labelText));
+          const chips = buildEffectChipsEl(action.statEffects, "compact");
+          if (chips) btn.appendChild(chips);
           btn.addEventListener(
             "click",
             () =>
@@ -1418,6 +1448,10 @@ async function boot(): Promise<void> {
           info.appendChild(topLine);
           if (item.description) {
             info.appendChild(createEl("p", "inventory-desc", item.description));
+          }
+          const itemChips = buildEffectChipsEl(item.statEffects, "compact");
+          if (itemChips) {
+            info.appendChild(itemChips);
           }
           if (item.disabledReason === "use_condition_failed") {
             const note = createEl(

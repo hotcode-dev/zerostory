@@ -693,6 +693,56 @@ button:focus-visible {
   transition: transform 0.14s ease;
 }
 
+.action-btn-content {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.action-btn-label {
+  display: block;
+}
+
+.effect-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.effect-chip {
+  font-size: 0.69rem;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--paper-sunk);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.effect-chip.pos {
+  color: var(--good);
+}
+
+.effect-chip.neg {
+  color: var(--danger);
+}
+
+.effect-chips.compact .effect-chip {
+  font-size: 0.65rem;
+  padding: 1px 5px;
+}
+
+.npc-actions .mini-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+}
+
 .action-btn:hover:not(:disabled) .action-btn-chevron {
   transform: translateX(2px);
 }
@@ -1700,6 +1750,24 @@ button:focus-visible {
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.focus-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  max-width: 100%;
+}
+
+.focus-pill-label {
+  line-height: 1.25;
+}
+
+.focus-pill.active .effect-chip {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--paper-elevated);
 }
 
 .focus-pill.active,

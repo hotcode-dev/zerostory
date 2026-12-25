@@ -74,6 +74,12 @@ import {
 } from "./state-store.ts";
 import { type ResolvedThemeTokens, resolveThemeTokens } from "./theme.ts";
 
+export interface StatEffectPreview {
+  statId: string;
+  label: string;
+  delta: number;
+}
+
 export interface StatView {
   id: string;
   label: string;
@@ -88,6 +94,7 @@ export interface InventoryItemView {
   id: string;
   label: string;
   description?: string;
+  statEffects?: StatEffectPreview[];
   kind: ItemKind;
   qty: number;
   maxStack: number;
@@ -99,6 +106,7 @@ export interface ShopItemView {
   id: string;
   label: string;
   description?: string;
+  statEffects?: StatEffectPreview[];
   kind: ItemKind;
   priceStat: string;
   priceLabel: string;
@@ -111,6 +119,7 @@ export interface ShopItemView {
 export interface NpcActionView {
   id: string;
   label: string;
+  statEffects?: StatEffectPreview[];
   available: boolean;
   disabledReason?: string;
   cooldownRemainingPhases?: number;
@@ -137,6 +146,7 @@ export interface ActionView {
   id: string;
   label: string;
   timeCost: number;
+  statEffects?: StatEffectPreview[];
   sfxTag?: string;
   sfxUrl?: string;
   sfxAsset?: AudioAssetManifestEntry;
@@ -182,6 +192,7 @@ export interface FocusModeView {
   available: boolean;
   active: boolean;
   timeCost: number;
+  statEffects?: StatEffectPreview[];
   bgTag?: string;
   bgUrl?: string;
   bgAsset?: AssetManifestEntry;
@@ -1124,6 +1135,38 @@ export class GameSession {
     });
   }
 
+  private buildStatEffectPreviews(
+    effects: ReadonlyArray<{ op: string; stat?: string; delta?: number }> | undefined,
+    state: GameState,
+    globalChunk: GlobalChunk,
+  ): StatEffectPreview[] | undefined {
+    if (!effects || effects.length === 0) return undefined;
+    const statDefs = new Map(globalChunk.stats.map((s) => [s.id, s]));
+    const totals = new Map<string, number>();
+    for (const effect of effects) {
+      if (effect.op !== "stat_delta" || !effect.stat || typeof effect.delta !== "number") continue;
+      if (effect.delta === 0) continue;
+      const def = statDefs.get(effect.stat);
+      if (!def) continue;
+      const { displayMode } = resolveStatPresentation(def, state);
+      if (displayMode === "hidden" || displayMode === "badge") continue;
+      totals.set(effect.stat, (totals.get(effect.stat) ?? 0) + effect.delta);
+    }
+    const previews: StatEffectPreview[] = [];
+    for (const [statId, delta] of totals.entries()) {
+      if (delta === 0) continue;
+      const def = statDefs.get(statId);
+      if (!def) continue;
+      const { labelKey } = resolveStatPresentation(def, state);
+      previews.push({
+        statId,
+        label: this.loader.translate(labelKey, state),
+        delta,
+      });
+    }
+    return previews.length > 0 ? previews : undefined;
+  }
+
   private buildInventoryViews(state: GameState, globalChunk: GlobalChunk): InventoryItemView[] {
     const itemDefs = new Map((globalChunk.items ?? []).map((item) => [item.id, item]));
     const result: InventoryItemView[] = [];
@@ -1152,10 +1195,16 @@ export class GameSession {
           disabledReason = probe.reason;
         }
       }
+      const statEffects = this.buildStatEffectPreviews(
+        def?.useEffects ?? def?.giftEffects,
+        state,
+        globalChunk,
+      );
       result.push({
         id: itemId,
         label,
         ...(description !== undefined ? { description } : {}),
+        ...(statEffects ? { statEffects } : {}),
         kind,
         qty,
         maxStack,
@@ -1186,10 +1235,16 @@ export class GameSession {
       const description = item.descriptionKey
         ? this.loader.tryTranslate(item.descriptionKey, state)
         : undefined;
+      const statEffects = this.buildStatEffectPreviews(
+        item.useEffects ?? item.giftEffects ?? item.onAcquire,
+        state,
+        globalChunk,
+      );
       result.push({
         id: item.id,
         label: this.loader.tryTranslate(item.labelKey, state) ?? item.id,
         ...(description !== undefined ? { description } : {}),
+        ...(statEffects ? { statEffects } : {}),
         kind: item.kind,
         priceStat: item.price.stat,
         priceLabel: statLabels.get(item.price.stat) ?? item.price.stat,
@@ -1239,9 +1294,11 @@ export class GameSession {
             lastUsed !== undefined
               ? Math.max(0, action.cooldownPhases - (state.phase - lastUsed))
               : 0;
+          const statEffects = this.buildStatEffectPreviews(action.effects, state, globalChunk);
           return {
             id: action.id,
             label: this.loader.translate(action.labelKey, state),
+            ...(statEffects ? { statEffects } : {}),
             available: probe.ok,
             ...(!probe.ok ? { disabledReason: probe.reason } : {}),
             ...(remainingCooldown > 0 ? { cooldownRemainingPhases: remainingCooldown } : {}),
@@ -1315,12 +1372,14 @@ export class GameSession {
     const activeFocusId = reconcileActiveFocus(state, globalChunk);
     const focusModes: FocusModeView[] = focusLoop.modes.map((mode) => {
       const available = mode.condition === undefined || evaluatePredicate(mode.condition, state);
+      const statEffects = this.buildStatEffectPreviews(mode.effects, state, globalChunk);
       return {
         id: mode.id,
         label: this.loader.translate(mode.labelKey, state),
         available,
         active: mode.id === activeFocusId,
         timeCost: mode.timeCost,
+        ...(statEffects ? { statEffects } : {}),
         ...(mode.bgTag
           ? {
               bgTag: mode.bgTag,
@@ -1426,18 +1485,22 @@ export class GameSession {
       const ctx = { persona, activeNpc };
       const visibleActions = this.currentStorylet.actions
         .filter((a) => a.condition === undefined || evaluatePredicate(a.condition, state))
-        .map((a) => ({
-          id: a.id,
-          label: this.loader.translate(a.labelKey, state, ctx),
-          timeCost: a.timeCost,
-          ...(a.sfxTag
-            ? {
-                sfxTag: a.sfxTag,
-                sfxUrl: this.loader.getAssetUrl(a.sfxTag),
-                sfxAsset: this.loader.getAudioAsset(a.sfxTag),
-              }
-            : {}),
-        }));
+        .map((a) => {
+          const statEffects = this.buildStatEffectPreviews(a.effects, state, globalChunk);
+          return {
+            id: a.id,
+            label: this.loader.translate(a.labelKey, state, ctx),
+            timeCost: a.timeCost,
+            ...(statEffects ? { statEffects } : {}),
+            ...(a.sfxTag
+              ? {
+                  sfxTag: a.sfxTag,
+                  sfxUrl: this.loader.getAssetUrl(a.sfxTag),
+                  sfxAsset: this.loader.getAudioAsset(a.sfxTag),
+                }
+              : {}),
+          };
+        });
 
       storyletView = {
         id: this.currentStorylet.id,

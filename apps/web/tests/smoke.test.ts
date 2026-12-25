@@ -324,10 +324,13 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await page.goto(`${preview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
       await page.waitForSelector(".story-title");
 
-      // 3-tab bottom nav + unbounded money stat without progress bar
+      // 3-tab bottom nav + unbounded money stat without progress bar + pre-click action effect chips
       expect(await page.locator(".bottom-nav .nav-tab").count()).toBe(3);
       expect(await page.locator('[data-stat-id="money"] .stat-unbounded-badge').count()).toBe(1);
       expect(await page.locator('[data-stat-id="money"] .stat-bar').count()).toBe(0);
+      expect(
+        await page.locator(".action-btn[data-action-id] .effect-chip").count(),
+      ).toBeGreaterThan(0);
 
       // Open You tab, buy thermos_tea (consumable), spiced_biscuits (gift), and brass_spyglass (keepsake)
       await page.locator('button[data-tab="character"]').click();
@@ -562,10 +565,13 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await page.goto(`${focusPreview.url}/?lang=th&seed=42`, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('[data-focus-bar="true"]');
 
-      // Verify light parchment theme & badge stat rendered in Thai
+      // Verify light parchment theme, badge stat, and pre-click focus stat delta chips in Thai
       expect(await page.locator("#app").getAttribute("data-theme-mode")).toBe("light");
       expect(await page.locator('[data-stat-id="era"][data-stat-mode="badge"]').textContent()).toBe(
         "ยามแรก",
+      );
+      expect(await page.locator('[data-focus-mode="patrol"] .effect-chip').count()).toBeGreaterThan(
+        0,
       );
 
       // Verify zero horizontal overflow at 360x640 Thai
