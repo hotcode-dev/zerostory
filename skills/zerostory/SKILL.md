@@ -77,8 +77,9 @@ my-world/
 
 ## Multi-Era, Theme, Focus & Compendium Primitives (`sourceSchemaVersion: 3`, `schemaVersion: 5`)
 
-- **Stats & Multi-Era Presentation (`world.json` → `stats[]`):**
+- **Stats & Multi-Era Presentation (`world.json` → `stats[]`, `axes[]`):**
   - Omit `max` for unbounded currency stats; `axes[]` remain bounded with finite `max`.
+  - Add optional `description` on `stats[]` and `axes[]` (compiled to `stat.<id>.desc` / `axis.<id>.desc`) to explain each status via tap/hover HUD tooltips, Dossier rows, and Studio Preview.
   - Set `displayMode` (`"bar" | "value" | "badge" | "hidden"`; `"bar"` requires `max`) and first-match-wins `labelRules: [{ id, condition, label, displayMode? }]` (compiled to `stat.<statId>.label.<ruleId>`).
   - Set `initialRange: [minInt, maxInt]` to deterministically roll starting integer values via FNV-1a `(seed, stat.id)` without consuming `rngState`.
   - Use `{ "op": "stat_set", "stat": "<id>", "value": <n> }` on interactive storylet actions (never in `AtomicEffect`) for era jumps or absolute resets.

@@ -263,6 +263,54 @@ button:focus-visible {
   min-width: 0;
 }
 
+.stat-cell.has-desc {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  transition: background-color 0.15s ease;
+}
+
+.stat-cell.has-desc:hover,
+.stat-cell.has-desc:focus-visible,
+.stat-cell.has-desc.is-tip-open {
+  background: var(--paper-sunk);
+  outline: none;
+}
+
+.stat-cell.has-desc .stat-label {
+  text-decoration: underline dotted var(--rule-strong);
+  text-underline-offset: 2px;
+}
+
+.stat-desc-bar {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule);
+  font-size: 0.75rem;
+  line-height: 1.38;
+  color: var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  cursor: pointer;
+}
+
+.stat-desc-title {
+  font-weight: 700;
+  color: var(--accent-ink);
+  flex: 0 0 auto;
+}
+
+.stat-desc-text {
+  color: var(--ink-muted);
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
 .stat-head {
   display: flex;
   align-items: baseline;
@@ -918,6 +966,13 @@ button:focus-visible {
 
 .dossier-stat-row.is-low .dossier-bar-fill {
   background: var(--danger);
+}
+
+.dossier-stat-desc {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--ink-muted);
 }
 
 .tag-grid {

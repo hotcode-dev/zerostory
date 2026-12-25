@@ -80,6 +80,7 @@
     {
       "id": "lantern",
       "label": "Lantern",
+      "description": "Beacon flame strength guiding ships clear of the reef. Keep it above 20.",
       "initial": 70,
       "min": 0,
       "max": 100
@@ -87,6 +88,7 @@
     {
       "id": "sanity",
       "label": "Sanity",
+      "description": "Steadiness of nerve through the two-night cyclone. Collapse occurs at 20 or below.",
       "initial": 75,
       "min": 0,
       "max": 100
@@ -94,6 +96,7 @@
     {
       "id": "money",
       "label": "Stipend",
+      "description": "Keeper stipend spent at the Supply Locker for tea, biscuits, and gear.",
       "initial": 150,
       "min": 0
     }
@@ -102,6 +105,7 @@
     {
       "id": "resolve",
       "label": "Resolve",
+      "description": "Measures steadfast leadership under pressure during the storm watch.",
       "initial": 0,
       "min": -10,
       "max": 10

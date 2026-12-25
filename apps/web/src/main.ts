@@ -291,6 +291,7 @@ async function boot(): Promise<void> {
   let busy = false;
   let activeTab: "story" | "cast" | "character" = "story";
   let compendiumOpen = false;
+  let activeStatTipId: string | null = null;
   let openGiftNpcId: string | null = null;
   let detailNpcId: string | null = null;
   let errorMessage: string | null = null;
@@ -547,12 +548,37 @@ async function boot(): Promise<void> {
     ledger.appendChild(phaseRow);
 
     const statsStrip = createEl("div", "stats-strip");
+    const bindStatTip = (cell: HTMLElement, stat: SessionView["stats"][number]) => {
+      if (!stat.description) return;
+      cell.classList.add("has-desc");
+      if (activeStatTipId === stat.id) {
+        cell.classList.add("is-tip-open");
+      }
+      cell.setAttribute("role", "button");
+      cell.tabIndex = 0;
+      cell.title = stat.description;
+      cell.setAttribute("aria-label", `${stat.label}: ${stat.description}`);
+      cell.setAttribute("aria-expanded", String(activeStatTipId === stat.id));
+      const toggle = () => {
+        activeStatTipId = activeStatTipId === stat.id ? null : stat.id;
+        render(view);
+      };
+      cell.addEventListener("click", toggle);
+      cell.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggle();
+        }
+      });
+    };
+
     for (const stat of view.stats) {
       if (stat.displayMode === "badge") {
         const cell = createEl("div", "stat-cell stat-badge");
         cell.dataset.statId = stat.id;
         cell.dataset.statMode = "badge";
         cell.appendChild(createEl("span", "stat-badge-pill", stat.label));
+        bindStatTip(cell, stat);
         statsStrip.appendChild(cell);
         continue;
       }
@@ -597,9 +623,25 @@ async function boot(): Promise<void> {
           ),
         );
       }
+      bindStatTip(cell, stat);
       statsStrip.appendChild(cell);
     }
     ledger.appendChild(statsStrip);
+    const activeTipStat = activeStatTipId
+      ? (view.stats.find((s) => s.id === activeStatTipId && Boolean(s.description)) ?? null)
+      : null;
+    if (activeTipStat?.description) {
+      const tipBar = createEl("div", "stat-desc-bar");
+      tipBar.dataset.statDescFor = activeTipStat.id;
+      tipBar.setAttribute("role", "status");
+      tipBar.appendChild(createEl("strong", "stat-desc-title", activeTipStat.label));
+      tipBar.appendChild(createEl("span", "stat-desc-text", activeTipStat.description));
+      tipBar.addEventListener("click", () => {
+        activeStatTipId = null;
+        render(view);
+      });
+      ledger.appendChild(tipBar);
+    }
     return ledger;
   }
 
@@ -1305,9 +1347,13 @@ async function boot(): Promise<void> {
     for (const stat of view.stats) {
       if (stat.displayMode === "badge") {
         const row = createEl("div", "dossier-stat-row");
+        row.dataset.dossierStatId = stat.id;
         const head = createEl("div", "dossier-stat-head");
         head.appendChild(createEl("span", "dossier-stat-label", stat.label));
         row.appendChild(head);
+        if (stat.description) {
+          row.appendChild(createEl("p", "dossier-stat-desc", stat.description));
+        }
         statsList.appendChild(row);
         continue;
       }
@@ -1321,6 +1367,7 @@ async function boot(): Promise<void> {
         "div",
         isBar && pct <= 25 ? "dossier-stat-row is-low" : "dossier-stat-row",
       );
+      row.dataset.dossierStatId = stat.id;
       const head = createEl("div", "dossier-stat-head");
       head.appendChild(createEl("span", "dossier-stat-label", stat.label));
       head.appendChild(
@@ -1337,6 +1384,9 @@ async function boot(): Promise<void> {
         fill.style.width = `${pct}%`;
         bar.appendChild(fill);
         row.appendChild(bar);
+      }
+      if (stat.description) {
+        row.appendChild(createEl("p", "dossier-stat-desc", stat.description));
       }
       statsList.appendChild(row);
     }

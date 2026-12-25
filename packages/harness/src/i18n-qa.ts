@@ -93,8 +93,8 @@ function isShortLabelKey(key: string): boolean {
     key.endsWith(".title") ||
     key.endsWith(".hint") ||
     key.startsWith("card.stamp.") ||
-    key.startsWith("stat.") ||
-    key.startsWith("axis.") ||
+    (key.startsWith("stat.") && !key.endsWith(".desc")) ||
+    (key.startsWith("axis.") && !key.endsWith(".desc")) ||
     key.startsWith("arch.") ||
     key.startsWith("ui.") ||
     key.startsWith("m.") ||

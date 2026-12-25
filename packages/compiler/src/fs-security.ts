@@ -203,7 +203,10 @@ export function assertSafeCleanTarget(
 
   if (existsSync(canonicalOut)) {
     const entries = readdirSync(canonicalOut);
-    if (entries.length > 0 && !entries.includes("manifest.json") && !options.force) {
+    const hasPackManifest =
+      entries.includes("manifest.json") ||
+      existsSync(join(canonicalOut, "__pack__", "manifest.json"));
+    if (entries.length > 0 && !hasPackManifest && !options.force) {
       throw new Error(
         `Refusing to clean non-empty directory without manifest.json: ${canonicalOut}. Pass --force to override.`,
       );

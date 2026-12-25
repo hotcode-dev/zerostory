@@ -77,6 +77,7 @@ import { type ResolvedThemeTokens, resolveThemeTokens } from "./theme.ts";
 export interface StatView {
   id: string;
   label: string;
+  description?: string;
   value: number;
   min: number;
   max?: number;
@@ -1089,9 +1090,13 @@ export class GameSession {
     for (const def of globalChunk.stats) {
       const { labelKey, displayMode } = resolveStatPresentation(def, state);
       if (displayMode === "hidden") continue;
+      const description = def.descriptionKey
+        ? this.loader.tryTranslate(def.descriptionKey, state)
+        : undefined;
       views.push({
         id: def.id,
         label: this.loader.translate(labelKey, state),
+        ...(description !== undefined ? { description } : {}),
         value: state.stats[def.id] ?? def.initial,
         min: def.min,
         ...(def.max !== undefined ? { max: def.max } : {}),
@@ -1103,14 +1108,20 @@ export class GameSession {
 
   private buildAxisViews(state: GameState): StatView[] {
     const globalChunk = this.loader.getGlobalChunk();
-    return globalChunk.axes.map((def) => ({
-      id: def.id,
-      label: this.loader.translate(def.labelKey, state),
-      value: state.axes[def.id] ?? def.initial,
-      min: def.min,
-      max: def.max,
-      displayMode: "bar",
-    }));
+    return globalChunk.axes.map((def) => {
+      const description = def.descriptionKey
+        ? this.loader.tryTranslate(def.descriptionKey, state)
+        : undefined;
+      return {
+        id: def.id,
+        label: this.loader.translate(def.labelKey, state),
+        ...(description !== undefined ? { description } : {}),
+        value: state.axes[def.id] ?? def.initial,
+        min: def.min,
+        max: def.max,
+        displayMode: "bar",
+      };
+    });
   }
 
   private buildInventoryViews(state: GameState, globalChunk: GlobalChunk): InventoryItemView[] {

@@ -25,6 +25,7 @@ export const SourceStatSchema = z
   .object({
     id: EntityIdSchema,
     label: z.string().min(1),
+    description: z.string().min(1).optional(),
     initial: z.number().finite(),
     initialRange: z.tuple([z.number().int(), z.number().int()]).optional(),
     min: z.number().finite(),
@@ -92,6 +93,7 @@ export const BoundedSourceStatSchema = z
   .object({
     id: EntityIdSchema,
     label: z.string().min(1),
+    description: z.string().min(1).optional(),
     initial: z.number().finite(),
     min: z.number().finite(),
     max: z.number().finite(),

@@ -352,6 +352,19 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await page.waitForTimeout(60);
       expect(await page.locator("[data-cast-budget]").getAttribute("data-cast-budget")).toBe("0");
 
+      // Verify stat description tooltip toggles in HUD and renders in Dossier
+      await page.locator('button[data-tab="story"]').click();
+      await page.locator('[data-stat-id="lantern"]').click();
+      await page.waitForSelector('[data-stat-desc-for="lantern"]');
+      expect(await page.locator('[data-stat-desc-for="lantern"]').textContent()).toContain(
+        "Beacon flame strength",
+      );
+      await page.locator('button[data-tab="character"]').click();
+      await page.waitForSelector('[data-dossier-stat-id="lantern"] .dossier-stat-desc');
+      expect(
+        await page.locator('[data-dossier-stat-id="lantern"] .dossier-stat-desc').textContent(),
+      ).toContain("Beacon flame strength");
+
       expect(consoleErrors).toEqual([]);
       expect(pageErrors).toEqual([]);
     } finally {

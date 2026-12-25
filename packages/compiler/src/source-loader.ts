@@ -197,6 +197,14 @@ export function loadWorldSource(
   world.stats.forEach((s, i) => {
     defaultGlobalLocale[`stat.${s.id}`] = s.label;
     provenance.set(`locale:stat.${s.id}`, provenance.get(`stat:${s.id}`) ?? { file: "world.json" });
+    if (s.description) {
+      const descKey = `stat.${s.id}.desc`;
+      defaultGlobalLocale[descKey] = s.description;
+      provenance.set(`locale:${descKey}`, {
+        file: "world.json",
+        pointer: `/stats/${i}/description`,
+      });
+    }
     s.labelRules?.forEach((rule, j) => {
       const key = `stat.${s.id}.label.${rule.id}`;
       defaultGlobalLocale[key] = rule.label;
@@ -206,10 +214,18 @@ export function loadWorldSource(
       });
     });
   });
-  for (const a of world.axes) {
+  world.axes.forEach((a, i) => {
     defaultGlobalLocale[`axis.${a.id}`] = a.label;
     provenance.set(`locale:axis.${a.id}`, provenance.get(`axis:${a.id}`) ?? { file: "world.json" });
-  }
+    if (a.description) {
+      const descKey = `axis.${a.id}.desc`;
+      defaultGlobalLocale[descKey] = a.description;
+      provenance.set(`locale:${descKey}`, {
+        file: "world.json",
+        pointer: `/axes/${i}/description`,
+      });
+    }
+  });
   world.archetypes.forEach((ar, i) => {
     defaultGlobalLocale[`arch.${ar.id}`] = ar.title;
     provenance.set(
@@ -742,6 +758,7 @@ export function loadWorldSource(
     stats: world.stats.map((s) => ({
       id: s.id,
       labelKey: `stat.${s.id}`,
+      ...(s.description ? { descriptionKey: `stat.${s.id}.desc` } : {}),
       initial: s.initial,
       ...(s.initialRange !== undefined ? { initialRange: s.initialRange } : {}),
       min: s.min,
@@ -761,6 +778,7 @@ export function loadWorldSource(
     axes: world.axes.map((a) => ({
       id: a.id,
       labelKey: `axis.${a.id}`,
+      ...(a.description ? { descriptionKey: `axis.${a.id}.desc` } : {}),
       initial: a.initial,
       min: a.min,
       max: a.max,

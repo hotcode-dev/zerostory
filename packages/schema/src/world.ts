@@ -111,6 +111,7 @@ export const StatDefinitionSchema = z
   .object({
     id: EntityIdSchema,
     labelKey: z.string().min(1),
+    descriptionKey: z.string().min(1).optional(),
     initial: z.number().finite(),
     initialRange: z.tuple([z.number().int(), z.number().int()]).optional(),
     min: z.number().finite(),
@@ -178,6 +179,7 @@ export const BoundedStatDefinitionSchema = z
   .object({
     id: EntityIdSchema,
     labelKey: z.string().min(1),
+    descriptionKey: z.string().min(1).optional(),
     initial: z.number().finite(),
     min: z.number().finite(),
     max: z.number().finite(),

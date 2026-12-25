@@ -577,6 +577,9 @@ $effect(() => {
                             <span class="badge mono tabular">
                               {st.initial} ({st.min}–{st.max ?? "∞"})
                             </span>
+                            {#if st.description}
+                              <span class="summary-desc">{st.description}</span>
+                            {/if}
                           </li>
                         {/each}
                       </ul>
@@ -1076,6 +1079,12 @@ $effect(() => {
     min-width: 80px;
     font-weight: 600;
     color: var(--ink-primary);
+  }
+  .summary-desc {
+    flex: 1 0 100%;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--ink-muted);
   }
   .export-actions {
     display: flex;

@@ -360,4 +360,48 @@ describe("source-loader", () => {
     expect(loaded.bundle.locales.th?.global?.["storylet.g1.title"]).toBe("เหตุการณ์กลาง");
     expect(loaded.bundle.locales.th?.global_storylets).toBeUndefined();
   });
+
+  test("compiles optional stat and axis descriptions with locale keys and provenance", () => {
+    const dir = makeWorldDir();
+    writeJson(
+      dir,
+      "world.json",
+      baseWorldJson({
+        stats: [
+          {
+            id: "hp",
+            label: "Health",
+            description: "Stamina left before collapse.",
+            initial: 50,
+            min: 0,
+            max: 100,
+          },
+        ],
+        axes: [
+          {
+            id: "resolve",
+            label: "Resolve",
+            description: "Steadiness under pressure.",
+            initial: 0,
+            min: -10,
+            max: 10,
+          },
+        ],
+      }),
+    );
+    writeJson(dir, "storylets/chunk_1/s1.json", storylet("s1"));
+
+    const loaded = loadWorldSource(dir, { skipMedia: true });
+    expect(loaded.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    expect(loaded.bundle.globalChunk.stats[0]?.descriptionKey).toBe("stat.hp.desc");
+    expect(loaded.bundle.globalChunk.axes[0]?.descriptionKey).toBe("axis.resolve.desc");
+    expect(loaded.bundle.locales.en?.global?.["stat.hp.desc"]).toBe(
+      "Stamina left before collapse.",
+    );
+    expect(loaded.bundle.locales.en?.global?.["axis.resolve.desc"]).toBe(
+      "Steadiness under pressure.",
+    );
+    expect(loaded.provenance.get("locale:stat.hp.desc")?.pointer).toBe("/stats/0/description");
+    expect(loaded.provenance.get("locale:axis.resolve.desc")?.pointer).toBe("/axes/0/description");
+  });
 });
