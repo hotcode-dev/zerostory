@@ -102,6 +102,9 @@ export async function runSimulate(argv: ReadonlyArray<string>): Promise<number> 
         avgTurns: mc.avgTurns,
         maxEndingShare: mc.maxEndingShare,
         unreachableNonSecretEndings: mc.unreachableNonSecretEndings,
+        archetypeCoverage: mc.archetypeCoverage,
+        milestoneCoverage: mc.milestoneCoverage,
+        focusVisits: mc.focusVisits,
         bridgeBriefs: mc.bridgeBriefs,
         sampleTraces: includeTraces ? mc.sampleTraces.slice(0, maxTraces) : undefined,
         ...(writeReport

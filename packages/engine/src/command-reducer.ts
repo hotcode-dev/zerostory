@@ -7,7 +7,9 @@ import type {
   Storylet,
 } from "@zerostory/schema";
 import { matchesNpcFilter } from "./cast-resolver.ts";
-import { evaluateEnding, hasEligibleAction } from "./matcher.ts";
+import { reconcileActiveFocus } from "./focus-reducer.ts";
+import { evaluateEnding, getFallbackEnding, hasEligibleAction } from "./matcher.ts";
+import { isNpcAvailable } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { type TurnDelta, applyOffStoryletMutation, getItemMaxStack } from "./state-store.ts";
 
@@ -20,6 +22,7 @@ export type OffStoryletRejectReason =
   | "no_items_config"
   | "unknown_npc"
   | "npc_not_alive"
+  | "npc_unavailable"
   | "unknown_action"
   | "action_category_mismatch"
   | "action_condition_failed"
@@ -30,6 +33,7 @@ export type OffStoryletRejectReason =
   | "unknown_item"
   | "wrong_item_kind"
   | "item_not_owned"
+  | "use_condition_failed"
   | "item_not_in_shop"
   | "shop_condition_failed"
   | "insufficient_currency"
@@ -72,10 +76,10 @@ export function dispatchOffStoryletCommand(
   globalChunk: GlobalChunk,
   currentStorylet: Storylet | null,
 ): OffStoryletResult {
-  if (!currentStorylet) {
+  if (!currentStorylet && !globalChunk.focusLoop) {
     return { ok: false, reason: "no_active_storylet" };
   }
-  if (evaluateEnding(state, globalChunk) !== null) {
+  if (evaluateEnding(state, globalChunk) !== null || state.phase > globalChunk.maxPhase) {
     return { ok: false, reason: "game_over" };
   }
 
@@ -105,6 +109,9 @@ export function dispatchOffStoryletCommand(
       }
       if (npc.status !== "alive") {
         return { ok: false, reason: "npc_not_alive" };
+      }
+      if (!isNpcAvailable(npc, state, castConfig)) {
+        return { ok: false, reason: "npc_unavailable" };
       }
       const action = castConfig.actions.find((a) => a.id === command.actionId);
       if (!action) {
@@ -170,6 +177,9 @@ export function dispatchOffStoryletCommand(
       if ((state.inventory[item.id] ?? 0) < 1) {
         return { ok: false, reason: "item_not_owned" };
       }
+      if (item.useCondition && !evaluatePredicate(item.useCondition, state)) {
+        return { ok: false, reason: "use_condition_failed" };
+      }
 
       atomicEffects = [...(item.useEffects ?? [])];
       inventoryChanges = [{ itemId: item.id, delta: -1 }];
@@ -196,6 +206,9 @@ export function dispatchOffStoryletCommand(
       }
       if (npc.status !== "alive") {
         return { ok: false, reason: "npc_not_alive" };
+      }
+      if (!isNpcAvailable(npc, state, castConfig)) {
+        return { ok: false, reason: "npc_unavailable" };
       }
       const item = items.find((i) => i.id === command.itemId);
       if (!item) {
@@ -278,11 +291,18 @@ export function dispatchOffStoryletCommand(
     globalChunk,
   );
 
-  const triggeredEnding = evaluateEnding(nextState, globalChunk);
+  const reconciledFocus = reconcileActiveFocus(nextState, globalChunk);
+  const finalState: GameState =
+    reconciledFocus !== undefined ? { ...nextState, activeFocusId: reconciledFocus } : nextState;
+
+  let triggeredEnding = evaluateEnding(finalState, globalChunk);
+  if (!triggeredEnding && finalState.phase > globalChunk.maxPhase) {
+    triggeredEnding = getFallbackEnding(globalChunk);
+  }
   if (triggeredEnding) {
     return {
       ok: true,
-      nextState,
+      nextState: finalState,
       outcomeTextKey,
       turnDelta,
       traceToken,
@@ -290,26 +310,34 @@ export function dispatchOffStoryletCommand(
     };
   }
 
-  // Pre-commit safety guard: keep currentStorylet valid and playable
-  if (
-    currentStorylet.condition !== undefined &&
-    !evaluatePredicate(currentStorylet.condition, nextState)
-  ) {
-    return { ok: false, reason: "softlock_guard" };
-  }
-  if (currentStorylet.targetNpc) {
-    const boundNpc = nextState.activeNpcId ? nextState.cast?.[nextState.activeNpcId] : undefined;
-    if (!boundNpc || !matchesNpcFilter(boundNpc, currentStorylet.targetNpc)) {
+  // Pre-commit safety guard: keep currentStorylet valid and playable when a storylet is active
+  if (currentStorylet) {
+    if (
+      currentStorylet.condition !== undefined &&
+      !evaluatePredicate(currentStorylet.condition, finalState)
+    ) {
       return { ok: false, reason: "softlock_guard" };
     }
-  }
-  if (!hasEligibleAction(currentStorylet, nextState)) {
-    return { ok: false, reason: "softlock_guard" };
+    if (currentStorylet.targetNpc) {
+      const boundNpc = finalState.activeNpcId
+        ? finalState.cast?.[finalState.activeNpcId]
+        : undefined;
+      if (
+        !boundNpc ||
+        !matchesNpcFilter(boundNpc, currentStorylet.targetNpc) ||
+        !isNpcAvailable(boundNpc, finalState, globalChunk.cast)
+      ) {
+        return { ok: false, reason: "softlock_guard" };
+      }
+    }
+    if (!hasEligibleAction(currentStorylet, finalState)) {
+      return { ok: false, reason: "softlock_guard" };
+    }
   }
 
   return {
     ok: true,
-    nextState,
+    nextState: finalState,
     outcomeTextKey,
     turnDelta,
     traceToken,

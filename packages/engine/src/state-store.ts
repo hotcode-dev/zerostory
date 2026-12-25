@@ -10,9 +10,21 @@ import type {
   NpcStatus,
   PersonaIndices,
   PhaseActionCounts,
+  StatDefinition,
+  StatDisplayMode,
   WorldManifest,
 } from "@zerostory/schema";
-import { resolveNpcTarget, rollInitialCast, spawnNpcFromTemplate } from "./cast-resolver.ts";
+import { rollInitialCast, spawnNpcFromTemplate } from "./cast-resolver.ts";
+import {
+  UNSAFE_KEYS,
+  isNonNegativeInt,
+  isPositiveInt,
+  isRecord,
+  isStringArray,
+} from "./json-guards.ts";
+import { resolveAvailableNpcTarget } from "./npc-availability.ts";
+import { evaluatePredicate } from "./predicate-eval.ts";
+import { ENGINE_SCHEMA_VERSION } from "./theme.ts";
 
 export type HydrationStatus = "fresh" | "restored" | "reset_world_changed" | "invalid";
 
@@ -65,9 +77,74 @@ export interface DeserializeResult {
   hydrationStatus: HydrationStatus;
 }
 
-const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const VALID_NPC_CATEGORIES = new Set<NpcCategory>(["family", "friend", "partner", "pet"]);
 const VALID_NPC_STATUSES = new Set<NpcStatus>(["alive", "departed", "deceased"]);
+
+export function fnv1a32(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+export function resolveStatPresentation(
+  def: StatDefinition,
+  state?: GameState,
+): { labelKey: string; displayMode: StatDisplayMode } {
+  const defaultDisplayMode: StatDisplayMode =
+    def.displayMode ?? (def.max !== undefined ? "bar" : "value");
+  if (state && def.labelRules && def.labelRules.length > 0) {
+    for (const rule of def.labelRules) {
+      if (evaluatePredicate(rule.condition, state)) {
+        return {
+          labelKey: rule.labelKey,
+          displayMode: rule.displayMode ?? defaultDisplayMode,
+        };
+      }
+    }
+  }
+  return {
+    labelKey: def.labelKey,
+    displayMode: defaultDisplayMode,
+  };
+}
+
+export function advanceClock(
+  clock: { phase: number; tick: number; phaseActionCounts?: PhaseActionCounts },
+  timeCost: number,
+  ticksPerPhase: number,
+  phaseDelta = 0,
+): {
+  nextPhase: number;
+  nextTick: number;
+  phaseAdvanced: boolean;
+  nextPhaseActionCounts?: PhaseActionCounts;
+} {
+  let nextTick = clock.tick + Math.max(0, Math.trunc(timeCost));
+  let nextPhase = clock.phase;
+  const safeTicksPerPhase = Math.max(1, Math.trunc(ticksPerPhase));
+  while (nextTick >= safeTicksPerPhase) {
+    nextTick -= safeTicksPerPhase;
+    nextPhase += 1;
+  }
+  if (phaseDelta > 0) {
+    nextPhase += Math.trunc(phaseDelta);
+  }
+  const phaseAdvanced = nextPhase > clock.phase;
+  const nextPhaseActionCounts: PhaseActionCounts | undefined = phaseAdvanced
+    ? { phase: nextPhase, socialUsed: 0, itemUsed: 0 }
+    : clock.phaseActionCounts
+      ? { ...clock.phaseActionCounts }
+      : undefined;
+  return {
+    nextPhase,
+    nextTick,
+    phaseAdvanced,
+    ...(nextPhaseActionCounts !== undefined ? { nextPhaseActionCounts } : {}),
+  };
+}
 
 function clamp(value: number, min: number, max?: number): number {
   if (value < min) return min;
@@ -101,7 +178,11 @@ export function cloneCast(
   return copy;
 }
 
-export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDelta {
+export function projectTurnDelta(
+  diffLog: ReadonlyArray<StateDiffEntry>,
+  globalChunk?: GlobalChunk,
+  afterState?: GameState,
+): TurnDelta {
   const delta: TurnDelta = {
     stats: {},
     axes: {},
@@ -112,11 +193,20 @@ export function projectTurnDelta(diffLog: ReadonlyArray<StateDiffEntry>): TurnDe
     addedMilestones: [],
     phaseAdvanced: false,
   };
+  const statDefs = globalChunk ? new Map(globalChunk.stats.map((s) => [s.id, s])) : null;
 
   for (const entry of diffLog) {
     switch (entry.op) {
-      case "stat_delta": {
+      case "stat_delta":
+      case "stat_set": {
         if (typeof entry.before === "number" && typeof entry.after === "number") {
+          const def = statDefs?.get(entry.target);
+          if (def) {
+            const { displayMode } = resolveStatPresentation(def, afterState);
+            if (displayMode === "badge" || displayMode === "hidden") {
+              break;
+            }
+          }
           const next = (delta.stats[entry.target] ?? 0) + (entry.after - entry.before);
           delta.stats[entry.target] = next;
         }
@@ -196,16 +286,23 @@ export function createInitialState(
   persona?: PersonaIndices,
   identityPool?: IdentityPool | null,
 ): GameState {
+  const normalizedSeed = seed | 0;
   const stats: Record<string, number> = {};
   for (const stat of globalChunk.stats) {
-    stats[stat.id] = clamp(stat.initial, stat.min, stat.max);
+    if (stat.initialRange !== undefined) {
+      const [lo, hi] = stat.initialRange;
+      const span = hi - lo + 1;
+      const rolled = span > 0 ? lo + (fnv1a32(`${normalizedSeed}:${stat.id}`) % span) : lo;
+      stats[stat.id] = clamp(rolled, stat.min, stat.max);
+    } else {
+      stats[stat.id] = clamp(stat.initial, stat.min, stat.max);
+    }
   }
   const axes: Record<string, number> = {};
   for (const axis of globalChunk.axes) {
     axes[axis.id] = clamp(axis.initial, axis.min, axis.max);
   }
 
-  const normalizedSeed = seed | 0;
   const initialCast = globalChunk.cast
     ? rollInitialCast(normalizedSeed, globalChunk.cast, {
         identityPool,
@@ -215,7 +312,7 @@ export function createInitialState(
     : null;
 
   return {
-    schemaVersion: globalChunk.schemaVersion,
+    schemaVersion: ENGINE_SCHEMA_VERSION,
     worldHash: globalChunk.worldHash,
     phase: 1,
     tick: 0,
@@ -236,6 +333,13 @@ export function createInitialState(
           castSpawnCount: initialCast.castSpawnCount,
         }
       : {}),
+    ...(globalChunk.focusLoop
+      ? {
+          focusTicks: 0,
+          ticksSinceLastStorylet: 0,
+          activeFocusId: globalChunk.focusLoop.defaultFocusId,
+        }
+      : {}),
   };
 }
 
@@ -254,6 +358,7 @@ function applyAtomicEffectToDraft(
   draft: MutableDraft,
   effect: AtomicEffect,
   baseState: GameState,
+  globalChunk: GlobalChunk,
   statBounds: Map<string, GlobalChunk["stats"][number]>,
   axisBounds: Map<string, GlobalChunk["axes"][number]>,
   overrideActiveNpcId?: string,
@@ -295,16 +400,21 @@ function applyAtomicEffectToDraft(
       break;
     }
     case "add_milestone": {
-      const had = draft.milestones.includes(effect.milestoneKey);
+      const had = draft.milestones.includes(effect.milestoneId);
       if (!had) {
-        draft.milestones.push(effect.milestoneKey);
+        draft.milestones.push(effect.milestoneId);
       }
-      draft.diffLog.push({ op: effect.op, target: effect.milestoneKey, before: had, after: true });
+      draft.diffLog.push({ op: effect.op, target: effect.milestoneId, before: had, after: true });
       break;
     }
     case "npc_delta": {
       const lookupState: GameState = { ...baseState, cast: draft.cast };
-      const npc = resolveNpcTarget(lookupState, effect.target, overrideActiveNpcId);
+      const npc = resolveAvailableNpcTarget(
+        lookupState,
+        effect.target,
+        globalChunk.cast,
+        overrideActiveNpcId,
+      );
       if (npc && draft.cast?.[npc.id]) {
         const before = npc.affinity;
         const after = clamp(before + effect.affinityDelta, 0, 100);
@@ -321,6 +431,7 @@ function applyItemAddToDraft(
   itemId: string,
   qty: number,
   baseState: GameState,
+  globalChunk: GlobalChunk,
   itemMap: Map<string, ItemDefinition>,
   statBounds: Map<string, GlobalChunk["stats"][number]>,
   axisBounds: Map<string, GlobalChunk["axes"][number]>,
@@ -342,6 +453,7 @@ function applyItemAddToDraft(
         draft,
         acquireEffect,
         baseState,
+        globalChunk,
         statBounds,
         axisBounds,
         overrideActiveNpcId,
@@ -386,6 +498,7 @@ export function applyOffStoryletMutation(
       draft,
       effect,
       state,
+      globalChunk,
       statBounds,
       axisBounds,
       mutation.overrideActiveNpcId,
@@ -400,6 +513,7 @@ export function applyOffStoryletMutation(
           change.itemId,
           change.delta,
           state,
+          globalChunk,
           itemMap,
           statBounds,
           axisBounds,
@@ -462,7 +576,7 @@ export function applyOffStoryletMutation(
   return {
     nextState,
     diffLog: draft.diffLog,
-    turnDelta: projectTurnDelta(draft.diffLog),
+    turnDelta: projectTurnDelta(draft.diffLog, globalChunk, nextState),
   };
 }
 
@@ -505,14 +619,23 @@ export function applyEffects(
       case "clear_flag":
       case "add_milestone":
       case "npc_delta":
-        applyAtomicEffectToDraft(draft, effect, state, statBounds, axisBounds);
+        applyAtomicEffectToDraft(draft, effect, state, globalChunk, statBounds, axisBounds);
         break;
+      case "stat_set": {
+        const def = statBounds.get(effect.stat);
+        const before = draft.stats[effect.stat] ?? def?.initial ?? 0;
+        const after = def ? clamp(effect.value, def.min, def.max) : effect.value;
+        draft.stats[effect.stat] = after;
+        draft.diffLog.push({ op: "stat_set", target: effect.stat, before, after });
+        break;
+      }
       case "add_item":
         applyItemAddToDraft(
           draft,
           effect.item,
           effect.qty ?? 1,
           state,
+          globalChunk,
           itemMap,
           statBounds,
           axisBounds,
@@ -552,7 +675,7 @@ export function applyEffects(
       }
       case "npc_status": {
         const lookupState: GameState = { ...state, cast: draft.cast };
-        const npc = resolveNpcTarget(lookupState, effect.target);
+        const npc = resolveAvailableNpcTarget(lookupState, effect.target, globalChunk.cast);
         if (npc && draft.cast?.[npc.id]) {
           const before = npc.status;
           draft.cast[npc.id] = { ...npc, status: effect.status };
@@ -568,36 +691,20 @@ export function applyEffects(
     }
   }
 
-  let nextTick = state.tick + Math.max(0, Math.trunc(timeCost));
-  let nextPhase = state.phase;
-  while (nextTick >= globalChunk.ticksPerPhase) {
-    nextTick -= globalChunk.ticksPerPhase;
-    nextPhase += 1;
-  }
-  if (phaseDelta > 0) {
-    const before = nextPhase;
-    nextPhase += phaseDelta;
-    draft.diffLog.push({ op: "advance_phase", target: "phase", before, after: nextPhase });
-  } else if (nextPhase > state.phase) {
+  const clock = advanceClock(state, timeCost, globalChunk.ticksPerPhase, phaseDelta);
+  if (clock.phaseAdvanced) {
     draft.diffLog.push({
       op: "advance_phase",
       target: "phase",
       before: state.phase,
-      after: nextPhase,
+      after: clock.nextPhase,
     });
   }
 
-  const nextPhaseActionCounts: PhaseActionCounts | undefined =
-    nextPhase > state.phase
-      ? { phase: nextPhase, socialUsed: 0, itemUsed: 0 }
-      : state.phaseActionCounts
-        ? { ...state.phaseActionCounts }
-        : undefined;
-
   const nextState: GameState = {
     ...state,
-    phase: nextPhase,
-    tick: nextTick,
+    phase: clock.nextPhase,
+    tick: clock.nextTick,
     turn: state.turn + 1,
     stats: draft.stats,
     axes: draft.axes,
@@ -608,7 +715,9 @@ export function applyEffects(
     loadedChunkIds: [...state.loadedChunkIds],
     ...(draft.cast !== undefined ? { cast: draft.cast } : {}),
     ...(draft.castSpawnCount !== undefined ? { castSpawnCount: draft.castSpawnCount } : {}),
-    ...(nextPhaseActionCounts !== undefined ? { phaseActionCounts: nextPhaseActionCounts } : {}),
+    ...(clock.nextPhaseActionCounts !== undefined
+      ? { phaseActionCounts: clock.nextPhaseActionCounts }
+      : {}),
     ...(state.runActionCounts !== undefined
       ? { runActionCounts: { ...state.runActionCounts } }
       : {}),
@@ -619,26 +728,6 @@ export function applyEffects(
 
 export function serializeState(state: GameState): string {
   return JSON.stringify(state);
-}
-
-function hasUnsafeOwnKey(obj: object): boolean {
-  for (const key of Object.getOwnPropertyNames(obj)) {
-    if (UNSAFE_KEYS.has(key)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  return !hasUnsafeOwnKey(value);
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 function isNumberRecord(value: unknown): value is Record<string, number> {
@@ -675,14 +764,6 @@ function isNonNegativeIntRecord(value: unknown): value is Record<string, number>
     }
   }
   return true;
-}
-
-function isNonNegativeInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
-}
-
-function isPositiveInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1;
 }
 
 function isValidPersonaIndices(value: unknown): value is PersonaIndices {
@@ -774,8 +855,23 @@ export function isValidGameState(value: unknown): value is GameState {
   if (value.runActionCounts !== undefined && !isNonNegativeIntRecord(value.runActionCounts)) {
     return false;
   }
+  if (value.focusTicks !== undefined && !isNonNegativeInt(value.focusTicks)) {
+    return false;
+  }
+  if (
+    value.ticksSinceLastStorylet !== undefined &&
+    !isNonNegativeInt(value.ticksSinceLastStorylet)
+  ) {
+    return false;
+  }
+  if (
+    value.activeFocusId !== undefined &&
+    (typeof value.activeFocusId !== "string" || value.activeFocusId.length === 0)
+  ) {
+    return false;
+  }
   return (
-    value.schemaVersion === 4 &&
+    value.schemaVersion === ENGINE_SCHEMA_VERSION &&
     typeof value.worldHash === "string" &&
     value.worldHash.length > 0 &&
     isPositiveInt(value.phase) &&

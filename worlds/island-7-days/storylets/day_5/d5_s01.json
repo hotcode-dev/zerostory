@@ -37,7 +37,7 @@
         },
         {
           "op": "add_milestone",
-          "milestoneKey": "m.beacon_lit"
+          "milestoneId": "beacon_lit"
         }
       ]
     },

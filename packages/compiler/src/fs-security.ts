@@ -29,11 +29,33 @@ export function assertRelativeNoTraversal(relPath: string, label: string): void 
   }
 }
 
+function isSymlinkPath(filePath: string): boolean {
+  try {
+    return lstatSync(filePath).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export function assertNoSymlink(filePath: string, label = "path"): void {
-  if (!existsSync(filePath)) return;
-  const stat = lstatSync(filePath);
-  if (stat.isSymbolicLink()) {
+  if (isSymlinkPath(filePath)) {
     throw new Error(`Symlink rejected for ${label}: ${filePath}`);
+  }
+}
+
+function rejectInteriorSymlinks(canonicalRoot: string, relPath: string, label: string): void {
+  const relNormalized = relPath.replace(/^[/\\]+/, "");
+  if (relNormalized.length === 0) return;
+  let cursor = canonicalRoot;
+  for (const seg of relNormalized.split(sep)) {
+    if (!seg) continue;
+    cursor = join(cursor, seg);
+    if (isSymlinkPath(cursor)) {
+      throw new Error(`Symlink rejected inside ${label}: ${cursor}`);
+    }
+    if (!existsSync(cursor)) {
+      break;
+    }
   }
 }
 
@@ -48,20 +70,7 @@ export function confinePath(rootDir: string, relPath: string, label = "path"): s
 
   // Walk existing path segments to reject symlinks along the chain
   const relNormalized = candidate.slice(canonicalRoot.length).replace(/^[/\\]+/, "");
-  if (relNormalized.length > 0) {
-    let cursor = canonicalRoot;
-    for (const seg of relNormalized.split(sep)) {
-      cursor = join(cursor, seg);
-      if (existsSync(cursor)) {
-        const st = lstatSync(cursor);
-        if (st.isSymbolicLink()) {
-          throw new Error(`Symlink rejected inside ${label}: ${cursor}`);
-        }
-      } else {
-        break;
-      }
-    }
-  }
+  rejectInteriorSymlinks(canonicalRoot, relNormalized, label);
 
   if (existsSync(candidate)) {
     const realTarget = realpathSync(candidate);
@@ -113,26 +122,69 @@ export function confinePackEntry(
   return realTarget;
 }
 
+function canonicalizeWithExistingParent(absPath: string): string {
+  if (existsSync(absPath)) {
+    return realpathSync(absPath);
+  }
+  const missingSegments: string[] = [];
+  let cursor = absPath;
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    missingSegments.unshift(cursor.slice(parent.length).replace(/^[/\\]+/, ""));
+    cursor = parent;
+  }
+  const canonicalBase = existsSync(cursor) ? realpathSync(cursor) : cursor;
+  return missingSegments.length > 0 ? join(canonicalBase, ...missingSegments) : canonicalBase;
+}
+
 export function assertSafeCleanTarget(
   worldDir: string,
   outDir: string,
   options: { force?: boolean } = {},
 ): string {
-  const resolvedWorld = existsSync(worldDir) ? realpathSync(resolve(worldDir)) : resolve(worldDir);
+  const absWorld = resolve(worldDir);
+  const resolvedWorld = existsSync(absWorld) ? realpathSync(absWorld) : absWorld;
   const resolvedOut = resolve(outDir);
   const parsedRoot = parse(resolvedOut).root;
   const home = resolve(homedir());
+  const canonicalHome = existsSync(home) ? realpathSync(home) : home;
 
   if (resolvedOut === parsedRoot) {
     throw new Error(`Refusing to clean filesystem root: ${resolvedOut}`);
   }
-  if (resolvedOut === home) {
+  if (resolvedOut === home || resolvedOut === canonicalHome) {
     throw new Error(`Refusing to clean user home directory: ${resolvedOut}`);
   }
-  if (existsSync(resolvedOut)) {
-    assertNoSymlink(resolvedOut, "output directory");
+  if (resolvedOut === absWorld || resolvedOut === resolvedWorld) {
+    throw new Error(`Refusing to clean worldDir itself: ${resolvedWorld}`);
   }
-  const canonicalOut = existsSync(resolvedOut) ? realpathSync(resolvedOut) : resolvedOut;
+
+  let canonicalOut: string;
+  if (resolvedOut.startsWith(absWorld + sep)) {
+    const rel = resolvedOut.slice(absWorld.length + 1);
+    rejectInteriorSymlinks(resolvedWorld, rel, "output directory");
+    const candidate = join(resolvedWorld, rel);
+    canonicalOut = existsSync(candidate) ? realpathSync(candidate) : candidate;
+  } else if (resolvedOut.startsWith(resolvedWorld + sep)) {
+    const rel = resolvedOut.slice(resolvedWorld.length + 1);
+    rejectInteriorSymlinks(resolvedWorld, rel, "output directory");
+    canonicalOut = existsSync(resolvedOut) ? realpathSync(resolvedOut) : resolvedOut;
+  } else {
+    assertNoSymlink(resolvedOut, "output directory");
+    canonicalOut = canonicalizeWithExistingParent(resolvedOut);
+    if (canonicalOut.startsWith(resolvedWorld + sep)) {
+      const rel = canonicalOut.slice(resolvedWorld.length + 1);
+      rejectInteriorSymlinks(resolvedWorld, rel, "output directory");
+    }
+  }
+
+  if (canonicalOut === parse(canonicalOut).root) {
+    throw new Error(`Refusing to clean filesystem root: ${canonicalOut}`);
+  }
+  if (canonicalOut === home || canonicalOut === canonicalHome) {
+    throw new Error(`Refusing to clean user home directory: ${canonicalOut}`);
+  }
   if (canonicalOut === resolvedWorld) {
     throw new Error(`Refusing to clean worldDir itself: ${canonicalOut}`);
   }

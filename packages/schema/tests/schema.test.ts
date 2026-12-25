@@ -13,6 +13,7 @@ import {
   ChunkStrategySchema,
   CliJsonEnvelopeSchema,
   EffectSchema,
+  FocusLoopConfigSchema,
   GameStateSchema,
   GlobalChunkSchema,
   HarnessDiagnosticSchema,
@@ -20,6 +21,7 @@ import {
   IdentityConfigSchema,
   IdentityPoolSchema,
   ItemDefinitionSchema,
+  JournalEntrySchema,
   LocaleChunkSchema,
   OffStoryletCommandSchema,
   PersonaIndicesSchema,
@@ -27,24 +29,27 @@ import {
   PredicateSchema,
   ReplayTraceSchema,
   ReplayTurnSchema,
+  ResultCardConfigSchema,
   RouteResultSchema,
   SCHEMA_REGISTRY,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
   SceneMediaConfigSchema,
   SourceCastConfigSchema,
+  SourceFocusLoopSchema,
   SourceItemDefinitionSchema,
   StoryletChunkSchema,
   StoryletSourceSchema,
   StudioEventSchema,
+  ThemeTokensSchema,
   WorldManifestSchema,
   WorldSourceConfigSchema,
 } from "../src/index.ts";
 
-describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
+describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
   test("exports expected schema versions", () => {
-    expect(SCHEMA_VERSION).toBe(4);
-    expect(SOURCE_SCHEMA_VERSION).toBe(2);
+    expect(SCHEMA_VERSION).toBe(5);
+    expect(SOURCE_SCHEMA_VERSION).toBe(3);
     expect(ChunkStrategySchema.safeParse("single").success).toBe(true);
   });
 
@@ -70,23 +75,32 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
 
     const effects = [
       { op: "stat_delta", stat: "health", delta: -10 },
+      { op: "stat_set", stat: "era", value: 2 },
       { op: "axis_delta", axis: "cautious_bold", delta: 5 },
       { op: "set_flag", flag: "fire_started" },
       { op: "clear_flag", flag: "wet" },
       { op: "add_item", item: "flint" },
       { op: "remove_item", item: "flare" },
-      { op: "add_milestone", milestoneKey: "m.first_fire" },
+      { op: "add_milestone", milestoneId: "first_fire" },
       { op: "advance_phase", delta: 1 },
     ];
     for (const effect of effects) {
       expect(EffectSchema.safeParse(effect).success).toBe(true);
     }
     expect(EffectSchema.safeParse({ op: "advance_phase", delta: 0 }).success).toBe(false);
+    // stat_set must never be allowed in AtomicEffectSchema
+    expect(AtomicEffectSchema.safeParse({ op: "stat_set", stat: "era", value: 2 }).success).toBe(
+      false,
+    );
+    // dotted milestoneKey is rejected; bare EntityId milestoneId is required
+    expect(
+      EffectSchema.safeParse({ op: "add_milestone", milestoneId: "m.first_fire" }).success,
+    ).toBe(false);
   });
 
   test("validates WorldSourceConfigSchema invariants", () => {
     const validWorld = {
-      sourceSchemaVersion: 2,
+      sourceSchemaVersion: 3,
       slug: "lighthouse-test",
       defaultLocale: "en",
       locales: ["en", "th"],
@@ -217,7 +231,7 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
     ).toBe(true);
 
     const manifest = {
-      schemaVersion: 4,
+      schemaVersion: 5,
       worldHash: "abc123def456",
       slug: "mini-island",
       defaultLocale: "en",
@@ -249,7 +263,7 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
       identityPool: { path: "assets/identity-pool.json" },
     };
     expect(WorldManifestSchema.safeParse(manifest).success).toBe(true);
-    expect(WorldManifestSchema.safeParse({ ...manifest, schemaVersion: 3 }).success).toBe(false);
+    expect(WorldManifestSchema.safeParse({ ...manifest, schemaVersion: 4 }).success).toBe(false);
 
     const storylet = {
       id: "s1",
@@ -280,12 +294,13 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
     ).toBe(true);
 
     const globalChunk = {
-      schemaVersion: 4,
+      schemaVersion: 5,
       worldHash: "abc123def456",
       ticksPerPhase: 24,
       maxPhase: 7,
       stats: [{ id: "health", labelKey: "stat.health", initial: 100, min: 0, max: 100 }],
       axes: [{ id: "bold", labelKey: "axis.bold", initial: 0, min: -100, max: 100 }],
+      milestones: [],
       endings: [
         {
           id: "end_death",
@@ -447,8 +462,8 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
         ok: true,
         command: "validate",
         cliVersion: "0.1.0",
-        sourceSchemaVersion: 2,
-        runtimeSchemaVersion: 4,
+        sourceSchemaVersion: 3,
+        runtimeSchemaVersion: 5,
         worldDir: "/tmp/world",
         worldHash: "abc123def456",
         summary: {
@@ -505,7 +520,7 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
 
   test("validates optional audio tracks, synth generator config, and sfxTag fields", () => {
     const world = WorldSourceConfigSchema.safeParse({
-      sourceSchemaVersion: 2,
+      sourceSchemaVersion: 3,
       slug: "audio-world",
       defaultLocale: "en",
       locales: ["en"],
@@ -572,7 +587,7 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
   test("validates unbounded stats vs bounded axes, items, cast, atomic effects, and off-storylet replay turns", () => {
     // Unbounded stat valid in WorldSourceConfigSchema; unbounded axis rejected
     const baseWorld = {
-      sourceSchemaVersion: 2,
+      sourceSchemaVersion: 3,
       slug: "life-sim-test",
       defaultLocale: "en",
       locales: ["en", "th"],
@@ -791,10 +806,10 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
       }).success,
     ).toBe(true);
 
-    // GameStateSchema v4 record inventory + cast + budgets
+    // GameStateSchema v5 record inventory + cast + budgets + optional focus fields
     expect(
       GameStateSchema.safeParse({
-        schemaVersion: 4,
+        schemaVersion: 5,
         worldHash: "abc",
         phase: 1,
         tick: 0,
@@ -826,13 +841,16 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
         castSpawnCount: 1,
         phaseActionCounts: { phase: 1, socialUsed: 1, itemUsed: 0 },
         runActionCounts: { "shop:sedan_car": 1 },
+        focusTicks: 4,
+        ticksSinceLastStorylet: 2,
+        activeFocusId: "rest",
       }).success,
     ).toBe(true);
 
-    // Reject schemaVersion 3 and non-positive inventory qty
+    // Reject schemaVersion 4 and non-positive inventory qty
     expect(
       GameStateSchema.safeParse({
-        schemaVersion: 3,
+        schemaVersion: 4,
         worldHash: "abc",
         phase: 1,
         tick: 0,
@@ -850,7 +868,7 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
     ).toBe(false);
     expect(
       GameStateSchema.safeParse({
-        schemaVersion: 4,
+        schemaVersion: 5,
         worldHash: "abc",
         phase: 1,
         tick: 0,
@@ -878,7 +896,7 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
     ).toBe(true);
 
     const validWorld = WorldSourceConfigSchema.safeParse({
-      sourceSchemaVersion: 2,
+      sourceSchemaVersion: 3,
       slug: "cast-rig-test",
       defaultLocale: "en",
       locales: ["en"],
@@ -952,7 +970,7 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
 
     // Reserved "mc" key in characterProfiles must be rejected
     const reservedMc = WorldSourceConfigSchema.safeParse({
-      sourceSchemaVersion: 2,
+      sourceSchemaVersion: 3,
       slug: "cast-rig-reserved",
       defaultLocale: "en",
       locales: ["en"],
@@ -979,5 +997,162 @@ describe("@zerostory/schema (v4 / SOURCE_SCHEMA_VERSION 2)", () => {
       },
     });
     expect(reservedMc.success).toBe(false);
+  });
+
+  test("validates v3/v5 theme, resultCard, focusLoop, initialRange, displayMode, and focus_tick replay turns", () => {
+    expect(
+      ThemeTokensSchema.safeParse({
+        surface: "#F6F1E7",
+        ink: "#1B1712",
+        accent: "#9E3E16",
+        secondary: "#1B5E63",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      ResultCardConfigSchema.safeParse({
+        stampRules: [
+          {
+            id: "route_a",
+            condition: { op: "has_flag", flag: "chose_a" },
+            labelKey: "card.stamp.route_a",
+          },
+        ],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      SourceFocusLoopSchema.safeParse({
+        defaultFocusId: "rest",
+        defaultInterruptChance: 0.35,
+        minTicksBetweenInterrupts: 2,
+        maxTicksWithoutInterrupt: 5,
+        modes: [
+          {
+            id: "rest",
+            label: "Rest",
+            effects: [{ op: "stat_delta", stat: "hp", delta: 2 }],
+            logTexts: ["You rest quietly."],
+          },
+        ],
+      }).success,
+    ).toBe(true);
+
+    // minTicksBetweenInterrupts > maxTicksWithoutInterrupt rejected
+    expect(
+      FocusLoopConfigSchema.safeParse({
+        defaultFocusId: "rest",
+        defaultInterruptChance: 0.35,
+        minTicksBetweenInterrupts: 6,
+        maxTicksWithoutInterrupt: 5,
+        modes: [
+          {
+            id: "rest",
+            labelKey: "focus.rest.label",
+            effects: [],
+            logTextKeys: ["focus.rest.log.0"],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    // JournalEntry & focus_tick ReplayTurn
+    expect(
+      JournalEntrySchema.safeParse({
+        focusTicks: 1,
+        phase: 1,
+        tick: 1,
+        focusId: "rest",
+        logKey: "focus.rest.log.0",
+        statDeltas: { hp: 2 },
+      }).success,
+    ).toBe(true);
+    expect(
+      ReplayTurnSchema.safeParse({
+        kind: "focus_tick",
+        turn: 1,
+        phase: 1,
+        tick: 1,
+        focusTicks: 1,
+        focusId: "rest",
+        interrupted: false,
+        predicateChecks: [],
+        statsAfter: { hp: 82 },
+        axesAfter: {},
+      }).success,
+    ).toBe(true);
+
+    // displayMode "bar" without max rejected; initialRange bounds validated
+    const base = {
+      sourceSchemaVersion: 3 as const,
+      slug: "era-test",
+      defaultLocale: "en",
+      locales: ["en"],
+      title: "Era Test",
+      chunkStrategy: "single" as const,
+      ticksPerPhase: 4,
+      maxPhase: 3,
+      chunks: [{ id: "c1" }],
+      stats: [
+        {
+          id: "era",
+          label: "Era",
+          initial: 1,
+          min: 1,
+          max: 3,
+          displayMode: "badge" as const,
+          labelRules: [
+            {
+              id: "era_1",
+              condition: {
+                op: "cmp" as const,
+                target: "stat" as const,
+                id: "era",
+                cmp: "eq" as const,
+                value: 1,
+              },
+              label: "First Era",
+            },
+          ],
+        },
+        {
+          id: "birth",
+          label: "Birth",
+          initial: 1,
+          initialRange: [1, 7] as [number, number],
+          min: 1,
+          max: 7,
+          displayMode: "hidden" as const,
+        },
+      ],
+      endings: [
+        {
+          id: "e1",
+          title: "End",
+          epilogue: "Done",
+          category: "rescue" as const,
+          hint: "Survive to era 3",
+          condition: { op: "cmp_phase" as const, cmp: "gte" as const, value: 3 },
+          priority: 1,
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "e1",
+    };
+    expect(WorldSourceConfigSchema.safeParse(base).success).toBe(true);
+    // Reject bar without max
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...base,
+        stats: [{ id: "money", label: "Money", initial: 10, min: 0, displayMode: "bar" }],
+      }).success,
+    ).toBe(false);
+    // Reject initialRange out of bounds
+    expect(
+      WorldSourceConfigSchema.safeParse({
+        ...base,
+        stats: [{ id: "birth", label: "Birth", initial: 1, initialRange: [0, 7], min: 1, max: 7 }],
+      }).success,
+    ).toBe(false);
   });
 });

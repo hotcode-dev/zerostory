@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { NpcRecordSchema } from "./cast.ts";
 import { PersonaIndicesSchema } from "./identity.ts";
+import { EntityIdSchema } from "./primitives.ts";
+import { SCHEMA_VERSION } from "./world.ts";
 
 export const PhaseActionCountsSchema = z.object({
   phase: z.number().int().min(1),
@@ -10,7 +12,7 @@ export const PhaseActionCountsSchema = z.object({
 export type PhaseActionCounts = z.infer<typeof PhaseActionCountsSchema>;
 
 export const GameStateSchema = z.object({
-  schemaVersion: z.literal(4),
+  schemaVersion: z.literal(SCHEMA_VERSION),
   worldHash: z.string().min(1),
   phase: z.number().int().min(1),
   tick: z.number().int().min(0),
@@ -31,6 +33,9 @@ export const GameStateSchema = z.object({
   castSpawnCount: z.number().int().nonnegative().optional(),
   phaseActionCounts: PhaseActionCountsSchema.optional(),
   runActionCounts: z.record(z.string().min(1), z.number().int().nonnegative()).optional(),
+  focusTicks: z.number().int().nonnegative().optional(),
+  ticksSinceLastStorylet: z.number().int().nonnegative().optional(),
+  activeFocusId: EntityIdSchema.optional(),
 });
 
 export type GameState = z.infer<typeof GameStateSchema>;

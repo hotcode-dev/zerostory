@@ -1,20 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type {
-  GameState,
-  GlobalChunk,
-  IdentityPool,
-  Storylet,
-  StoryletChunk,
-  WorldManifest,
+import {
+  type GameState,
+  type GlobalChunk,
+  type IdentityPool,
+  SCHEMA_VERSION,
+  type Storylet,
+  type StoryletChunk,
+  type WorldManifest,
 } from "@zerostory/schema";
 import {
   ChunkLoader,
+  DEFAULT_THEME,
   DeterministicButtonRouter,
+  ENGINE_SCHEMA_VERSION,
   type Fetcher,
   GameSession,
   SeededRNG,
+  advanceFocusTick,
   applyEffects,
   createGameSession,
   createInitialState,
@@ -24,20 +28,33 @@ import {
   evaluateArchetype,
   evaluateEnding,
   evaluatePredicate,
+  findAvailableMatchingNpcs,
+  getCompendiumKey,
   getSaveKey,
   interpolateText,
+  isNpcAvailable,
   isValidGameState,
+  loadCompendium,
+  projectCompendiumView,
+  projectTurnDelta,
+  reconcileActiveFocus,
+  recordCompletedRun,
   resolveCharacterAssetPath,
   resolveCharacterRig,
   resolveCharacterState,
+  resolveFocusInterrupt,
   resolveNpcStrings,
   resolvePersonaView,
+  resolveStatPresentation,
+  resolveTheme,
+  resolveThemeTokens,
   rollInitialCast,
   rollPersonaIndices,
   selectNextStorylet,
   selectTopMilestones,
   serializeState,
   spawnNpcFromTemplate,
+  validateThemeContrast,
 } from "../src/index.ts";
 
 const FIXTURE_DIR = resolve(import.meta.dir, "fixtures/mini-island");
@@ -182,7 +199,7 @@ describe("@zerostory/engine", () => {
         { op: "axis_delta", axis: "cautious_bold", delta: 150 },
         { op: "set_flag", flag: "f1" },
         { op: "add_item", item: "flare_gun" },
-        { op: "add_milestone", milestoneKey: "m.wreck" },
+        { op: "add_milestone", milestoneId: "wreck" },
         { op: "advance_phase", delta: 1 },
       ],
       14,
@@ -215,7 +232,7 @@ describe("@zerostory/engine", () => {
     expect(ok.state.seed).toBe(99);
 
     const wrongVersion = deserializeState(
-      JSON.stringify({ ...valid, schemaVersion: 3 }),
+      JSON.stringify({ ...valid, schemaVersion: 4 }),
       globalChunk,
       manifest,
       5,
@@ -367,12 +384,16 @@ describe("@zerostory/engine", () => {
       flags: ["flare_fired"],
       stats: { health: 0, hydration: 0 },
       axes: { cautious_bold: 20 },
-      milestones: ["m.wreck", "m.coconut", "m.camp", "m.signal"],
+      milestones: ["wreck", "coconut", "camp", "signal"],
     };
 
     expect(evaluateEnding(state, globalChunk)?.id).toBe("end_signal_rescue");
     expect(evaluateArchetype(state, globalChunk)?.id).toBe("arch_bold");
-    expect(selectTopMilestones(state.milestones, 3)).toEqual(["m.coconut", "m.camp", "m.signal"]);
+    expect(selectTopMilestones(state.milestones, 3, globalChunk.milestones)).toEqual([
+      "wreck",
+      "camp",
+      "signal",
+    ]);
 
     const lockedStorylet: Storylet = {
       id: "locked",
@@ -588,8 +609,8 @@ describe("@zerostory/engine", () => {
 
   test("unbounded stats, cast RNG isolation, living-only maxCastSize, off-storylet reducer, and reload stability", () => {
     const manifest: WorldManifest = {
-      schemaVersion: 4,
-      worldHash: "lifesim-v4",
+      schemaVersion: 5,
+      worldHash: "lifesim-v5",
       slug: "lifesim",
       defaultLocale: "en",
       locales: ["en"],
@@ -609,8 +630,8 @@ describe("@zerostory/engine", () => {
     };
 
     const globalChunk: GlobalChunk = {
-      schemaVersion: 4,
-      worldHash: "lifesim-v4",
+      schemaVersion: 5,
+      worldHash: "lifesim-v5",
       ticksPerPhase: 3,
       maxPhase: 3,
       maxItemActionsPerPhase: 3,
@@ -619,6 +640,7 @@ describe("@zerostory/engine", () => {
         { id: "money", labelKey: "stat.money", initial: 600, min: 0 },
       ],
       axes: [],
+      milestones: [],
       items: [
         {
           id: "coffee",
@@ -958,7 +980,7 @@ describe("@zerostory/engine", () => {
     };
 
     const state: GameState = {
-      schemaVersion: 4,
+      schemaVersion: 5,
       worldHash: "test",
       phase: 2,
       tick: 0,
@@ -1084,5 +1106,553 @@ describe("@zerostory/engine", () => {
     });
     expect(["Somchai", "Niran"]).toContain(sibEn.name);
     expect(["สมชาย", "นิรันดร์"]).toContain(sibTh.name);
+  });
+
+  test("ChunkLoader.getAllLoadedStorylets excludes prefetched chunks and init() is idempotent", async () => {
+    let manifestFetches = 0;
+    const fetcher = createFixtureFetcher({
+      onRequest: (url) => {
+        if (url.includes("manifest.json")) manifestFetches++;
+      },
+    });
+    const loader = new ChunkLoader({ fetcher, baseUrl: "." });
+    await loader.init("en");
+    await loader.init("en");
+    expect(manifestFetches).toBe(1);
+
+    // Wait briefly for background prefetch of chunk-2 to complete
+    await new Promise((r) => setTimeout(r, 20));
+    const onlyChunk1 = loader.getAllLoadedStorylets(["chunk-1"]);
+    expect(onlyChunk1.some((s) => s.chunkId === "chunk-2")).toBe(false);
+    const bothChunks = loader.getAllLoadedStorylets(["chunk-1", "chunk-2"]);
+    expect(bothChunks.some((s) => s.chunkId === "chunk-2")).toBe(true);
+  });
+
+  test("ENGINE_SCHEMA_VERSION equals SCHEMA_VERSION and theme contrast helpers enforce WCAG AA", () => {
+    expect(ENGINE_SCHEMA_VERSION).toBe(SCHEMA_VERSION);
+    expect(ENGINE_SCHEMA_VERSION).toBe(5);
+
+    const lightResolved = resolveThemeTokens(DEFAULT_THEME);
+    expect(lightResolved.isDark).toBe(false);
+    expect(lightResolved.cardSurface).toBe(DEFAULT_THEME.surface);
+    expect(validateThemeContrast(lightResolved)).toEqual([]);
+
+    const darkResolved = resolveThemeTokens({
+      surface: "#0B132B",
+      ink: "#F8FAFC",
+      accent: "#F4A261",
+      secondary: "#5BC0BE",
+    });
+    expect(darkResolved.isDark).toBe(true);
+    expect(validateThemeContrast(darkResolved)).toEqual([]);
+
+    const badContrast = resolveThemeTokens({
+      surface: "#F6F1E7",
+      ink: "#E5DFD3",
+      accent: "#EFECE4",
+      secondary: "#EAE4D8",
+    });
+    expect(validateThemeContrast(badContrast).length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("initialRange rolls deterministically without consuming rngState, stat_set clamps & filters TurnDelta, and era-gated NPCs/items work cleanly", () => {
+    const manifest: WorldManifest = {
+      schemaVersion: 5,
+      worldHash: "era-v5",
+      slug: "era-world",
+      defaultLocale: "en",
+      locales: ["en"],
+      chunkStrategy: "single",
+      initialChunkId: "c1",
+      allowFreeText: false,
+      enableProseTokens: false,
+      defaultSceneAspect: { width: 1, height: 1 },
+      chunks: {
+        c1: {
+          chunkId: "c1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: [],
+        },
+      },
+      assets: {},
+    };
+    const globalChunk: GlobalChunk = {
+      schemaVersion: 5,
+      worldHash: "era-v5",
+      ticksPerPhase: 3,
+      maxPhase: 4,
+      stats: [
+        {
+          id: "era",
+          labelKey: "stat.era",
+          initial: 1,
+          min: 1,
+          max: 3,
+          displayMode: "badge",
+          labelRules: [
+            {
+              id: "e1",
+              condition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 1 },
+              labelKey: "stat.era.label.e1",
+            },
+            {
+              id: "e2",
+              condition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 2 },
+              labelKey: "stat.era.label.e2",
+            },
+          ],
+        },
+        {
+          id: "birth_day",
+          labelKey: "stat.birth_day",
+          initial: 1,
+          initialRange: [1, 7],
+          min: 1,
+          max: 7,
+          displayMode: "hidden",
+        },
+        { id: "hp", labelKey: "stat.hp", initial: 80, min: 0, max: 100 },
+      ],
+      axes: [],
+      milestones: [
+        { id: "m1", labelKey: "m.m1", era: "era1", priority: 2 },
+        { id: "m2", labelKey: "m.m2", era: "era1", priority: 1 },
+        { id: "m3", labelKey: "m.m3", era: "era2", priority: 1 },
+        { id: "m4", labelKey: "m.m4", era: "era3", priority: 1 },
+        { id: "m5", labelKey: "m.m5", era: "era4", priority: 0 },
+      ],
+      items: [
+        {
+          id: "amulet",
+          labelKey: "item.amulet",
+          kind: "consumable",
+          useCondition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 2 },
+          useEffects: [{ op: "stat_delta", stat: "hp", delta: 10 }],
+        },
+      ],
+      cast: {
+        maxCastSize: 4,
+        maxSocialActionsPerPhase: 2,
+        namePoolSizes: { names: 2 },
+        traitPoolSize: 0,
+        templates: [
+          {
+            id: "era1_npc",
+            category: "friend",
+            roleKey: "cast.role.era1_npc",
+            initialCount: 1,
+            initialAffinity: 50,
+            namePoolId: "names",
+            traitCount: 0,
+            availableCondition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 1 },
+          },
+        ],
+        actions: [
+          {
+            id: "greet",
+            labelKey: "cast.action.greet.label",
+            outcomeTextKey: "cast.action.greet.outcome",
+            categories: ["friend"],
+            cooldownPhases: 0,
+            affinityDelta: 5,
+            effects: [],
+          },
+        ],
+      },
+      endings: [
+        {
+          id: "end_done",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 5 },
+          titleKey: "ending.end_done.title",
+          epilogueKey: "ending.end_done.epilogue",
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_done",
+      archetypes: [],
+      globalStorylets: [],
+      theme: DEFAULT_THEME,
+      themeRules: [
+        {
+          id: "era2_dark",
+          condition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 2 },
+          theme: {
+            surface: "#0B132B",
+            ink: "#F8FAFC",
+            accent: "#F4A261",
+            secondary: "#5BC0BE",
+          },
+        },
+      ],
+    };
+
+    const sA = createInitialState(globalChunk, manifest, 12345);
+    const sB = createInitialState(globalChunk, manifest, 12345);
+    expect(sA.stats.birth_day).toBe(sB.stats.birth_day);
+    expect(sA.stats.birth_day).toBeGreaterThanOrEqual(1);
+    expect(sA.stats.birth_day).toBeLessThanOrEqual(7);
+    expect(sA.rngState).toBe(12345); // Zero RNG consumption
+
+    // stat_set clamps and omits badge/hidden stats from TurnDelta.stats
+    const { nextState: era2State, diffLog } = applyEffects(
+      { ...sA, inventory: { amulet: 1 } },
+      [
+        { op: "stat_set", stat: "era", value: 2 },
+        { op: "stat_set", stat: "hp", value: 999 },
+      ],
+      1,
+      globalChunk,
+    );
+    expect(era2State.stats.era).toBe(2);
+    expect(era2State.stats.hp).toBe(100);
+    const td = projectTurnDelta(diffLog, globalChunk, era2State);
+    expect(td.stats.era).toBeUndefined(); // badge omitted
+    expect(td.stats.hp).toBe(20);
+
+    // labelRules & themeRules react to era 2
+    const eraStat = globalChunk.stats[0];
+    if (!eraStat) throw new Error("expected era stat");
+    expect(resolveStatPresentation(eraStat, era2State).labelKey).toBe("stat.era.label.e2");
+    expect(resolveTheme(globalChunk, era2State).isDark).toBe(true);
+
+    // Global npc_exists stays true in era 2, while isNpcAvailable returns false
+    expect(evaluatePredicate({ op: "npc_exists", templateId: "era1_npc" }, era2State)).toBe(true);
+    const npc0 = era2State.cast?.npc_0;
+    if (!npc0) throw new Error("expected npc_0");
+    expect(isNpcAvailable(npc0, sA, globalChunk.cast)).toBe(true);
+    expect(isNpcAvailable(npc0, era2State, globalChunk.cast)).toBe(false);
+    expect(
+      findAvailableMatchingNpcs(era2State, { status: "alive" }, globalChunk.cast),
+    ).toHaveLength(0);
+
+    const dummyStorylet: Storylet = {
+      id: "s1",
+      chunkId: "c1",
+      titleKey: "t",
+      bodyKey: "b",
+      bgTag: "bg",
+      isBeatCheckpoint: false,
+      priority: 1,
+      weight: 1,
+      cooldownTurns: 0,
+      repeatable: true,
+      actions: [{ id: "a1", labelKey: "l", outcomeTextKey: "o", timeCost: 1, effects: [] }],
+    };
+    const castDenied = dispatchOffStoryletCommand(
+      era2State,
+      { kind: "cast_action", npcId: "npc_0", actionId: "greet" },
+      globalChunk,
+      dummyStorylet,
+    );
+    expect(castDenied.ok).toBe(false);
+    if (!castDenied.ok) expect(castDenied.reason).toBe("npc_unavailable");
+
+    // useCondition rejects amulet in era 1, allows in era 2
+    const useDenied = dispatchOffStoryletCommand(
+      { ...sA, inventory: { amulet: 1 } },
+      { kind: "use_item", itemId: "amulet" },
+      globalChunk,
+      dummyStorylet,
+    );
+    expect(useDenied.ok).toBe(false);
+    if (!useDenied.ok) expect(useDenied.reason).toBe("use_condition_failed");
+
+    const useAllowed = dispatchOffStoryletCommand(
+      era2State,
+      { kind: "use_item", itemId: "amulet" },
+      globalChunk,
+      dummyStorylet,
+    );
+    expect(useAllowed.ok).toBe(true);
+
+    // Era-balanced selectTopMilestones: > 3 eras keeps lowest winning priority (tie-break earliest) in chronological earned order
+    expect(selectTopMilestones(["m1", "m2", "m3", "m4", "m5"], 3, globalChunk.milestones)).toEqual([
+      "m2",
+      "m3",
+      "m5",
+    ]);
+  });
+
+  test("two-stage Focus Auto-Tick pipeline, transactional hydration failure, activeFocusId reconciliation, and Compendium persistence", async () => {
+    const manifest: WorldManifest = {
+      schemaVersion: 5,
+      worldHash: "focus-v5",
+      slug: "focus-world",
+      defaultLocale: "en",
+      locales: ["en"],
+      chunkStrategy: "by_phase",
+      initialChunkId: "c1",
+      allowFreeText: false,
+      enableProseTokens: false,
+      defaultSceneAspect: { width: 1, height: 1 },
+      chunks: {
+        c1: {
+          chunkId: "c1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: [],
+        },
+        c2: {
+          chunkId: "c2",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 2 },
+          prefetchNext: [],
+        },
+      },
+      assets: {
+        bg: {
+          kind: "image",
+          path: "assets/bg.svg",
+          format: "svg",
+          width: 64,
+          height: 64,
+          bytes: 64,
+          sha256: SHA_A,
+        },
+      },
+    };
+    const globalChunk: GlobalChunk = {
+      schemaVersion: 5,
+      worldHash: "focus-v5",
+      ticksPerPhase: 2,
+      maxPhase: 2,
+      stats: [{ id: "hp", labelKey: "stat.hp", initial: 50, min: 0, max: 100 }],
+      axes: [],
+      milestones: [{ id: "m_secret", labelKey: "m.m_secret", secret: true }],
+      endings: [
+        {
+          id: "end_ok",
+          priority: 1,
+          category: "rescue",
+          hintKey: "ending.end_ok.hint",
+          trigger: { op: "has_flag", flag: "done" },
+          titleKey: "ending.end_ok.title",
+          epilogueKey: "ending.end_ok.epilogue",
+          bgTag: "bg",
+        },
+        {
+          id: "end_secret",
+          priority: 2,
+          category: "secret",
+          secret: true,
+          trigger: { op: "has_flag", flag: "hidden_win" },
+          titleKey: "ending.end_secret.title",
+          epilogueKey: "ending.end_secret.epilogue",
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_ok",
+      archetypes: [{ id: "a1", titleKey: "arch.a1", priority: 1 }],
+      globalStorylets: [],
+      focusLoop: {
+        defaultFocusId: "rest",
+        bgTag: "bg",
+        defaultInterruptChance: 0,
+        minTicksBetweenInterrupts: 1,
+        maxTicksWithoutInterrupt: 3,
+        maxJournalEntries: 30,
+        modes: [
+          {
+            id: "rest",
+            labelKey: "focus.rest.label",
+            timeCost: 1,
+            effects: [{ op: "stat_delta", stat: "hp", delta: 2 }],
+            logTextKeys: ["focus.rest.log.0"],
+          },
+          {
+            id: "sprint",
+            labelKey: "focus.sprint.label",
+            condition: { op: "cmp", target: "stat", id: "hp", cmp: "gte", value: 55 },
+            timeCost: 1,
+            effects: [{ op: "stat_delta", stat: "hp", delta: -10 }],
+            logTextKeys: ["focus.sprint.log.0"],
+          },
+        ],
+      },
+    };
+    const chunk1: StoryletChunk = { chunkId: "c1", storylets: [] };
+    const chunk2: StoryletChunk = {
+      chunkId: "c2",
+      storylets: [
+        {
+          id: "s_phase2_beat",
+          chunkId: "c2",
+          titleKey: "s_phase2_beat.title",
+          bodyKey: "s_phase2_beat.body",
+          bgTag: "bg",
+          condition: { op: "cmp_phase", cmp: "gte", value: 2 },
+          isBeatCheckpoint: true,
+          priority: 1,
+          weight: 1,
+          cooldownTurns: 0,
+          repeatable: false,
+          actions: [
+            {
+              id: "finish",
+              labelKey: "s_phase2_beat.a1.label",
+              outcomeTextKey: "s_phase2_beat.a1.outcome",
+              timeCost: 1,
+              effects: [{ op: "set_flag", flag: "done" }],
+            },
+          ],
+        },
+      ],
+    };
+    const locGlobal = {
+      "ui.world_title": "Focus World",
+      "stat.hp": "HP",
+      "m.m_secret": "Secret Milestone",
+      "ending.end_ok.title": "Safe Return",
+      "ending.end_ok.epilogue": "Made it.",
+      "ending.end_ok.hint": "Finish phase 2.",
+      "ending.end_secret.title": "Hidden Vault",
+      "ending.end_secret.epilogue": "Secret.",
+      "arch.a1": "Wanderer",
+      "focus.rest.label": "Rest",
+      "focus.rest.log.0": "Quiet rest.",
+      "focus.sprint.label": "Sprint",
+      "focus.sprint.log.0": "Fast sprint.",
+    };
+    const locC1 = {};
+    const locC2 = {
+      "s_phase2_beat.title": "Phase 2 Arrives",
+      "s_phase2_beat.body": "A turning point.",
+      "s_phase2_beat.a1.label": "Finish",
+      "s_phase2_beat.a1.outcome": "Done.",
+    };
+
+    let failChunk2 = false;
+    const files: Record<string, unknown> = {
+      "manifest.json": manifest,
+      "chunks/global.json": globalChunk,
+      "chunks/c1.json": chunk1,
+      "chunks/c2.json": chunk2,
+      "locales/en/global.json": locGlobal,
+      "locales/en/c1.json": locC1,
+      "locales/en/c2.json": locC2,
+    };
+    const fetcher: Fetcher = async (rawUrl) => {
+      const clean = rawUrl.replace(/^\.\//, "").split("?")[0] ?? "";
+      if (failChunk2 && clean === "chunks/c2.json") {
+        return {
+          ok: false,
+          status: 503,
+          json: async () => {
+            throw new Error("503");
+          },
+          text: async () => "503",
+        };
+      }
+      const data = files[clean];
+      if (!data) {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => {
+            throw new Error("404");
+          },
+          text: async () => "404",
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => data,
+        text: async () => JSON.stringify(data),
+      };
+    };
+
+    const memStore = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memStore.set(k, v);
+      },
+    };
+
+    const loader = new ChunkLoader({ fetcher, baseUrl: ".", retryDelaysMs: [] });
+    const session = new GameSession({ loader, seed: 7, storage, now: 1700000000 });
+    const v0 = await session.init();
+    // Fresh start with no opening beat starts in focus-idle
+    expect(v0.currentStorylet).toBeNull();
+    expect(v0.activeFocusId).toBe("rest");
+    expect(v0.compendium.endings.unlockedCount).toBe(0);
+    expect(v0.compendium.endings.totalCount).toBe(2);
+    // Locked secret entry is masked as ??? without displayId
+    const secretEntry = v0.compendium.endings.entries.find((e) => e.secret);
+    expect(secretEntry?.masked).toBe(true);
+    expect(secretEntry?.title).toBe("???");
+    expect(secretEntry?.displayId).toBeUndefined();
+
+    // First focus tick (phase 1, tick 1) stays idle
+    const t1 = await session.tickFocus("rest");
+    expect(t1.ok).toBe(true);
+    expect(t1.interrupted).toBe(false);
+    expect(t1.view.state.focusTicks).toBe(1);
+    expect(t1.view.state.turn).toBe(1); // turn unchanged by focus tick
+
+    // Simulate network failure when tick 2 rolls into phase 2 (requiring chunk c2) -> state untouched!
+    failChunk2 = true;
+    await expect(session.tickFocus("rest")).rejects.toThrow();
+    expect(session.getView().state.focusTicks).toBe(1);
+    expect(session.getView().state.phase).toBe(1);
+
+    // Retry after network recovers -> hydrates c2 and pops s_phase2_beat!
+    failChunk2 = false;
+    const t2 = await session.tickFocus("rest");
+    expect(t2.ok).toBe(true);
+    expect(t2.interrupted).toBe(true);
+    expect(t2.storyletId).toBe("s_phase2_beat");
+
+    // Choose finish -> triggers ending & records in Compendium once
+    const vEnd = await session.choose({ kind: "button", actionId: "finish" });
+    expect(vEnd.isGameOver).toBe(true);
+    expect(vEnd.compendium.endings.unlockedCount).toBe(1);
+    expect(vEnd.compendium.memorialLog).toHaveLength(1);
+    expect(memStore.has(getCompendiumKey("focus-world"))).toBe(true);
+
+    // Reloading ending screen does NOT duplicate memorialLog entry
+    const loader2 = new ChunkLoader({ fetcher, baseUrl: ".", retryDelaysMs: [] });
+    const session2 = new GameSession({ loader: loader2, seed: 7, storage, now: 1700000001 });
+    const vReload = await session2.init();
+    expect(vReload.isGameOver).toBe(true);
+    expect(vReload.compendium.memorialLog).toHaveLength(1);
+
+    // Direct pure unit check: reconcileActiveFocus & advanceFocusTick -> resolveFocusInterrupt
+    const stBase = createInitialState(globalChunk, manifest, 99);
+    expect(reconcileActiveFocus({ ...stBase, activeFocusId: "sprint" }, globalChunk)).toBe("rest");
+    const st1 = advanceFocusTick(stBase, "rest", globalChunk);
+    expect(st1.ok).toBe(true);
+    if (st1.ok) {
+      const st2 = resolveFocusInterrupt(
+        st1.candidateState,
+        "rest",
+        globalChunk,
+        [],
+        new SeededRNG(99),
+      );
+      expect(st2.interrupted).toBe(false);
+    }
+
+    // Compendium FIFO cap 20 and unknown ID retention across rollbacks
+    for (let i = 0; i < 25; i++) {
+      recordCompletedRun(storage, "focus-world", {
+        seed: 100 + i,
+        endedAt: 1000 + i,
+        endingId: i === 0 ? "removed_ending" : "end_ok",
+        earnedMilestoneIds: ["removed_milestone"],
+        topMilestoneIds: [],
+        finalPhase: 2,
+        finalTurn: 2,
+        finalFocusTicks: 2,
+        choiceTraceLength: 3,
+      });
+    }
+    const rawComp = loadCompendium(storage, "focus-world");
+    expect(rawComp.memorialLog).toHaveLength(20);
+    expect(rawComp.unlockedEndings).toContain("removed_ending");
+    expect(JSON.stringify(rawComp).length).toBeLessThan(4096);
+    const projected = projectCompendiumView(rawComp, globalChunk, loader);
+    expect(projected.endings.totalCount).toBe(2);
   });
 });

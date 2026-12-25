@@ -40,6 +40,7 @@ export const NpcTemplateSchema = z.object({
   characterProfileId: EntityIdSchema.optional(),
   initialAgeOffset: z.number().int().min(0).max(1000).optional(),
   slotOverrides: z.record(EntityIdSchema, EntityIdSchema).optional(),
+  availableCondition: PredicateSchema.optional(),
 });
 export type NpcTemplate = z.infer<typeof NpcTemplateSchema>;
 
@@ -54,6 +55,7 @@ export const SourceNpcTemplateSchema = z.object({
   characterProfileId: EntityIdSchema.optional(),
   initialAgeOffset: z.number().int().min(0).max(1000).optional(),
   slotOverrides: z.record(EntityIdSchema, EntityIdSchema).optional(),
+  availableCondition: PredicateSchema.optional(),
 });
 export type SourceNpcTemplate = z.infer<typeof SourceNpcTemplateSchema>;
 

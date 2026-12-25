@@ -22,7 +22,7 @@
           "condition": { "op": "has_item", "item": "flare_gun" },
           "effects": [
             { "op": "set_flag", "flag": "flare_fired" },
-            { "op": "add_milestone", "milestoneKey": "m.signal" }
+            { "op": "add_milestone", "milestoneId": "signal" }
           ]
         },
         {
@@ -58,7 +58,7 @@
           "timeCost": 4,
           "effects": [
             { "op": "set_flag", "flag": "flare_fired" },
-            { "op": "add_milestone", "milestoneKey": "m.signal" }
+            { "op": "add_milestone", "milestoneId": "signal" }
           ]
         },
         {
@@ -90,7 +90,7 @@
           "timeCost": 4,
           "effects": [
             { "op": "add_item", "item": "ancient_map" },
-            { "op": "add_milestone", "milestoneKey": "m.map" }
+            { "op": "add_milestone", "milestoneId": "map" }
           ]
         },
         {
@@ -151,7 +151,7 @@
           "timeCost": 4,
           "effects": [
             { "op": "set_flag", "flag": "flare_fired" },
-            { "op": "add_milestone", "milestoneKey": "m.signal" }
+            { "op": "add_milestone", "milestoneId": "signal" }
           ]
         },
         {

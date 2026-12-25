@@ -37,7 +37,7 @@
         },
         {
           "op": "add_milestone",
-          "milestoneKey": "m.fresh_water"
+          "milestoneId": "fresh_water"
         }
       ]
     },

@@ -1,7 +1,13 @@
 import {
+  ChunkLoader,
+  type CompendiumEntryView,
+  type CompendiumSectionView,
   DeterministicButtonRouter,
+  GameSession,
   type SessionView,
-  createGameSession,
+  createFetchFetcher,
+  deserializeState,
+  evaluateEnding,
   getSaveKey,
 } from "@zerostory/engine";
 import type {
@@ -11,12 +17,7 @@ import type {
   ResolvedCharacterLayer,
 } from "@zerostory/schema";
 import { createAudioPlayer } from "./audio-player.ts";
-import {
-  type CharacterCardLayer,
-  normalizeCardSurface,
-  renderResultCardPng,
-  shareResultCard,
-} from "./card-renderer.ts";
+import { type CharacterCardLayer, renderResultCardPng, shareResultCard } from "./card-renderer.ts";
 
 class SafeStorage {
   private readonly memory = new Map<string, string>();
@@ -47,6 +48,14 @@ class SafeStorage {
 
 const storage = new SafeStorage();
 
+type FocusSpeed = "pause" | "7s" | "4s" | "2s";
+const SPEED_DELAY_MS: Record<Exclude<FocusSpeed, "pause">, number> = {
+  "7s": 7000,
+  "4s": 4000,
+  "2s": 2000,
+};
+const CHOOSE_RESUME_GRACE_MS = 2000;
+
 function getPackBaseUrl(): string {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="zerostory-pack-base"]');
   return (meta?.content?.trim() || ".").replace(/\/+$/, "") || ".";
@@ -56,13 +65,26 @@ function getParam(name: string): string | undefined {
   return new URLSearchParams(window.location.search).get(name) ?? undefined;
 }
 
-function getInitialSeedParam(): number {
+function getExplicitSeedParam(): number | undefined {
   const raw = getParam("seed");
   if (raw !== undefined) {
     const parsed = Number.parseInt(raw, 10);
     if (Number.isFinite(parsed)) return parsed;
   }
-  return Date.now() & 0x7fffffff;
+  return undefined;
+}
+
+function stripSeedQueryParam(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("seed")) return;
+    url.searchParams.delete("seed");
+    const qs = url.searchParams.toString();
+    const nextUrl = `${url.pathname}${qs ? `?${qs}` : ""}${url.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  } catch {
+    // Ignore restricted history API errors
+  }
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -128,6 +150,55 @@ const CATEGORY_ICONS: Record<NpcCategory, string[]> = {
   ],
 };
 
+function promptSeedOverwrite(
+  root: HTMLElement,
+  loader: ChunkLoader,
+  existingSeed: number,
+  incomingSeed: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const title = loader.tryTranslate("ui.seed.promptTitle") ?? "Start shared seed?";
+    const bodyTemplate =
+      loader.tryTranslate("ui.seed.promptBody") ??
+      `You have an active run (#${existingSeed}). Start new run with seed #${incomingSeed}?`;
+    const bodyText = bodyTemplate
+      .replace(/\{\{\s*existingSeed\s*\}\}/g, String(existingSeed))
+      .replace(/\{\{\s*seed\s*\}\}/g, String(incomingSeed));
+    const confirmLabel = loader.tryTranslate("ui.seed.confirm") ?? "Start new run";
+    const cancelLabel = loader.tryTranslate("ui.seed.cancel") ?? "Keep current run";
+
+    const backdrop = createEl("div", "npc-detail-backdrop seed-modal-backdrop");
+    backdrop.dataset.seedModal = "true";
+    const modal = createEl("div", "npc-detail-modal seed-modal");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", title);
+    modal.appendChild(createEl("h2", "npc-detail-name", title));
+    modal.appendChild(createEl("p", "story-body", bodyText));
+
+    const actions = createEl("div", "actions-list");
+    const confirmBtn = createEl("button", "action-btn primary", confirmLabel);
+    confirmBtn.type = "button";
+    confirmBtn.dataset.action = "seed-confirm";
+    confirmBtn.addEventListener("click", () => {
+      backdrop.remove();
+      resolve(true);
+    });
+    const cancelBtn = createEl("button", "action-btn secondary", cancelLabel);
+    cancelBtn.type = "button";
+    cancelBtn.dataset.action = "seed-cancel";
+    cancelBtn.addEventListener("click", () => {
+      backdrop.remove();
+      resolve(false);
+    });
+    actions.appendChild(confirmBtn);
+    actions.appendChild(cancelBtn);
+    modal.appendChild(actions);
+    backdrop.appendChild(modal);
+    root.replaceChildren(backdrop);
+  });
+}
+
 async function boot(): Promise<void> {
   const rootEl = document.getElementById("app");
   if (!rootEl) return;
@@ -136,36 +207,90 @@ async function boot(): Promise<void> {
 
   const packBase = getPackBaseUrl();
   const preferredLocale = getParam("lang");
-  const seed = getInitialSeedParam();
+  const explicitSeed = getExplicitSeedParam();
 
-  let created: Awaited<ReturnType<typeof createGameSession>>;
+  const loader = new ChunkLoader({
+    fetcher: createFetchFetcher(packBase).fetcher,
+    baseUrl: packBase,
+  });
+
+  let manifest: ReturnType<ChunkLoader["getManifest"]>;
+  let globalChunk: ReturnType<ChunkLoader["getGlobalChunk"]>;
   try {
-    created = await createGameSession({
-      packUrl: packBase,
-      router: new DeterministicButtonRouter(),
-      seed,
-      preferredLocale,
-      storage,
-    });
+    const loaded = await loader.init(preferredLocale);
+    manifest = loaded.manifest;
+    globalChunk = loaded.globalChunk;
   } catch {
     root.replaceChildren(createEl("div", "loading-text", "Failed to load world pack."));
     return;
   }
 
-  const { session } = created;
-  const loader = session.getLoader();
-  const manifest = loader.getManifest();
   const characterPack: AnyCharacterAssetManifest | null = loader.getCharacterPack();
-  const saveKey = getSaveKey(manifest.slug ?? manifest.worldHash);
+  const saveKey = getSaveKey(manifest.slug);
   const savedRaw = storage.getItem(saveKey);
-  if (savedRaw) {
-    await session.init(savedRaw);
-  } else {
-    storage.setItem(saveKey, session.getSerializedState());
+
+  let effectiveSeed = explicitSeed ?? Date.now() & 0x7fffffff;
+  let savedToInit: string | null = savedRaw;
+
+  if (explicitSeed !== undefined) {
+    if (savedRaw !== null) {
+      const inspected = deserializeState(savedRaw, globalChunk, manifest, explicitSeed);
+      const isActiveMidRun =
+        inspected.hydrationStatus === "restored" &&
+        evaluateEnding(inspected.state, globalChunk) === null &&
+        inspected.state.phase <= globalChunk.maxPhase;
+      if (isActiveMidRun && inspected.state.seed !== explicitSeed) {
+        const confirmed = await promptSeedOverwrite(
+          root,
+          loader,
+          inspected.state.seed,
+          explicitSeed,
+        );
+        stripSeedQueryParam();
+        if (confirmed) {
+          savedToInit = null;
+          effectiveSeed = explicitSeed;
+        } else {
+          savedToInit = savedRaw;
+          effectiveSeed = inspected.state.seed;
+        }
+      } else if (
+        inspected.hydrationStatus === "restored" &&
+        inspected.state.seed === explicitSeed
+      ) {
+        stripSeedQueryParam();
+        savedToInit = savedRaw;
+        effectiveSeed = explicitSeed;
+      } else {
+        stripSeedQueryParam();
+        savedToInit = null;
+        effectiveSeed = explicitSeed;
+      }
+    } else {
+      stripSeedQueryParam();
+      savedToInit = null;
+      effectiveSeed = explicitSeed;
+    }
+  }
+
+  const session = new GameSession({
+    loader,
+    router: new DeterministicButtonRouter(),
+    seed: effectiveSeed,
+    preferredLocale,
+    storage,
+    now: () => Date.now(),
+  });
+  try {
+    await session.init(savedToInit);
+  } catch {
+    root.replaceChildren(createEl("div", "loading-text", "Failed to load world pack."));
+    return;
   }
 
   let busy = false;
   let activeTab: "story" | "cast" | "character" = "story";
+  let compendiumOpen = false;
   let openGiftNpcId: string | null = null;
   let detailNpcId: string | null = null;
   let errorMessage: string | null = null;
@@ -175,12 +300,96 @@ async function boot(): Promise<void> {
   let renderedCardKey: string | null = null;
   let characterFailed = false;
 
+  // Focus Auto-Tick scheduler state
+  let desiredSpeed: FocusSpeed = "pause";
+  let timerEpoch = 0;
+  let activeTimerId: number | null = null;
+
+  // Stable 2-zone Story DOM containers (Media Stage URL-diffed + clean sheet re-render)
+  const topLedgerSlot = createEl("div");
+  const viewportSlot = createEl("div", "viewport-body");
+  const bottomNavSlot = createEl("div");
+  const modalSlot = createEl("div");
+
+  const storyZoneEl = createEl("div", "story-zone");
+  const storyMediaZoneEl = createEl("div", "story-media-zone");
+  const storySheetZoneEl = createEl("div", "story-sheet-zone");
+  storyZoneEl.appendChild(storyMediaZoneEl);
+  storyZoneEl.appendChild(storySheetZoneEl);
+  let lastMediaStageKey: string | null = null;
+
+  root.replaceChildren(topLedgerSlot, viewportSlot, bottomNavSlot, modalSlot);
+
   const ui = (key: string, fallback?: string) => {
     const val = session.translateUi(key);
     return val === key && fallback !== undefined ? fallback : val;
   };
   const audio = createAudioPlayer(storage);
   const randomSeed = () => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
+
+  function cancelFocusTimer(): void {
+    timerEpoch += 1;
+    if (activeTimerId !== null) {
+      window.clearTimeout(activeTimerId);
+      activeTimerId = null;
+    }
+  }
+
+  function scheduleFocusTick(minDelayMs = 0): void {
+    cancelFocusTimer();
+    if (desiredSpeed === "pause") return;
+    if (
+      activeTab !== "story" ||
+      compendiumOpen ||
+      detailNpcId !== null ||
+      document.hidden ||
+      busy
+    ) {
+      return;
+    }
+    const view = session.getView();
+    if (!view.focusModes || view.isGameOver || view.currentStorylet !== null) {
+      return;
+    }
+    const delay = Math.max(SPEED_DELAY_MS[desiredSpeed], minDelayMs);
+    const myEpoch = timerEpoch;
+    activeTimerId = window.setTimeout(() => {
+      activeTimerId = null;
+      if (myEpoch !== timerEpoch) return;
+      void handleFocusTick();
+    }, delay);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      cancelFocusTimer();
+    } else {
+      scheduleFocusTick(0);
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    cancelFocusTimer();
+  });
+
+  function applyThemeTokens(view: SessionView): void {
+    const t = view.theme;
+    root.dataset.themeMode = t.isDark ? "dark" : "light";
+    root.style.setProperty("--surface", t.surface);
+    root.style.setProperty("--paper", t.surface);
+    root.style.setProperty("--paper-elevated", t.surfaceElevated);
+    root.style.setProperty("--paper-sunk", t.surfaceSunk);
+    root.style.setProperty("--ink", t.ink);
+    root.style.setProperty("--ink-muted", t.inkMuted);
+    root.style.setProperty("--ink-subtle", t.inkMuted);
+    root.style.setProperty("--rule", t.rule);
+    root.style.setProperty("--rule-strong", t.rule);
+    root.style.setProperty("--accent", t.accent);
+    root.style.setProperty("--accent-ink", t.accent);
+    root.style.setProperty("--teal", t.secondary);
+    root.style.setProperty("--teal-ink", t.secondary);
+    root.style.setProperty("--bg", t.cardSurface);
+    root.style.setProperty("--stats-box-fill", t.statsBoxFill);
+  }
 
   function toCardLayers(
     layers?: ResolvedCharacterLayer[],
@@ -256,7 +465,7 @@ async function boot(): Promise<void> {
   async function prepareResultCard(view: SessionView): Promise<void> {
     const payload = view.resultCardPayload;
     if (!payload) return;
-    const key = `${payload.endingId}:${payload.locale}`;
+    const key = `${payload.endingId}:${payload.locale}:${payload.seed}`;
     if (renderedCardKey === key && renderedCardFile) return;
     try {
       const characterSource = toCardLayers(payload.characterLayers);
@@ -339,10 +548,19 @@ async function boot(): Promise<void> {
 
     const statsStrip = createEl("div", "stats-strip");
     for (const stat of view.stats) {
-      const isBounded = stat.max !== undefined;
+      if (stat.displayMode === "badge") {
+        const cell = createEl("div", "stat-cell stat-badge");
+        cell.dataset.statId = stat.id;
+        cell.dataset.statMode = "badge";
+        cell.appendChild(createEl("span", "stat-badge-pill", stat.label));
+        statsStrip.appendChild(cell);
+        continue;
+      }
+
+      const isBar = stat.displayMode === "bar" && stat.max !== undefined;
       let cellClass = "stat-cell";
       let fillPct = 0;
-      if (isBounded) {
+      if (isBar) {
         const span = Math.max(1, (stat.max ?? stat.min + 1) - stat.min);
         fillPct = Math.max(0, Math.min(100, ((stat.value - stat.min) / span) * 100));
         if (fillPct <= 25) cellClass = "stat-cell is-low";
@@ -351,17 +569,18 @@ async function boot(): Promise<void> {
       }
       const cell = createEl("div", cellClass);
       cell.dataset.statId = stat.id;
+      cell.dataset.statMode = stat.displayMode;
       const head = createEl("div", "stat-head");
       head.appendChild(createEl("span", "stat-label", stat.label));
       head.appendChild(
         createEl(
           "span",
-          isBounded ? "stat-value" : "stat-value stat-unbounded-badge",
-          isBounded ? String(stat.value) : stat.value.toLocaleString(view.locale),
+          isBar ? "stat-value" : "stat-value stat-unbounded-badge",
+          isBar ? String(stat.value) : stat.value.toLocaleString(view.locale),
         ),
       );
       cell.appendChild(head);
-      if (isBounded) {
+      if (isBar) {
         const bar = createEl("div", "stat-bar");
         const fill = createEl("div", "stat-fill");
         fill.style.width = `${fillPct}%`;
@@ -384,10 +603,35 @@ async function boot(): Promise<void> {
     return ledger;
   }
 
-  function renderStoryView(view: SessionView): DocumentFragment {
-    const frag = document.createDocumentFragment();
-    const bgAsset = view.ending?.bgAsset ?? view.currentStorylet?.bgAsset;
-    const bgUrl = view.ending?.bgUrl ?? view.currentStorylet?.bgUrl;
+  function computeMediaStageKey(view: SessionView): string {
+    const bgAsset = view.ending?.bgAsset ?? view.currentStorylet?.bgAsset ?? view.idleBgAsset;
+    const bgUrl = view.ending?.bgUrl ?? view.currentStorylet?.bgUrl ?? view.idleBgUrl ?? "";
+    const mcLayers = toCardLayers(view.characterLayers) ?? [];
+    const mcKey = mcLayers.map((l) => `${l.url}@${l.x ?? 0},${l.y ?? 0}`).join("|");
+    const npc = view.activeNpc;
+    const npcLayers = npc
+      ? (toCardLayers(npc.characterLayers, npc.characterCanvas, false) ?? [])
+      : [];
+    const npcKey = npc
+      ? `${npc.id}:${npc.status}:${npc.affinity}:${npc.name}:${npcLayers.map((l) => `${l.url}@${l.x ?? 0},${l.y ?? 0}`).join("|")}`
+      : "";
+    const aspect =
+      bgAsset?.kind === "image" && bgAsset.width > 0 && bgAsset.height > 0
+        ? `${bgAsset.width}/${bgAsset.height}:${Boolean(bgAsset.pixelated)}`
+        : `${manifest.defaultSceneAspect.width}/${manifest.defaultSceneAspect.height}`;
+    const caption = view.persona?.subtitle || view.worldTitle;
+    return [bgUrl, aspect, mcKey, npcKey, caption, ui("ui.character_btn"), view.locale].join("||");
+  }
+
+  function updateStoryMediaStage(view: SessionView): void {
+    const nextKey = computeMediaStageKey(view);
+    if (nextKey === lastMediaStageKey && storyMediaZoneEl.childElementCount > 0) {
+      return;
+    }
+    lastMediaStageKey = nextKey;
+
+    const bgAsset = view.ending?.bgAsset ?? view.currentStorylet?.bgAsset ?? view.idleBgAsset;
+    const bgUrl = view.ending?.bgUrl ?? view.currentStorylet?.bgUrl ?? view.idleBgUrl;
 
     const stage = createEl("div", "scene-stage");
     if (bgAsset?.kind === "image" && bgAsset.width > 0 && bgAsset.height > 0) {
@@ -413,7 +657,9 @@ async function boot(): Promise<void> {
     charBtn.type = "button";
     charBtn.dataset.action = "open-character-view";
     charBtn.addEventListener("click", () => {
+      cancelFocusTimer();
       activeTab = "character";
+      compendiumOpen = false;
       render(session.getView());
     });
     stageTop.appendChild(charBtn);
@@ -433,7 +679,9 @@ async function boot(): Promise<void> {
       mcBtn.type = "button";
       mcBtn.setAttribute("aria-label", ui("ui.character_btn", "Character"));
       mcBtn.addEventListener("click", () => {
+        cancelFocusTimer();
         activeTab = "character";
+        compendiumOpen = false;
         render(session.getView());
       });
       const mcRig = buildCharacterRigEl(view.characterLayers);
@@ -448,6 +696,7 @@ async function boot(): Promise<void> {
       npcWrap.dataset.npcId = activeNpc.id;
       npcWrap.setAttribute("aria-label", `${activeNpc.name} (${activeNpc.role})`);
       npcWrap.addEventListener("click", () => {
+        cancelFocusTimer();
         detailNpcId = activeNpc.id;
         render(session.getView());
       });
@@ -459,12 +708,9 @@ async function boot(): Promise<void> {
       );
       if (npcRig) npcAvatar.appendChild(npcRig);
       npcWrap.appendChild(npcAvatar);
-      const npcPill = createEl(
-        "span",
-        "stage-npc-pill",
-        `${activeNpc.name} · ${activeNpc.affinity}`,
+      npcWrap.appendChild(
+        createEl("span", "stage-npc-pill", `${activeNpc.name} · ${activeNpc.affinity}`),
       );
-      npcWrap.appendChild(npcPill);
       pair.appendChild(npcWrap);
       stage.appendChild(pair);
     } else if (hasNpcPortrait && activeNpc) {
@@ -477,6 +723,7 @@ async function boot(): Promise<void> {
       npcWrap.dataset.npcId = activeNpc.id;
       npcWrap.setAttribute("aria-label", `${activeNpc.name} (${activeNpc.role})`);
       npcWrap.addEventListener("click", () => {
+        cancelFocusTimer();
         detailNpcId = activeNpc.id;
         render(session.getView());
       });
@@ -488,19 +735,18 @@ async function boot(): Promise<void> {
       );
       if (npcRig) npcAvatar.appendChild(npcRig);
       npcWrap.appendChild(npcAvatar);
-      const npcPill = createEl(
-        "span",
-        "stage-npc-pill",
-        `${activeNpc.name} · ${activeNpc.affinity}`,
+      npcWrap.appendChild(
+        createEl("span", "stage-npc-pill", `${activeNpc.name} · ${activeNpc.affinity}`),
       );
-      npcWrap.appendChild(npcPill);
       stage.appendChild(npcWrap);
     } else if (hasMcPortrait) {
       const badge = createEl("button", "avatar-badge avatar-badge-static");
       badge.type = "button";
       badge.setAttribute("aria-label", ui("ui.character_btn", "Character"));
       badge.addEventListener("click", () => {
+        cancelFocusTimer();
         activeTab = "character";
+        compendiumOpen = false;
         render(session.getView());
       });
       const rigEl = buildCharacterRigEl(view.characterLayers);
@@ -509,8 +755,110 @@ async function boot(): Promise<void> {
         stage.appendChild(badge);
       }
     }
-    frag.appendChild(stage);
 
+    storyMediaZoneEl.replaceChildren(stage);
+  }
+
+  function renderFocusControls(view: SessionView): HTMLElement {
+    const bar = createEl("div", "focus-bar");
+    bar.dataset.focusBar = "true";
+
+    const modesRow = createEl("div", "focus-modes-row");
+    for (const mode of view.focusModes ?? []) {
+      const btn = createEl("button", mode.active ? "focus-pill active" : "focus-pill", mode.label);
+      btn.type = "button";
+      btn.disabled = busy || !mode.available;
+      btn.dataset.focusMode = mode.id;
+      btn.setAttribute("aria-pressed", String(mode.active));
+      btn.addEventListener("click", () => {
+        if (busy || !mode.available) return;
+        const nextView = session.setActiveFocus(mode.id);
+        audio.syncScene(nextView);
+        render(nextView);
+      });
+      modesRow.appendChild(btn);
+    }
+    bar.appendChild(modesRow);
+
+    const speedRow = createEl("div", "focus-speed-row");
+    const stepBtn = createEl("button", "speed-btn step-btn", ui("ui.focus.step", "Step"));
+    stepBtn.type = "button";
+    stepBtn.disabled = busy || view.currentStorylet !== null || view.isGameOver;
+    stepBtn.dataset.focusStep = "true";
+    stepBtn.addEventListener("click", () => {
+      cancelFocusTimer();
+      void handleFocusTick();
+    });
+    speedRow.appendChild(stepBtn);
+
+    const speeds: Array<{ id: FocusSpeed; label: string }> = [
+      { id: "pause", label: ui("ui.focus.pause", "Pause") },
+      { id: "7s", label: ui("ui.focus.slow", "7s") },
+      { id: "4s", label: ui("ui.focus.normal", "4s") },
+      { id: "2s", label: ui("ui.focus.fast", "2s") },
+    ];
+    for (const sp of speeds) {
+      const btn = createEl(
+        "button",
+        desiredSpeed === sp.id ? "speed-btn active" : "speed-btn",
+        sp.label,
+      );
+      btn.type = "button";
+      btn.dataset.focusSpeed = sp.id;
+      btn.setAttribute("aria-pressed", String(desiredSpeed === sp.id));
+      btn.addEventListener("click", () => {
+        desiredSpeed = sp.id;
+        if (sp.id === "pause") {
+          cancelFocusTimer();
+        } else {
+          scheduleFocusTick(0);
+        }
+        render(session.getView());
+      });
+      speedRow.appendChild(btn);
+    }
+    bar.appendChild(speedRow);
+    return bar;
+  }
+
+  function renderJournalFeed(view: SessionView): HTMLElement | null {
+    if (view.journal.length === 0) return null;
+    const feed = createEl("div", "journal-feed");
+    feed.dataset.journalFeed = "true";
+    for (const entry of [...view.journal].reverse()) {
+      const row = createEl("div", "journal-entry");
+      row.dataset.journalTick = String(entry.focusTicks);
+      const meta = createEl("div", "journal-meta");
+      meta.appendChild(createEl("span", undefined, entry.focusLabel));
+      meta.appendChild(
+        createEl(
+          "span",
+          undefined,
+          `${ui("ui.phase_label", "Phase")} ${entry.phase} · ${entry.tick}`,
+        ),
+      );
+      row.appendChild(meta);
+      row.appendChild(createEl("p", "journal-text", entry.text));
+      if (entry.statDeltas && Object.keys(entry.statDeltas).length > 0) {
+        const deltas = createEl("div", "journal-deltas");
+        for (const [statId, delta] of Object.entries(entry.statDeltas)) {
+          const statLabel = view.stats.find((s) => s.id === statId)?.label ?? statId;
+          deltas.appendChild(
+            createEl(
+              "span",
+              delta > 0 ? "journal-delta-chip pos" : "journal-delta-chip neg",
+              `${statLabel} ${delta > 0 ? `+${delta}` : String(delta)}`,
+            ),
+          );
+        }
+        row.appendChild(deltas);
+      }
+      feed.appendChild(row);
+    }
+    return feed;
+  }
+
+  function updateStorySheet(view: SessionView): void {
     const sheet = createEl("section", "story-sheet");
     if (errorMessage) {
       const banner = createEl("div", "banner");
@@ -529,11 +877,7 @@ async function boot(): Promise<void> {
 
     if (view.isGameOver && view.ending && view.resultCardPayload) {
       sheet.appendChild(
-        createEl(
-          "span",
-          `ending-badge ${view.ending.category}`,
-          view.ending.category.toUpperCase(),
-        ),
+        createEl("span", `ending-badge ${view.ending.category}`, view.ending.categoryLabel),
       );
       sheet.appendChild(createEl("h1", "story-title", view.ending.title));
       sheet.appendChild(createEl("p", "archetype-line", view.resultCardPayload.archetypeTitle));
@@ -561,6 +905,20 @@ async function boot(): Promise<void> {
       });
       actions.appendChild(shareBtn);
 
+      const compBtn = createEl(
+        "button",
+        "action-btn secondary",
+        ui("ui.compendium.title", "Compendium"),
+      );
+      compBtn.type = "button";
+      compBtn.dataset.action = "open-compendium";
+      compBtn.addEventListener("click", () => {
+        cancelFocusTimer();
+        compendiumOpen = true;
+        render(session.getView());
+      });
+      actions.appendChild(compBtn);
+
       const replayBtn = createEl("button", "action-btn secondary", ui("ui.play_again_btn"));
       replayBtn.type = "button";
       replayBtn.disabled = busy;
@@ -584,10 +942,18 @@ async function boot(): Promise<void> {
         actions.appendChild(btn);
       }
       sheet.appendChild(actions);
+      if (view.focusModes) {
+        sheet.appendChild(renderFocusControls(view));
+      }
+    } else if (view.focusModes) {
+      sheet.appendChild(renderFocusControls(view));
+      const feed = renderJournalFeed(view);
+      if (feed) {
+        sheet.appendChild(feed);
+      }
     }
 
-    frag.appendChild(sheet);
-    return frag;
+    storySheetZoneEl.replaceChildren(sheet);
   }
 
   function renderCastView(view: SessionView): HTMLElement {
@@ -611,6 +977,17 @@ async function boot(): Promise<void> {
 
     const ownedGifts = view.inventoryItems.filter((item) => item.kind === "gift" && item.qty > 0);
     const castList = view.cast ?? [];
+    if (castList.length === 0) {
+      const emptyCard = createEl(
+        "div",
+        "empty-cast-card",
+        ui("ui.cast.empty", "No companions are available here right now."),
+      );
+      emptyCard.dataset.castEmpty = "true";
+      wrap.appendChild(emptyCard);
+      return wrap;
+    }
+
     for (const npc of castList) {
       const card = createEl("article", `npc-card status-${npc.status}`);
       card.dataset.npcId = npc.id;
@@ -628,6 +1005,7 @@ async function boot(): Promise<void> {
         portraitBtn.dataset.npcId = npc.id;
         portraitBtn.setAttribute("aria-label", `${npc.name} details`);
         portraitBtn.addEventListener("click", () => {
+          cancelFocusTimer();
           detailNpcId = npc.id;
           render(session.getView());
         });
@@ -640,6 +1018,7 @@ async function boot(): Promise<void> {
         badge.dataset.npcId = npc.id;
         badge.setAttribute("aria-label", `${npc.name} details`);
         badge.addEventListener("click", () => {
+          cancelFocusTimer();
           detailNpcId = npc.id;
           render(session.getView());
         });
@@ -738,6 +1117,136 @@ async function boot(): Promise<void> {
     return wrap;
   }
 
+  function renderCompendiumSection(
+    heading: string,
+    sectionKey: string,
+    section: CompendiumSectionView,
+  ): HTMLElement {
+    const box = createEl("div", "compendium-section");
+    box.dataset.compendiumSection = sectionKey;
+    const titleRow = createEl("div", "dossier-section-title");
+    titleRow.appendChild(createEl("span", undefined, heading));
+    const count = createEl(
+      "span",
+      "dossier-section-meta",
+      `${section.unlockedCount} / ${section.totalCount}`,
+    );
+    count.dataset.compendiumCount = `${section.unlockedCount}/${section.totalCount}`;
+    titleRow.appendChild(count);
+    box.appendChild(titleRow);
+
+    const list = createEl("div", "compendium-list");
+    for (const entry of section.entries) {
+      list.appendChild(renderCompendiumEntryCard(entry));
+    }
+    box.appendChild(list);
+    return box;
+  }
+
+  function renderCompendiumEntryCard(entry: CompendiumEntryView): HTMLElement {
+    const cls = entry.unlocked
+      ? "compendium-card"
+      : entry.masked
+        ? "compendium-card is-locked is-secret"
+        : "compendium-card is-locked";
+    const card = createEl("div", cls);
+    if (entry.masked) {
+      // Strictly never emit secret IDs in visible text, aria-label, or data-* attributes
+      card.setAttribute("aria-label", entry.title);
+      card.dataset.secretMasked = "true";
+    } else if (entry.displayId) {
+      card.dataset.entryId = entry.displayId;
+      card.setAttribute("aria-label", entry.title);
+    }
+    card.dataset.unlocked = String(entry.unlocked);
+    card.appendChild(createEl("div", "compendium-card-title", entry.title));
+    if (!entry.unlocked && !entry.masked && entry.hint) {
+      card.appendChild(createEl("p", "compendium-hint", entry.hint));
+    }
+    return card;
+  }
+
+  function renderCompendiumView(view: SessionView): HTMLElement {
+    const wrap = createEl("section", "compendium-view");
+    wrap.dataset.compendiumView = "true";
+    wrap.setAttribute("aria-label", ui("ui.compendium.title", "Compendium"));
+
+    const head = createEl("div", "compendium-header");
+    head.appendChild(createEl("h1", "compendium-title", ui("ui.compendium.title", "Compendium")));
+    const closeBtn = createEl("button", "mini-btn", ui("ui.close", "Close"));
+    closeBtn.type = "button";
+    closeBtn.dataset.action = "close-compendium";
+    closeBtn.addEventListener("click", () => {
+      compendiumOpen = false;
+      render(session.getView());
+      scheduleFocusTick(0);
+    });
+    head.appendChild(closeBtn);
+    wrap.appendChild(head);
+
+    wrap.appendChild(
+      renderCompendiumSection(
+        ui("ui.compendium.endings", "Endings"),
+        "endings",
+        view.compendium.endings,
+      ),
+    );
+    if (view.compendium.archetypes.totalCount > 0) {
+      wrap.appendChild(
+        renderCompendiumSection(
+          ui("ui.compendium.archetypes", "Archetypes"),
+          "archetypes",
+          view.compendium.archetypes,
+        ),
+      );
+    }
+    if (view.compendium.milestones.totalCount > 0) {
+      wrap.appendChild(
+        renderCompendiumSection(
+          ui("ui.compendium.milestones", "Milestones"),
+          "milestones",
+          view.compendium.milestones,
+        ),
+      );
+    }
+
+    const memBox = createEl("div", "compendium-section");
+    memBox.dataset.compendiumSection = "memorial";
+    const memHead = createEl("div", "dossier-section-title");
+    memHead.appendChild(createEl("span", undefined, ui("ui.compendium.memorial", "Past Lives")));
+    memHead.appendChild(
+      createEl("span", "dossier-section-meta", String(view.compendium.memorialLog.length)),
+    );
+    memBox.appendChild(memHead);
+
+    if (view.compendium.memorialLog.length === 0) {
+      memBox.appendChild(
+        createEl("p", "empty-note", ui("ui.empty_notes", "No completed runs yet.")),
+      );
+    } else {
+      const memList = createEl("div", "compendium-list");
+      const seedPrefix = ui("ui.card.seedPrefix", "#");
+      for (const entry of view.compendium.memorialLog) {
+        const card = createEl("div", "compendium-card memorial-card");
+        card.dataset.memorialSeed = String(entry.seed);
+        card.appendChild(createEl("div", "compendium-card-title", entry.endingTitle));
+        const metaParts: string[] = [];
+        if (entry.persona) metaParts.push(entry.persona.displayName);
+        if (entry.archetypeTitle) metaParts.push(entry.archetypeTitle);
+        metaParts.push(`${seedPrefix}${entry.seed}`);
+        card.appendChild(createEl("p", "memorial-meta", metaParts.join(" · ")));
+        if (entry.topMilestones.length > 0) {
+          card.appendChild(createEl("p", "compendium-hint", entry.topMilestones.join(" • ")));
+        }
+        memList.appendChild(card);
+      }
+      memBox.appendChild(memList);
+    }
+    wrap.appendChild(memBox);
+
+    return wrap;
+  }
+
   function renderCharacterView(view: SessionView): HTMLElement {
     const wrap = createEl("section", "character-view");
     wrap.setAttribute("aria-label", ui("ui.dossier_heading"));
@@ -768,6 +1277,20 @@ async function boot(): Promise<void> {
     hero.appendChild(idCol);
     inner.appendChild(hero);
 
+    const compBtn = createEl(
+      "button",
+      "action-btn secondary",
+      `${ui("ui.compendium.title", "Compendium")} (${view.compendium.endings.unlockedCount}/${view.compendium.endings.totalCount})`,
+    );
+    compBtn.type = "button";
+    compBtn.dataset.action = "open-compendium";
+    compBtn.addEventListener("click", () => {
+      cancelFocusTimer();
+      compendiumOpen = true;
+      render(session.getView());
+    });
+    inner.appendChild(compBtn);
+
     if (!view.isGameOver) {
       const rebornBtn = createEl("button", "action-btn secondary", ui("ui.play_again_btn"));
       rebornBtn.type = "button";
@@ -780,15 +1303,23 @@ async function boot(): Promise<void> {
     inner.appendChild(createEl("hr", "dossier-divider"));
     const statsList = createEl("div", "dossier-stats");
     for (const stat of view.stats) {
-      const isBounded = stat.max !== undefined;
+      if (stat.displayMode === "badge") {
+        const row = createEl("div", "dossier-stat-row");
+        const head = createEl("div", "dossier-stat-head");
+        head.appendChild(createEl("span", "dossier-stat-label", stat.label));
+        row.appendChild(head);
+        statsList.appendChild(row);
+        continue;
+      }
+      const isBar = stat.displayMode === "bar" && stat.max !== undefined;
       let pct = 0;
-      if (isBounded) {
+      if (isBar) {
         const span = Math.max(1, (stat.max ?? stat.min + 1) - stat.min);
         pct = Math.max(0, Math.min(100, ((stat.value - stat.min) / span) * 100));
       }
       const row = createEl(
         "div",
-        isBounded && pct <= 25 ? "dossier-stat-row is-low" : "dossier-stat-row",
+        isBar && pct <= 25 ? "dossier-stat-row is-low" : "dossier-stat-row",
       );
       const head = createEl("div", "dossier-stat-head");
       head.appendChild(createEl("span", "dossier-stat-label", stat.label));
@@ -796,11 +1327,11 @@ async function boot(): Promise<void> {
         createEl(
           "span",
           "dossier-stat-num",
-          isBounded ? `${stat.value} / ${stat.max}` : stat.value.toLocaleString(view.locale),
+          isBar ? `${stat.value} / ${stat.max}` : stat.value.toLocaleString(view.locale),
         ),
       );
       row.appendChild(head);
-      if (isBounded) {
+      if (isBar) {
         const bar = createEl("div", "dossier-bar");
         const fill = createEl("div", "dossier-bar-fill");
         fill.style.width = `${pct}%`;
@@ -837,6 +1368,15 @@ async function boot(): Promise<void> {
           info.appendChild(topLine);
           if (item.description) {
             info.appendChild(createEl("p", "inventory-desc", item.description));
+          }
+          if (item.disabledReason === "use_condition_failed") {
+            const note = createEl(
+              "p",
+              "item-unavailable-note",
+              ui("ui.item.unavailable", "Unavailable right now"),
+            );
+            note.dataset.itemUnavailable = item.id;
+            info.appendChild(note);
           }
           row.appendChild(info);
           if (item.kind === "consumable") {
@@ -916,7 +1456,9 @@ async function boot(): Promise<void> {
     inner.appendChild(chronSec);
 
     const foot = createEl("div", "dossier-foot");
-    foot.appendChild(createEl("span", undefined, `Seed #${view.state.seed}`));
+    foot.appendChild(
+      createEl("span", undefined, `${ui("ui.card.seedPrefix", "#")}${view.state.seed}`),
+    );
     inner.appendChild(foot);
     frame.appendChild(inner);
     wrap.appendChild(frame);
@@ -926,7 +1468,9 @@ async function boot(): Promise<void> {
     backBtn.dataset.action = "return-to-story";
     backBtn.addEventListener("click", () => {
       activeTab = "story";
+      compendiumOpen = false;
       render(session.getView());
+      scheduleFocusTick(0);
     });
     wrap.appendChild(backBtn);
     return wrap;
@@ -936,37 +1480,52 @@ async function boot(): Promise<void> {
     const hasCast = view.cast !== undefined;
     const nav = createEl("nav", hasCast ? "bottom-nav three-tabs" : "bottom-nav");
 
-    const storyTab = createEl("button", activeTab === "story" ? "nav-tab active" : "nav-tab");
+    const storyTab = createEl(
+      "button",
+      activeTab === "story" && !compendiumOpen ? "nav-tab active" : "nav-tab",
+    );
     storyTab.type = "button";
     storyTab.dataset.tab = "story";
     storyTab.appendChild(createIconSvg(ICON_BOOK, "nav-icon"));
     storyTab.appendChild(createEl("span", undefined, ui("ui.nav_story")));
     storyTab.addEventListener("click", () => {
       activeTab = "story";
+      compendiumOpen = false;
       render(session.getView());
+      scheduleFocusTick(0);
     });
     nav.appendChild(storyTab);
 
     if (hasCast) {
-      const castTab = createEl("button", activeTab === "cast" ? "nav-tab active" : "nav-tab");
+      const castTab = createEl(
+        "button",
+        activeTab === "cast" && !compendiumOpen ? "nav-tab active" : "nav-tab",
+      );
       castTab.type = "button";
       castTab.dataset.tab = "cast";
       castTab.appendChild(createIconSvg(ICON_CAST, "nav-icon"));
       castTab.appendChild(createEl("span", undefined, ui("ui.nav_cast", "Cast")));
       castTab.addEventListener("click", () => {
+        cancelFocusTimer();
         activeTab = "cast";
+        compendiumOpen = false;
         render(session.getView());
       });
       nav.appendChild(castTab);
     }
 
-    const charTab = createEl("button", activeTab === "character" ? "nav-tab active" : "nav-tab");
+    const charTab = createEl(
+      "button",
+      activeTab === "character" || compendiumOpen ? "nav-tab active" : "nav-tab",
+    );
     charTab.type = "button";
     charTab.dataset.tab = "character";
     charTab.appendChild(createIconSvg(ICON_USER, "nav-icon"));
     charTab.appendChild(createEl("span", undefined, ui("ui.nav_character")));
     charTab.addEventListener("click", () => {
+      cancelFocusTimer();
       activeTab = "character";
+      compendiumOpen = false;
       render(session.getView());
     });
     nav.appendChild(charTab);
@@ -984,6 +1543,7 @@ async function boot(): Promise<void> {
       if (ev.target === backdrop) {
         detailNpcId = null;
         render(session.getView());
+        scheduleFocusTick(0);
       }
     });
 
@@ -998,6 +1558,7 @@ async function boot(): Promise<void> {
     closeBtn.addEventListener("click", () => {
       detailNpcId = null;
       render(session.getView());
+      scheduleFocusTick(0);
     });
     modal.appendChild(closeBtn);
 
@@ -1053,6 +1614,7 @@ async function boot(): Promise<void> {
       );
       goCastBtn.type = "button";
       goCastBtn.addEventListener("click", () => {
+        cancelFocusTimer();
         detailNpcId = null;
         activeTab = "cast";
         render(session.getView());
@@ -1071,35 +1633,78 @@ async function boot(): Promise<void> {
     document.documentElement.lang = view.locale;
     document.title = view.worldTitle;
     root.dataset.audioMuted = String(audio.isMuted());
+    root.dataset.seed = String(view.state.seed);
     if (view.hasAudioAssets) {
       root.dataset.audioBgm = audio.getActiveBgmUrl() ?? "";
     } else {
       delete root.dataset.audioBgm;
     }
-    if (view.palette && view.palette.length > 0) {
-      root.style.setProperty("--bg", normalizeCardSurface(view.palette));
-      if (view.palette[1]) root.style.setProperty("--teal", view.palette[1]);
-      if (view.palette[2]) root.style.setProperty("--accent", view.palette[2]);
-    }
-    const frag = document.createDocumentFragment();
-    frag.appendChild(renderTopLedger(view));
-    const viewport = createEl("div", "viewport-body");
-    if (activeTab === "cast" && view.cast !== undefined) {
-      viewport.appendChild(renderCastView(view));
+    applyThemeTokens(view);
+
+    topLedgerSlot.replaceChildren(renderTopLedger(view));
+
+    if (compendiumOpen) {
+      viewportSlot.replaceChildren(renderCompendiumView(view));
+    } else if (activeTab === "cast" && view.cast !== undefined) {
+      viewportSlot.replaceChildren(renderCastView(view));
     } else if (activeTab === "character") {
-      viewport.appendChild(renderCharacterView(view));
+      viewportSlot.replaceChildren(renderCharacterView(view));
     } else {
-      viewport.appendChild(renderStoryView(view));
+      if (viewportSlot.firstElementChild !== storyZoneEl) {
+        viewportSlot.replaceChildren(storyZoneEl);
+      }
+      updateStoryMediaStage(view);
+      updateStorySheet(view);
     }
-    frag.appendChild(viewport);
-    frag.appendChild(renderBottomNav(view));
+
+    bottomNavSlot.replaceChildren(renderBottomNav(view));
+
     const detailModal = renderNpcDetailModal(view);
-    if (detailModal) frag.appendChild(detailModal);
-    root.replaceChildren(frag);
+    if (detailModal) {
+      modalSlot.replaceChildren(detailModal);
+    } else {
+      modalSlot.replaceChildren();
+    }
+  }
+
+  async function handleFocusTick(): Promise<void> {
+    if (busy) return;
+    cancelFocusTimer();
+    busy = true;
+    errorMessage = null;
+    retryHandler = null;
+    render(session.getView());
+    try {
+      const res = await session.tickFocus();
+      busy = false;
+      if (res.ok) {
+        if (!res.interrupted && res.sfxUrl) {
+          audio.playSfx(res.sfxUrl);
+        }
+        audio.syncScene(res.view);
+        if (res.view.isGameOver) {
+          desiredSpeed = "pause";
+        }
+        render(res.view);
+        if (!res.interrupted && !res.view.isGameOver && desiredSpeed !== "pause") {
+          scheduleFocusTick(0);
+        }
+      } else {
+        desiredSpeed = "pause";
+        render(res.view);
+      }
+    } catch {
+      busy = false;
+      desiredSpeed = "pause";
+      errorMessage = ui("ui.network_error", "Network error.");
+      retryHandler = () => handleFocusTick();
+      render(session.getView());
+    }
   }
 
   async function handleChoice(actionId: string): Promise<void> {
     if (busy) return;
+    cancelFocusTimer();
     const matchedAction = session.getView().currentStorylet?.actions.find((a) => a.id === actionId);
     audio.playSfx(matchedAction?.sfxUrl);
     busy = true;
@@ -1109,12 +1714,23 @@ async function boot(): Promise<void> {
     render(session.getView());
     try {
       const nextView = await session.choose({ kind: "button", actionId });
-      storage.setItem(saveKey, session.getSerializedState());
       busy = false;
       audio.syncScene(nextView);
+      if (nextView.isGameOver) {
+        desiredSpeed = "pause";
+      }
       render(nextView);
+      if (
+        nextView.focusModes &&
+        !nextView.isGameOver &&
+        nextView.currentStorylet === null &&
+        desiredSpeed !== "pause"
+      ) {
+        scheduleFocusTick(CHOOSE_RESUME_GRACE_MS);
+      }
     } catch {
       busy = false;
+      desiredSpeed = "pause";
       errorMessage = ui("ui.network_error", "Network error.");
       retryHandler = () => handleChoice(actionId);
       render(session.getView());
@@ -1123,6 +1739,7 @@ async function boot(): Promise<void> {
 
   async function handleOffStorylet(cmd: OffStoryletCommand): Promise<void> {
     if (busy) return;
+    cancelFocusTimer();
     busy = true;
     errorMessage = null;
     retryHandler = null;
@@ -1130,12 +1747,13 @@ async function boot(): Promise<void> {
     try {
       const res = await session.dispatchOffStorylet(cmd);
       if (res.ok) {
-        storage.setItem(saveKey, session.getSerializedState());
         if (cmd.kind === "gift_item") {
           openGiftNpcId = null;
         }
         if (res.view.isGameOver) {
+          desiredSpeed = "pause";
           activeTab = "story";
+          compendiumOpen = false;
           audio.syncScene(res.view);
         }
       }
@@ -1143,6 +1761,7 @@ async function boot(): Promise<void> {
       render(res.view);
     } catch {
       busy = false;
+      desiredSpeed = "pause";
       errorMessage = ui("ui.network_error", "Network error.");
       render(session.getView());
     }
@@ -1167,17 +1786,21 @@ async function boot(): Promise<void> {
 
   async function handleReset(): Promise<void> {
     if (busy) return;
+    cancelFocusTimer();
+    desiredSpeed = "pause";
     busy = true;
     errorMessage = null;
     retryHandler = null;
     activeTab = "story";
+    compendiumOpen = false;
     openGiftNpcId = null;
+    detailNpcId = null;
+    lastMediaStageKey = null;
     clearCardCache();
     audio.reset();
     try {
       storage.removeItem(saveKey);
       const nextView = await session.reset(randomSeed());
-      storage.setItem(saveKey, session.getSerializedState());
       busy = false;
       audio.syncScene(nextView);
       render(nextView);

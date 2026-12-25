@@ -178,7 +178,7 @@ const simState = $derived.by<GameState>(() => {
   }
 
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
     worldHash: "studio-rig-preview",
     phase,
     tick: 0,

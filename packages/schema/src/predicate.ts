@@ -123,7 +123,7 @@ export const ClearFlagEffectSchema = z.object({
 
 export const AddMilestoneEffectSchema = z.object({
   op: z.literal("add_milestone"),
-  milestoneKey: z.string().min(1),
+  milestoneId: EntityIdSchema,
 });
 
 export const NpcDeltaEffectSchema = z.object({
@@ -141,6 +141,12 @@ export const AtomicEffectSchema = z.discriminatedUnion("op", [
   NpcDeltaEffectSchema,
 ]);
 export type AtomicEffect = z.infer<typeof AtomicEffectSchema>;
+
+export const StatSetEffectSchema = z.object({
+  op: z.literal("stat_set"),
+  stat: EntityIdSchema,
+  value: z.number().finite(),
+});
 
 export const AddItemEffectSchema = z.object({
   op: z.literal("add_item"),
@@ -173,6 +179,7 @@ export const NpcStatusEffectSchema = z.object({
 
 export const EffectSchema = z.discriminatedUnion("op", [
   StatDeltaEffectSchema,
+  StatSetEffectSchema,
   AxisDeltaEffectSchema,
   SetFlagEffectSchema,
   ClearFlagEffectSchema,

@@ -1,5 +1,5 @@
 {
-  "sourceSchemaVersion": 2,
+  "sourceSchemaVersion": 3,
   "slug": "lighthouse-test",
   "defaultLocale": "en",
   "locales": [
@@ -43,7 +43,23 @@
     "ui.mood.dead": "Lost",
     "ui.age.young": "Young",
     "ui.age.adult": "Veteran",
-    "ui.age.elder": "Seasoned"
+    "ui.age.elder": "Seasoned",
+    "ui.ending.rescue": "Rescue",
+    "ui.ending.secret": "Secret",
+    "ui.ending.death": "Lost",
+    "ui.item.unavailable": "Unavailable right now",
+    "ui.cast.empty": "No crew available right now.",
+    "ui.compendium.title": "Compendium",
+    "ui.compendium.endings": "Endings",
+    "ui.compendium.archetypes": "Archetypes",
+    "ui.compendium.milestones": "Milestones",
+    "ui.compendium.memorial": "Past Watches",
+    "ui.compendium.lockedSecret": "???",
+    "ui.seed.promptTitle": "Start shared seed?",
+    "ui.seed.promptBody": "You have an active run (#{{existingSeed}}). Start a new run with seed #{{seed}}?",
+    "ui.seed.confirm": "Start new run",
+    "ui.seed.cancel": "Keep current run",
+    "ui.card.seedPrefix": "#"
   },
   "chunkStrategy": "by_day",
   "ticksPerPhase": 3,
@@ -360,14 +376,12 @@
       "priority": 10
     }
   ],
-  "palette": [
-    "#0B132B",
-    "#1C2541",
-    "#3A506B",
-    "#5BC0BE",
-    "#F4A261",
-    "#E76F51"
-  ],
+  "theme": {
+    "surface": "#0B132B",
+    "ink": "#F8FAFC",
+    "accent": "#F4A261",
+    "secondary": "#5BC0BE"
+  },
   "media": {
     "sceneAspect": {
       "width": 1,

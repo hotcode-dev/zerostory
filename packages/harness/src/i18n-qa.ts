@@ -91,6 +91,8 @@ function isShortLabelKey(key: string): boolean {
   return (
     key.endsWith(".label") ||
     key.endsWith(".title") ||
+    key.endsWith(".hint") ||
+    key.startsWith("card.stamp.") ||
     key.startsWith("stat.") ||
     key.startsWith("axis.") ||
     key.startsWith("arch.") ||
@@ -167,6 +169,69 @@ function findLeakedLatinTokens(text: string, allowlist: ReadonlySet<string>): st
   return [...leaked];
 }
 
+function buildLatinAllowlist(
+  optionsAllowlist?: ReadonlySet<string>,
+  ruleAllowlist?: ReadonlyArray<string>,
+): ReadonlySet<string> {
+  const base = optionsAllowlist ?? DEFAULT_THAI_LATIN_ALLOWLIST;
+  if (!ruleAllowlist || ruleAllowlist.length === 0) return base;
+  const merged = new Set(base);
+  for (const word of ruleAllowlist) {
+    merged.add(word);
+  }
+  return merged;
+}
+
+function checkThaiScriptEntry(
+  key: string,
+  val: string,
+  locale: string,
+  chunkId: string | undefined,
+  latinAllowlist: ReadonlySet<string>,
+  diagnostics: HarnessDiagnostic[],
+  failedKeySet: Set<string>,
+): void {
+  const { thaiCount, ratio } = computeStrippedThaiRatio(val);
+  if (isShortLabelKey(key)) {
+    if (thaiCount < 1) {
+      failedKeySet.add(key);
+      diagnostics.push({
+        severity: "error",
+        tier: 2,
+        code: "I18N_THAI_MISSING",
+        locale,
+        chunkId,
+        message: `Short label key "${key}" must contain at least 1 Thai character.`,
+      });
+    }
+  } else if (ratio < 0.5) {
+    failedKeySet.add(key);
+    diagnostics.push({
+      severity: "error",
+      tier: 2,
+      code: "I18N_THAI_RATIO_LOW",
+      locale,
+      chunkId,
+      message: `Prose key "${key}" Thai Unicode ratio ${(ratio * 100).toFixed(1)}% is below 50%.`,
+    });
+  }
+
+  if (key !== "ui.world_title") {
+    const leakedTokens = findLeakedLatinTokens(val, latinAllowlist);
+    if (leakedTokens.length > 0) {
+      failedKeySet.add(key);
+      diagnostics.push({
+        severity: "error",
+        tier: 2,
+        code: "I18N_LATIN_LEAK",
+        locale,
+        chunkId,
+        message: `Key "${key}" contains leaked Latin word(s) in Thai locale: [${leakedTokens.join(", ")}].`,
+      });
+    }
+  }
+}
+
 export function validateLocalePair(
   sourceChunk: LocaleChunk,
   targetChunk: LocaleChunk,
@@ -177,7 +242,7 @@ export function validateLocalePair(
   const profile = options.profile ?? "generic";
   const rule = options.localeRules?.[targetLocale];
   const allowPersonaProseTokens = options.allowPersonaProseTokens ?? false;
-  const latinAllowlist = options.latinAllowlist ?? DEFAULT_THAI_LATIN_ALLOWLIST;
+  const latinAllowlist = buildLatinAllowlist(options.latinAllowlist, rule?.latinAllowlist);
   const checkThaiScript =
     targetLocale === "th" && (profile === "mobile-compact" || rule?.checkScriptRatio === true);
 
@@ -270,45 +335,15 @@ export function validateLocalePair(
     }
 
     if (checkThaiScript) {
-      const { thaiCount, ratio } = computeStrippedThaiRatio(tgtVal);
-      if (isShortLabelKey(key)) {
-        if (thaiCount < 1) {
-          failedKeySet.add(key);
-          diagnostics.push({
-            severity: "error",
-            tier: 2,
-            code: "I18N_THAI_MISSING",
-            locale: targetLocale,
-            chunkId,
-            message: `Short label key "${key}" must contain at least 1 Thai character.`,
-          });
-        }
-      } else if (ratio < 0.5) {
-        failedKeySet.add(key);
-        diagnostics.push({
-          severity: "error",
-          tier: 2,
-          code: "I18N_THAI_RATIO_LOW",
-          locale: targetLocale,
-          chunkId,
-          message: `Prose key "${key}" Thai Unicode ratio ${(ratio * 100).toFixed(1)}% is below 50%.`,
-        });
-      }
-
-      if (key !== "ui.world_title") {
-        const leakedTokens = findLeakedLatinTokens(tgtVal, latinAllowlist);
-        if (leakedTokens.length > 0) {
-          failedKeySet.add(key);
-          diagnostics.push({
-            severity: "error",
-            tier: 2,
-            code: "I18N_LATIN_LEAK",
-            locale: targetLocale,
-            chunkId,
-            message: `Key "${key}" contains leaked Latin word(s) in Thai locale: [${leakedTokens.join(", ")}].`,
-          });
-        }
-      }
+      checkThaiScriptEntry(
+        key,
+        tgtVal,
+        targetLocale,
+        chunkId,
+        latinAllowlist,
+        diagnostics,
+        failedKeySet,
+      );
     }
   }
 
@@ -347,6 +382,13 @@ export function validateAllLocales(
     };
   }
 
+  const checkDefaultThaiScript =
+    defaultLocale === "th" && (profile === "mobile-compact" || baseRule?.checkScriptRatio === true);
+  const defaultLatinAllowlist = buildLatinAllowlist(
+    options.latinAllowlist,
+    baseRule?.latinAllowlist,
+  );
+
   for (const [chunkId, baseChunk] of Object.entries(baseChunks)) {
     const personaCheck = validatePersonaProseTokens(
       baseChunk,
@@ -370,6 +412,17 @@ export function validateAllLocales(
           chunkId,
           message: `Key "${key}" (${len} chars) exceeds ${defaultLocale} budget of ${budget} chars.`,
         });
+      }
+      if (checkDefaultThaiScript) {
+        checkThaiScriptEntry(
+          key,
+          val,
+          defaultLocale,
+          chunkId,
+          defaultLatinAllowlist,
+          diagnostics,
+          failedKeys,
+        );
       }
     }
   }

@@ -108,6 +108,19 @@ export function renderLocaleTranscript(
   }
 
   for (const step of replayed.turns) {
+    if (step.kind === "focus_tick") {
+      const logLine = t(step.logKey, step.stateAfter, "global");
+      lines.push(
+        `### Focus Tick #${step.focusTicks} — Phase ${step.phase} (Tick ${step.tick}) — \`focus:${step.focusId}\`${step.interrupted ? " (interrupted)" : ""}`,
+        "",
+        logLine,
+        "",
+        `_State:_ ${formatStatsLine(step.stateAfter, bundle)}`,
+        "",
+      );
+      continue;
+    }
+
     if (step.kind === "off_storylet") {
       const targetNpcId =
         step.command.kind === "cast_action" || step.command.kind === "gift_item"

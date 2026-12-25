@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import {
   confinePath,
@@ -219,22 +219,50 @@ function computeStaleness(worldDir: string): {
   }
 }
 
+export function getWorldOpKey(worldDir: string): string {
+  const abs = resolve(worldDir);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
 export function discoverWorlds(rootDir: string): DiscoveredWorld[] {
   const absRoot = resolve(rootDir);
   if (!existsSync(absRoot)) return [];
 
   const candidateDirs: string[] = [];
+  const seenRealPaths = new Set<string>();
+  const addCandidate = (dirPath: string) => {
+    try {
+      const real = realpathSync(dirPath);
+      if (seenRealPaths.has(real)) return;
+      if (!statSync(real).isDirectory()) return;
+      if (!existsSync(join(real, "world.json"))) return;
+      seenRealPaths.add(real);
+      candidateDirs.push(real);
+    } catch {
+      // Skip broken symlinks, cycles (ELOOP), or unreadable entries
+    }
+  };
+
   if (existsSync(join(absRoot, "world.json"))) {
-    candidateDirs.push(absRoot);
+    addCandidate(absRoot);
   } else {
     const scanParent = (parent: string) => {
       for (const name of readdirSync(parent).sort()) {
         if (name.startsWith(".") || name === "node_modules") continue;
         const full = join(parent, name);
         try {
-          if (lstatSync(full).isSymbolicLink()) continue;
-          if (!lstatSync(full).isDirectory()) continue;
-          if (existsSync(join(full, "world.json"))) candidateDirs.push(full);
+          const lst = lstatSync(full);
+          if (lst.isSymbolicLink()) {
+            if (!name.endsWith("-local")) continue;
+            addCandidate(full);
+            continue;
+          }
+          if (!lst.isDirectory()) continue;
+          addCandidate(full);
         } catch {
           // Skip unreadable entries
         }
@@ -694,10 +722,11 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // POST /api/projects/:slug/validate
     if (action === "validate" && req.method === "POST") {
-      if (ctx.activeWorldOps.has(world.slug)) {
+      const opKey = getWorldOpKey(world.dir);
+      if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "World operation already in progress." }, 409);
       }
-      ctx.activeWorldOps.add(world.slug);
+      ctx.activeWorldOps.add(opKey);
       try {
         const { loaded, diagnostics } = runValidationSafe(world.dir);
         const env = buildEnvelope("validate", world.dir, diagnostics, {
@@ -713,13 +742,14 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         });
         return jsonResponse(env);
       } finally {
-        ctx.activeWorldOps.delete(world.slug);
+        ctx.activeWorldOps.delete(opKey);
       }
     }
 
     // POST /api/projects/:slug/simulate
     if (action === "simulate" && req.method === "POST") {
-      if (ctx.activeWorldOps.has(world.slug)) {
+      const opKey = getWorldOpKey(world.dir);
+      if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "World operation already in progress." }, 409);
       }
       let runs = 250;
@@ -738,7 +768,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         );
       }
 
-      ctx.activeWorldOps.add(world.slug);
+      ctx.activeWorldOps.add(opKey);
       try {
         const { loaded, staticRes, diagnostics } = runValidationSafe(world.dir);
         if (!loaded || !staticRes || diagnostics.some((d) => d.severity === "error")) {
@@ -782,6 +812,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             avgTurns: mc.avgTurns,
             maxEndingShare: mc.maxEndingShare,
             unreachableNonSecretEndings: mc.unreachableNonSecretEndings,
+            archetypeCoverage: mc.archetypeCoverage,
+            milestoneCoverage: mc.milestoneCoverage,
+            focusVisits: mc.focusVisits,
             bridgeBriefs: mc.bridgeBriefs,
           },
         });
@@ -795,13 +828,14 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         });
         return jsonResponse(env);
       } finally {
-        ctx.activeWorldOps.delete(world.slug);
+        ctx.activeWorldOps.delete(opKey);
       }
     }
 
     // POST /api/projects/:slug/generate-characters
     if (action === "generate-characters" && req.method === "POST") {
-      if (ctx.activeWorldOps.has(world.slug)) {
+      const opKey = getWorldOpKey(world.dir);
+      if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "World operation already in progress." }, 409);
       }
       const payload = (await req.json().catch(() => ({}))) as {
@@ -811,7 +845,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       const rawProfile = payload.profileId?.trim();
       const targetProfile = rawProfile && rawProfile !== "mc" ? rawProfile : undefined;
 
-      ctx.activeWorldOps.add(world.slug);
+      ctx.activeWorldOps.add(opKey);
       try {
         const safePath = confinePath(world.dir, "world.json", "world.json");
         const parsedWorld = WorldSourceConfigSchema.safeParse(
@@ -870,17 +904,18 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       } catch (err) {
         return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       } finally {
-        ctx.activeWorldOps.delete(world.slug);
+        ctx.activeWorldOps.delete(opKey);
       }
     }
 
     // POST /api/projects/:slug/build
     if (action === "build" && req.method === "POST") {
-      if (ctx.activeWorldOps.has(world.slug)) {
+      const opKey = getWorldOpKey(world.dir);
+      if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "Build or export already in progress." }, 409);
       }
       const payload = (await req.json().catch(() => ({}))) as { withWeb?: boolean };
-      ctx.activeWorldOps.add(world.slug);
+      ctx.activeWorldOps.add(opKey);
       ctx.hub.emit({ type: "build_started", slug: world.slug, timestamp: Date.now() });
       try {
         const { loaded, diagnostics } = runValidationSafe(world.dir);
@@ -914,7 +949,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         });
         return jsonResponse(env);
       } finally {
-        ctx.activeWorldOps.delete(world.slug);
+        ctx.activeWorldOps.delete(opKey);
       }
     }
 
@@ -934,7 +969,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // GET /api/projects/:slug/export?target=pack|web
     if (action === "export" && req.method === "GET") {
-      if (ctx.activeWorldOps.has(world.slug)) {
+      const opKey = getWorldOpKey(world.dir);
+      if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "Build or export already in progress." }, 409);
       }
       const target = url.searchParams.get("target") ?? "pack";
@@ -948,7 +984,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (!existsSync(distDir)) {
         return jsonResponse({ error: `${target} build not found. Run build first.` }, 404);
       }
-      ctx.activeWorldOps.add(world.slug);
+      ctx.activeWorldOps.add(opKey);
       try {
         const files: Record<string, Uint8Array> = {};
         collectSafeZipEntries(distDir, distDir, files);
@@ -964,7 +1000,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       } catch (err) {
         return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       } finally {
-        ctx.activeWorldOps.delete(world.slug);
+        ctx.activeWorldOps.delete(opKey);
       }
     }
 

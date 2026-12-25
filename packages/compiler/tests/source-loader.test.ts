@@ -20,7 +20,7 @@ function writeJson(base: string, rel: string, data: unknown): void {
 
 function baseWorldJson(overrides: Record<string, unknown> = {}) {
   return {
-    sourceSchemaVersion: 2,
+    sourceSchemaVersion: 3,
     slug: "test-world",
     title: "Test World",
     defaultLocale: "en",
@@ -212,8 +212,8 @@ describe("source-loader", () => {
 
     const loaded = loadWorldSource(dir, { skipMedia: true });
     expect(loaded.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
-    expect(loaded.bundle.manifest.schemaVersion).toBe(4);
-    expect(loaded.bundle.globalChunk.schemaVersion).toBe(4);
+    expect(loaded.bundle.manifest.schemaVersion).toBe(5);
+    expect(loaded.bundle.globalChunk.schemaVersion).toBe(5);
     expect(loaded.bundle.globalChunk.maxItemActionsPerPhase).toBe(3);
     expect(loaded.bundle.globalChunk.stats.find((s) => s.id === "money")?.max).toBeUndefined();
     expect(loaded.bundle.globalChunk.items?.[0]?.descriptionKey).toBe("item.tea.desc");
@@ -228,5 +228,118 @@ describe("source-loader", () => {
     expect(loaded.bundle.locales.en?.global?.["item.tea.desc"]).toBe("Warms the hands.");
     expect(loaded.bundle.locales.en?.global?.["cast.role.mentor"]).toBe("Mentor");
     expect(loaded.bundle.locales.en?.global?.["cast.action.chat.label"]).toBe("Chat");
+  });
+
+  test("compiles v3->v5 labelRules, stampRules, hints, milestones[], focusLoop, theme, availableCondition, and useCondition with provenance", () => {
+    const dir = makeWorldDir();
+    writeJson(
+      dir,
+      "world.json",
+      baseWorldJson({
+        stats: [
+          {
+            id: "era",
+            label: "Era",
+            initial: 1,
+            min: 1,
+            max: 2,
+            displayMode: "badge",
+            labelRules: [
+              {
+                id: "era_1",
+                condition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 1 },
+                label: "First Era",
+              },
+            ],
+          },
+          {
+            id: "hp",
+            label: "Health",
+            initial: 50,
+            initialRange: [40, 60],
+            min: 0,
+            max: 100,
+          },
+        ],
+        milestones: [
+          {
+            id: "first_step",
+            label: "First Step",
+            era: "era_1",
+            priority: 1,
+            rare: true,
+            hint: "Take the opening step.",
+          },
+        ],
+        endings: [
+          {
+            id: "win",
+            title: "Win",
+            epilogue: "You made it.",
+            hint: "Stay healthy.",
+            priority: 1,
+            category: "rescue",
+            bgTag: "bg_main",
+            condition: { op: "cmp", target: "stat", id: "hp", cmp: "gte", value: 1 },
+          },
+        ],
+        archetypes: [
+          { id: "keeper", title: "Keeper", priority: 1, secret: true, hint: "Secret path" },
+        ],
+        theme: {
+          surface: "#F6F1E7",
+          ink: "#1B1712",
+          accent: "#9E3E16",
+          secondary: "#1B5E63",
+        },
+        resultCard: {
+          stampRules: [
+            {
+              id: "first_era_stamp",
+              condition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 1 },
+              label: "Era I",
+            },
+          ],
+        },
+        focusLoop: {
+          defaultFocusId: "rest",
+          defaultInterruptChance: 0.3,
+          minTicksBetweenInterrupts: 1,
+          maxTicksWithoutInterrupt: 3,
+          modes: [
+            {
+              id: "rest",
+              label: "Rest",
+              effects: [{ op: "stat_delta", stat: "hp", delta: 2 }],
+              logTexts: ["Quiet afternoon.", "Gentle breeze."],
+            },
+          ],
+        },
+      }),
+    );
+    writeJson(dir, "storylets/chunk_1/s1.json", storylet("s1"));
+
+    const loaded = loadWorldSource(dir, { skipMedia: true });
+    expect(loaded.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    const g = loaded.bundle.globalChunk;
+    const loc = loaded.bundle.locales.en?.global ?? {};
+    expect(g.milestones).toHaveLength(1);
+    expect(g.milestones[0]?.hintKey).toBe("m.first_step.hint");
+    expect(g.endings[0]?.hintKey).toBe("ending.win.hint");
+    expect(g.archetypes[0]?.hintKey).toBe("arch.keeper.hint");
+    expect(g.archetypes[0]?.secret).toBe(true);
+    expect(g.resultCard?.stampRules?.[0]?.labelKey).toBe("card.stamp.first_era_stamp");
+    expect(g.focusLoop?.modes[0]?.labelKey).toBe("focus.rest.label");
+    expect(g.focusLoop?.modes[0]?.logTextKeys).toEqual(["focus.rest.log.0", "focus.rest.log.1"]);
+    expect(loc["stat.era.label.era_1"]).toBe("First Era");
+    expect(loc["card.stamp.first_era_stamp"]).toBe("Era I");
+    expect(loc["ending.win.hint"]).toBe("Stay healthy.");
+    expect(loc["arch.keeper.hint"]).toBe("Secret path");
+    expect(loc["m.first_step.hint"]).toBe("Take the opening step.");
+    expect(loc["focus.rest.label"]).toBe("Rest");
+    expect(loc["focus.rest.log.1"]).toBe("Gentle breeze.");
+    expect(loaded.provenance.get("locale:focus.rest.log.1")?.pointer).toBe(
+      "/focusLoop/modes/0/logTexts/1",
+    );
   });
 });

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "worldHash": "mini-island3",
   "ticksPerPhase": 12,
   "maxPhase": 2,
@@ -15,6 +15,14 @@
       "min": -100,
       "max": 100
     }
+  ],
+  "milestones": [
+    { "id": "wreck", "labelKey": "m.wreck", "era": "day1", "priority": 1 },
+    { "id": "shade", "labelKey": "m.shade", "era": "day1", "priority": 2 },
+    { "id": "coconut", "labelKey": "m.coconut", "era": "day1", "priority": 3 },
+    { "id": "map", "labelKey": "m.map", "era": "day1", "priority": 2, "rare": true },
+    { "id": "camp", "labelKey": "m.camp", "era": "day1", "priority": 2 },
+    { "id": "signal", "labelKey": "m.signal", "era": "day2", "priority": 1 }
   ],
   "endings": [
     {
@@ -101,5 +109,10 @@
     }
   ],
   "globalStorylets": [],
-  "palette": ["#0B132B", "#5BC0BE", "#F4A261"]
+  "theme": {
+    "surface": "#0B132B",
+    "ink": "#F8FAFC",
+    "accent": "#F4A261",
+    "secondary": "#5BC0BE"
+  }
 }

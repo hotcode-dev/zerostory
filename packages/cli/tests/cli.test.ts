@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -68,7 +77,7 @@ describe("@zerostory/cli", () => {
       sourceSchemaVersion: number;
     };
     expect(initEnv.ok).toBe(true);
-    expect(initEnv.sourceSchemaVersion).toBe(2);
+    expect(initEnv.sourceSchemaVersion).toBe(3);
 
     const valRes = runCli(["validate", worldDir, "--json"], tmp);
     expect(valRes.exitCode).toBe(0);
@@ -103,7 +112,7 @@ describe("@zerostory/cli", () => {
     writeFileSync(
       join(dir, "world.json"),
       JSON.stringify({
-        sourceSchemaVersion: 2,
+        sourceSchemaVersion: 3,
         slug: "limit-test",
         defaultLocale: "en",
         locales: ["en"],
@@ -231,5 +240,23 @@ describe("@zerostory/cli", () => {
     const batch = runCli(["generate", "sfx", worldDir, "--json"], tmp);
     expect(batch.exitCode).toBe(0);
     expect(existsSync(join(worldDir, "assets/audio/wind_bg.wav"))).toBe(true);
+  });
+
+  test("canonicalizes top-level symlinked worldDir in validate and build", () => {
+    const tmp = makeTemp("zs-sym-cli-");
+    const realWorld = join(tmp, "real-world");
+    const linkedWorld = join(tmp, "demo-local");
+    expect(runCli(["init", realWorld, "--template", "minimal", "--json"], tmp).exitCode).toBe(0);
+    symlinkSync(realWorld, linkedWorld);
+
+    const valRes = runCli(["validate", linkedWorld, "--json"], tmp);
+    expect(valRes.exitCode).toBe(0);
+    const valEnv = JSON.parse(valRes.stdout) as { ok: boolean; worldDir: string };
+    expect(valEnv.ok).toBe(true);
+    expect(valEnv.worldDir).toBe(realpathSync(realWorld));
+
+    const buildRes = runCli(["build", linkedWorld, "--json"], tmp);
+    expect(buildRes.exitCode).toBe(0);
+    expect(existsSync(join(realWorld, "dist/manifest.json"))).toBe(true);
   });
 });

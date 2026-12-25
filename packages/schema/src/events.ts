@@ -4,9 +4,13 @@ export const BotStrategySchema = z.enum(["random", "greedy", "reckless", "cautio
 export type BotStrategy = z.infer<typeof BotStrategySchema>;
 
 export const ReplayTurnSchema = z.object({
-  kind: z.enum(["storylet", "off_storylet"]).optional(),
+  kind: z.enum(["storylet", "off_storylet", "focus_tick"]).optional(),
   turn: z.number().int().min(1),
   phase: z.number().int().min(1),
+  tick: z.number().int().min(0).optional(),
+  focusTicks: z.number().int().nonnegative().optional(),
+  focusId: z.string().min(1).optional(),
+  interrupted: z.boolean().optional(),
   storyletId: z.string().min(1).optional(),
   choiceId: z.string().min(1).optional(),
   commandToken: z.string().min(1).optional(),

@@ -74,7 +74,12 @@ let sseConnected = $state(false);
 
 let newLocale = $state("");
 let newChunkId = $state("");
-let newColor = $state("#3A506B");
+const DEFAULT_THEME_DRAFT = {
+  surface: "#F6F1E7",
+  ink: "#1B1712",
+  accent: "#9E3E16",
+  secondary: "#1B5E63",
+};
 let newNamePoolId = $state("");
 
 type SectionKey =
@@ -569,17 +574,14 @@ function removeArchetype(index: number): void {
   draft.archetypes = draft.archetypes.filter((_, i) => i !== index);
 }
 
-// Palette helpers
-function addColor(): void {
+// Theme helpers
+function toggleTheme(enabled: boolean): void {
   if (!draft) return;
-  const hex = newColor.trim();
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
-  draft.palette = [...(draft.palette ?? []), hex.toUpperCase()];
-}
-
-function removeColor(index: number): void {
-  if (!draft?.palette) return;
-  draft.palette = draft.palette.filter((_, i) => i !== index);
+  if (enabled && !draft.theme) {
+    draft.theme = { ...DEFAULT_THEME_DRAFT };
+  } else if (!enabled) {
+    draft.theme = undefined;
+  }
 }
 
 // Optional section toggles
@@ -1550,13 +1552,13 @@ $effect(() => {
       </div>
     </CollapsibleSection>
 
-    <!-- 6. Palette, Media & Audio -->
-    <CollapsibleSection title="Palette, Media & Audio" bind:open={openSections.media}>
+    <!-- 6. Theme, Media & Audio -->
+    <CollapsibleSection title="Theme, Media & Audio" bind:open={openSections.media}>
       {#snippet summary()}
         {#if draft}
-          {#if draft.palette && draft.palette.length > 0}
-            <span class="mini-swatches" aria-label="{draft.palette.length} palette colors">
-              {#each draft.palette.slice(0, 6) as hex}
+          {#if draft.theme}
+            <span class="mini-swatches" aria-label="4 theme colors">
+              {#each [draft.theme.surface, draft.theme.ink, draft.theme.accent, draft.theme.secondary] as hex}
                 <span class="mini-swatch" style="background: {hex};" title={hex}></span>
               {/each}
             </span>
@@ -1574,46 +1576,45 @@ $effect(() => {
       <div class="split-columns">
         <div class="sub-section form-stack">
           <div class="sub-section-header">
-            <h3>Color Palette</h3>
-            <div class="inline-add">
-              <input class="color-picker" type="color" aria-label="New color" bind:value={newColor} />
-              <button type="button" class="btn btn-sm" onclick={addColor}>
-                <Icon name="plus" size={13} /> Add Color
-              </button>
-            </div>
+            <h3>Color Theme</h3>
+            <label class="toggle-row compact">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.theme)}
+                onchange={(e) => toggleTheme((e.currentTarget as HTMLInputElement).checked)}
+              />
+              <span>Custom theme</span>
+            </label>
           </div>
-          {#if !draft.palette || draft.palette.length === 0}
-            <p class="empty-note">No palette hex colors defined.</p>
+          {#if !draft.theme}
+            <p class="empty-note">Using built-in WCAG-verified default theme.</p>
           {:else}
             <div class="swatch-grid">
-              {#each draft.palette as hex, i}
+              {#each (["surface", "ink", "accent", "secondary"] as const) as token}
                 <div class="swatch-item">
+                  <span class="field-label">{token}</span>
                   <input
                     class="color-picker"
                     type="color"
-                    aria-label="Color picker {i + 1}"
-                    value={hex}
+                    aria-label="Theme {token} color picker"
+                    value={draft.theme[token]}
                     oninput={(e) => {
-                      if (draft?.palette) draft.palette[i] = (e.currentTarget as HTMLInputElement).value.toUpperCase();
+                      if (draft?.theme) {
+                        draft.theme[token] = (e.currentTarget as HTMLInputElement).value.toUpperCase();
+                      }
                     }}
                   />
                   <input
                     class="input input-hex mono"
                     type="text"
-                    aria-label="Hex color {i + 1}"
-                    value={hex}
+                    aria-label="Theme {token} hex"
+                    value={draft.theme[token]}
                     oninput={(e) => {
-                      if (draft?.palette) draft.palette[i] = (e.currentTarget as HTMLInputElement).value;
+                      if (draft?.theme) {
+                        draft.theme[token] = (e.currentTarget as HTMLInputElement).value;
+                      }
                     }}
                   />
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    aria-label="Remove color {hex}"
-                    onclick={() => removeColor(i)}
-                  >
-                    ×
-                  </button>
                 </div>
               {/each}
             </div>

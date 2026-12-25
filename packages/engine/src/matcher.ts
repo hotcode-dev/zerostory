@@ -1,13 +1,15 @@
 import type {
   ArchetypeRule,
+  CastConfig,
   Ending,
   GameState,
   GlobalChunk,
+  MilestoneDefinition,
   NpcRecord,
   Storylet,
   StoryletTargetNpc,
 } from "@zerostory/schema";
-import { findMatchingNpcs } from "./cast-resolver.ts";
+import { findAvailableMatchingNpcs } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { SeededRNG } from "./rng.ts";
 
@@ -52,15 +54,77 @@ export function evaluateArchetype(
   return null;
 }
 
-export function selectTopMilestones(milestones: ReadonlyArray<string>, limit = 3): string[] {
-  const unique: string[] = [];
-  for (let i = milestones.length - 1; i >= 0 && unique.length < limit; i--) {
-    const key = milestones[i];
-    if (key !== undefined && !unique.includes(key)) {
-      unique.push(key);
+export function selectTopMilestones(
+  milestoneIds: ReadonlyArray<string>,
+  limit = 3,
+  catalog?: ReadonlyArray<MilestoneDefinition> | ReadonlyMap<string, MilestoneDefinition>,
+): string[] {
+  if (limit <= 0 || milestoneIds.length === 0) return [];
+
+  const catalogMap = new Map<string, MilestoneDefinition>();
+  if (catalog) {
+    if (catalog instanceof Map) {
+      for (const [id, def] of catalog.entries()) catalogMap.set(id, def);
+    } else if (Array.isArray(catalog)) {
+      for (const def of catalog) catalogMap.set(def.id, def);
     }
   }
-  return unique.reverse();
+
+  // Deduplicate in chronological earned order
+  const earned: Array<{ id: string; index: number; priority: number; era: string }> = [];
+  const seen = new Set<string>();
+  for (const id of milestoneIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const def = catalogMap.get(id);
+    earned.push({
+      id,
+      index: earned.length,
+      priority: def?.priority ?? 0,
+      era: def?.era ?? "_default",
+    });
+  }
+
+  // Group by era and pick lowest priority (tie-break: earliest earned) per era
+  const bucketWinners = new Map<string, (typeof earned)[number]>();
+  for (const item of earned) {
+    const existing = bucketWinners.get(item.era);
+    if (
+      !existing ||
+      item.priority < existing.priority ||
+      (item.priority === existing.priority && item.index < existing.index)
+    ) {
+      bucketWinners.set(item.era, item);
+    }
+  }
+
+  // Sort bucket winners by lowest priority, then earliest earned
+  const orderedWinners = [...bucketWinners.values()].sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return a.index - b.index;
+  });
+
+  const selected = new Map<string, (typeof earned)[number]>();
+  for (const winner of orderedWinners.slice(0, limit)) {
+    selected.set(winner.id, winner);
+  }
+
+  // Backfill remaining slots from unselected earned milestones: lowest priority, then most recent
+  if (selected.size < limit) {
+    const remaining = earned
+      .filter((item) => !selected.has(item.id))
+      .sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        return b.index - a.index;
+      });
+    for (const item of remaining) {
+      if (selected.size >= limit) break;
+      selected.set(item.id, item);
+    }
+  }
+
+  // Return in chronological earned order
+  return [...selected.values()].sort((a, b) => a.index - b.index).map((item) => item.id);
 }
 
 export function hasEligibleAction(storylet: Storylet, state: GameState): boolean {
@@ -91,11 +155,11 @@ function pickCandidateNpc(
   return candidates[rng.nextInt(candidates.length)];
 }
 
-export function selectNextStorylet(
+function collectEligibleStorylets(
   state: GameState,
   storylets: ReadonlyArray<Storylet>,
-  rng: SeededRNG = SeededRNG.fromState(state.rngState),
-): MatchStoryletResult {
+  castConfig?: CastConfig,
+): { eligible: Storylet[]; eligibleNpcsByStorylet: Map<string, NpcRecord[]> } {
   const eligible: Storylet[] = [];
   const eligibleNpcsByStorylet = new Map<string, NpcRecord[]>();
 
@@ -108,8 +172,8 @@ export function selectNextStorylet(
       continue;
     }
     if (storylet.targetNpc) {
-      const candidates = findMatchingNpcs(state, storylet.targetNpc).filter((npc) =>
-        hasEligibleAction(storylet, { ...state, activeNpcId: npc.id }),
+      const candidates = findAvailableMatchingNpcs(state, storylet.targetNpc, castConfig).filter(
+        (npc) => hasEligibleAction(storylet, { ...state, activeNpcId: npc.id }),
       );
       if (candidates.length === 0) {
         continue;
@@ -120,11 +184,10 @@ export function selectNextStorylet(
     }
     eligible.push(storylet);
   }
+  return { eligible, eligibleNpcsByStorylet };
+}
 
-  if (eligible.length === 0) {
-    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
-  }
-
+function splitReadyPool(state: GameState, eligible: ReadonlyArray<Storylet>): Storylet[] {
   const ready: Storylet[] = [];
   const onCooldown: Array<{ storylet: Storylet; lastVisited: number }> = [];
 
@@ -137,37 +200,113 @@ export function selectNextStorylet(
     }
   }
 
-  let pool: Storylet[];
   if (ready.length > 0) {
-    pool = ready;
-  } else {
-    let minTurn = Number.POSITIVE_INFINITY;
-    for (const item of onCooldown) {
-      if (item.lastVisited < minTurn) {
-        minTurn = item.lastVisited;
-      }
+    return ready;
+  }
+  let minTurn = Number.POSITIVE_INFINITY;
+  for (const item of onCooldown) {
+    if (item.lastVisited < minTurn) {
+      minTurn = item.lastVisited;
     }
-    pool = onCooldown.filter((item) => item.lastVisited === minTurn).map((item) => item.storylet);
+  }
+  return onCooldown.filter((item) => item.lastVisited === minTurn).map((item) => item.storylet);
+}
+
+function pickFromBeatCheckpoints(
+  beatCheckpoints: ReadonlyArray<Storylet>,
+  rng: SeededRNG,
+): Storylet | null {
+  let minPriority = Number.POSITIVE_INFINITY;
+  for (const s of beatCheckpoints) {
+    if (s.priority < minPriority) {
+      minPriority = s.priority;
+    }
+  }
+  const topBeats = beatCheckpoints.filter((s) => s.priority === minPriority);
+  if (topBeats.length === 1) {
+    return topBeats[0] ?? null;
+  }
+  return topBeats[rng.nextInt(topBeats.length)] ?? null;
+}
+
+export function selectBeatCheckpointOnly(
+  state: GameState,
+  storylets: ReadonlyArray<Storylet>,
+  rng: SeededRNG = SeededRNG.fromState(state.rngState),
+  castConfig?: CastConfig,
+): MatchStoryletResult {
+  const beatsOnly = storylets.filter((s) => s.isBeatCheckpoint);
+  const { eligible, eligibleNpcsByStorylet } = collectEligibleStorylets(
+    state,
+    beatsOnly,
+    castConfig,
+  );
+  if (eligible.length === 0) {
+    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+  }
+  const pool = splitReadyPool(state, eligible);
+  const picked = pickFromBeatCheckpoints(pool, rng);
+  if (!picked) {
+    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+  }
+  let activeNpcId: string | undefined;
+  if (picked.targetNpc) {
+    const candidates = eligibleNpcsByStorylet.get(picked.id) ?? [];
+    activeNpcId = pickCandidateNpc(candidates, picked.targetNpc, rng)?.id;
+  }
+  return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
+}
+
+export function selectNonBeatStorylet(
+  state: GameState,
+  storylets: ReadonlyArray<Storylet>,
+  rng: SeededRNG = SeededRNG.fromState(state.rngState),
+  castConfig?: CastConfig,
+): MatchStoryletResult {
+  const nonBeats = storylets.filter((s) => !s.isBeatCheckpoint);
+  const { eligible, eligibleNpcsByStorylet } = collectEligibleStorylets(
+    state,
+    nonBeats,
+    castConfig,
+  );
+  if (eligible.length === 0) {
+    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+  }
+  const pool = splitReadyPool(state, eligible);
+  const picked = rng.pickWeighted(pool.map((item) => ({ item, weight: item.weight })));
+  if (!picked) {
+    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+  }
+  let activeNpcId: string | undefined;
+  if (picked.targetNpc) {
+    const candidates = eligibleNpcsByStorylet.get(picked.id) ?? [];
+    activeNpcId = pickCandidateNpc(candidates, picked.targetNpc, rng)?.id;
+  }
+  return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
+}
+
+export function selectNextStorylet(
+  state: GameState,
+  storylets: ReadonlyArray<Storylet>,
+  rng: SeededRNG = SeededRNG.fromState(state.rngState),
+  castConfig?: CastConfig,
+): MatchStoryletResult {
+  const { eligible, eligibleNpcsByStorylet } = collectEligibleStorylets(
+    state,
+    storylets,
+    castConfig,
+  );
+
+  if (eligible.length === 0) {
+    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
   }
 
-  let picked: Storylet | null = null;
+  const pool = splitReadyPool(state, eligible);
   const beatCheckpoints = pool.filter((s) => s.isBeatCheckpoint);
-  if (beatCheckpoints.length > 0) {
-    let minPriority = Number.POSITIVE_INFINITY;
-    for (const s of beatCheckpoints) {
-      if (s.priority < minPriority) {
-        minPriority = s.priority;
-      }
-    }
-    const topBeats = beatCheckpoints.filter((s) => s.priority === minPriority);
-    if (topBeats.length === 1) {
-      picked = topBeats[0] ?? null;
-    } else {
-      picked = topBeats[rng.nextInt(topBeats.length)] ?? null;
-    }
-  } else {
-    picked = rng.pickWeighted(pool.map((item) => ({ item, weight: item.weight })));
-  }
+  const picked =
+    beatCheckpoints.length > 0
+      ? pickFromBeatCheckpoints(beatCheckpoints, rng)
+      : rng.pickWeighted(pool.map((item) => ({ item, weight: item.weight })));
 
   if (!picked) {
     return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };

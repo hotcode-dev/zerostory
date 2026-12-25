@@ -7,12 +7,14 @@ import type {
   GameState,
   GlobalChunk,
   ItemKind,
+  JournalEntry,
   NpcCategory,
   NpcStatus,
   OffStoryletCommand,
   PlayerInput,
   ResolvedCharacterLayer,
   ResolvedPersonaView,
+  StatDisplayMode,
   Storylet,
 } from "@zerostory/schema";
 import {
@@ -28,15 +30,30 @@ import {
   dispatchOffStoryletCommand,
   getPhaseBudgets,
 } from "./command-reducer.ts";
+import {
+  type CompendiumView,
+  createEmptyCompendium,
+  loadCompendium,
+  projectCompendiumView,
+  recordCompletedRun,
+} from "./compendium-store.ts";
+import {
+  type FocusTickRejectReason,
+  advanceFocusTick,
+  reconcileActiveFocus,
+  resolveFocusInterrupt,
+} from "./focus-reducer.ts";
 import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
 import {
   evaluateArchetype,
   evaluateEnding,
   getFallbackEnding,
   hasEligibleAction,
+  selectBeatCheckpointOnly,
   selectNextStorylet,
   selectTopMilestones,
 } from "./matcher.ts";
+import { isNpcAvailable } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { SeededRNG } from "./rng.ts";
 import { DeterministicButtonRouter } from "./router.ts";
@@ -52,8 +69,10 @@ import {
   getSaveKey,
   isValidGameState,
   projectTurnDelta,
+  resolveStatPresentation,
   serializeState,
 } from "./state-store.ts";
+import { type ResolvedThemeTokens, resolveThemeTokens } from "./theme.ts";
 
 export interface StatView {
   id: string;
@@ -61,6 +80,7 @@ export interface StatView {
   value: number;
   min: number;
   max?: number;
+  displayMode: StatDisplayMode;
 }
 
 export interface InventoryItemView {
@@ -141,6 +161,7 @@ export interface StoryletView {
 export interface EndingView {
   id: string;
   category: Ending["category"];
+  categoryLabel: string;
   title: string;
   epilogue: string;
   bgTag: string;
@@ -154,14 +175,47 @@ export interface EndingView {
   sfxAsset?: AudioAssetManifestEntry;
 }
 
+export interface FocusModeView {
+  id: string;
+  label: string;
+  available: boolean;
+  active: boolean;
+  timeCost: number;
+  bgTag?: string;
+  bgUrl?: string;
+  bgAsset?: AssetManifestEntry;
+  audioTag?: string;
+  audioUrl?: string;
+  audioAsset?: AudioAssetManifestEntry;
+  sfxTag?: string;
+  sfxUrl?: string;
+  sfxAsset?: AudioAssetManifestEntry;
+}
+
+export interface JournalEntryView {
+  focusTicks: number;
+  phase: number;
+  tick: number;
+  focusId: string;
+  focusLabel: string;
+  text: string;
+  statDeltas?: Record<string, number>;
+}
+
 export interface ResultCardPayload {
+  seed: number;
+  seedPrefix: string;
   worldTitle: string;
   endingId: string;
   endingCategory: Ending["category"];
+  endingCategoryLabel: string;
   endingTitle: string;
   endingEpilogue: string;
+  archetypeId?: string;
   archetypeTitle: string;
+  milestoneIds: string[];
   topMilestones: string[];
+  stamps: string[];
   stats: StatView[];
   phase: number;
   maxPhase: number;
@@ -169,7 +223,7 @@ export interface ResultCardPayload {
   bgTag: string;
   bgUrl: string;
   bgAsset?: AssetManifestEntry;
-  palette?: string[];
+  theme: ResolvedThemeTokens;
   phaseLabel: string;
   milestonesHeading: string;
   locale: string;
@@ -191,7 +245,7 @@ export interface SessionView {
   maxPhase: number;
   turn: number;
   uiPhaseLabel: string;
-  palette?: string[];
+  theme: ResolvedThemeTokens;
   stats: StatView[];
   axes: StatView[];
   inventoryItems: InventoryItemView[];
@@ -210,11 +264,29 @@ export interface SessionView {
   characterState?: CharacterResolvedState;
   characterLayers?: ResolvedCharacterLayer[];
   persona?: ResolvedPersonaView;
+  focusModes?: FocusModeView[];
+  activeFocusId?: string;
+  journal: JournalEntryView[];
+  idleBgUrl?: string;
+  idleBgAsset?: AssetManifestEntry;
+  idleAudioUrl?: string;
+  idleAudioAsset?: AudioAssetManifestEntry;
+  compendium: CompendiumView;
 }
 
 export interface DispatchOffStoryletResponse {
   ok: boolean;
   reason?: OffStoryletRejectReason;
+  view: SessionView;
+}
+
+export interface TickFocusResponse {
+  ok: boolean;
+  reason?: FocusTickRejectReason;
+  interrupted: boolean;
+  storyletId?: string;
+  journalEntry?: JournalEntry;
+  sfxUrl?: string;
   view: SessionView;
 }
 
@@ -224,6 +296,7 @@ export interface GameSessionOptions {
   seed?: number;
   preferredLocale?: string;
   storage?: StateStorage;
+  now?: number | (() => number);
 }
 
 export interface CreateGameSessionOptions {
@@ -234,6 +307,18 @@ export interface CreateGameSessionOptions {
   preferredLocale?: string;
   savedState?: GameState | string | null;
   storage?: StateStorage;
+  now?: number | (() => number);
+}
+
+export function resolveTheme(globalChunk: GlobalChunk, state: GameState): ResolvedThemeTokens {
+  if (globalChunk.themeRules && globalChunk.themeRules.length > 0) {
+    for (const rule of globalChunk.themeRules) {
+      if (evaluatePredicate(rule.condition, state)) {
+        return resolveThemeTokens(rule.theme);
+      }
+    }
+  }
+  return resolveThemeTokens(globalChunk.theme);
 }
 
 function withActiveStoryletFields(
@@ -261,6 +346,7 @@ export async function createGameSession(
     seed: options.seed,
     preferredLocale: options.preferredLocale,
     storage: options.storage,
+    now: options.now,
   });
   const view = await session.init(options.savedState);
   return { session, view };
@@ -272,6 +358,7 @@ export class GameSession {
   private readonly defaultSeed: number;
   private readonly preferredLocale?: string;
   private readonly storage?: StateStorage;
+  private readonly nowOption?: number | (() => number);
 
   private state: GameState | null = null;
   private hydrationStatus: HydrationStatus = "fresh";
@@ -280,6 +367,10 @@ export class GameSession {
   private currentEnding: Ending | null = null;
   private lastOutcomeTextKey: string | null = null;
   private lastOutcomeNpcId: string | null = null;
+  private journal: JournalEntry[] = [];
+  private recordedTerminalRun = false;
+  private choiceTraceLength = 0;
+  private mutexChain: Promise<void> = Promise.resolve();
 
   constructor(options: GameSessionOptions) {
     this.loader = options.loader;
@@ -287,11 +378,26 @@ export class GameSession {
     this.defaultSeed = options.seed ?? 1;
     this.preferredLocale = options.preferredLocale;
     this.storage = options.storage;
+    this.nowOption = options.now;
+  }
+
+  private withLock<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.mutexChain.then(task, task);
+    this.mutexChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private getNow(): number {
+    if (typeof this.nowOption === "function") return this.nowOption();
+    if (typeof this.nowOption === "number") return this.nowOption;
+    return 0;
   }
 
   private getStorageKey(): string {
-    const manifest = this.loader.getManifest();
-    return getSaveKey(manifest.slug ?? manifest.worldHash);
+    return getSaveKey(this.loader.getManifest().slug);
   }
 
   private persistState(state: GameState): void {
@@ -303,13 +409,50 @@ export class GameSession {
     }
   }
 
-  private canRestoreStorylet(storylet: Storylet, state: GameState): boolean {
+  private pushJournalEntry(entry: JournalEntry, globalChunk: GlobalChunk): void {
+    const cap = globalChunk.focusLoop?.maxJournalEntries ?? 30;
+    this.journal.push(entry);
+    if (this.journal.length > cap) {
+      this.journal.splice(0, this.journal.length - cap);
+    }
+  }
+
+  private recordTerminalRun(state: GameState, ending: Ending, globalChunk: GlobalChunk): void {
+    if (this.recordedTerminalRun) return;
+    this.recordedTerminalRun = true;
+    if (!this.storage) return;
+
+    const archetype = evaluateArchetype(state, globalChunk);
+    const topMilestoneIds = selectTopMilestones(state.milestones, 3, globalChunk.milestones);
+    recordCompletedRun(this.storage, this.loader.getManifest().slug, {
+      seed: state.seed,
+      endedAt: this.getNow(),
+      endingId: ending.id,
+      ...(archetype ? { archetypeId: archetype.id } : {}),
+      earnedMilestoneIds: state.milestones,
+      topMilestoneIds,
+      finalPhase: state.phase,
+      finalTurn: state.turn,
+      finalFocusTicks: state.focusTicks ?? 0,
+      choiceTraceLength: this.choiceTraceLength,
+    });
+  }
+
+  private canRestoreStorylet(
+    storylet: Storylet,
+    state: GameState,
+    globalChunk: GlobalChunk,
+  ): boolean {
     if (storylet.condition !== undefined && !evaluatePredicate(storylet.condition, state)) {
       return false;
     }
     if (storylet.targetNpc) {
       const boundNpc = state.activeNpcId ? state.cast?.[state.activeNpcId] : undefined;
-      if (!boundNpc || !matchesNpcFilter(boundNpc, storylet.targetNpc)) {
+      if (
+        !boundNpc ||
+        !matchesNpcFilter(boundNpc, storylet.targetNpc) ||
+        !isNpcAvailable(boundNpc, state, globalChunk.cast)
+      ) {
         return false;
       }
     }
@@ -317,255 +460,472 @@ export class GameSession {
   }
 
   async init(savedState?: GameState | string | null): Promise<SessionView> {
-    const { manifest, globalChunk } = await this.loader.init(this.preferredLocale);
+    return this.withLock(async () => {
+      const { manifest, globalChunk } = await this.loader.init(this.preferredLocale);
 
-    let effectiveSaved: GameState | string | null | undefined = savedState;
-    if (effectiveSaved === undefined && this.storage) {
-      try {
-        effectiveSaved = this.storage.getItem(this.getStorageKey());
-      } catch {
-        effectiveSaved = null;
+      let effectiveSaved: GameState | string | null | undefined = savedState;
+      if (effectiveSaved === undefined && this.storage) {
+        try {
+          effectiveSaved = this.storage.getItem(this.getStorageKey());
+        } catch {
+          effectiveSaved = null;
+        }
       }
-    }
 
-    let state: GameState;
-    let status: HydrationStatus;
+      let state: GameState;
+      let status: HydrationStatus;
 
-    if (typeof effectiveSaved === "string") {
-      const result = deserializeState(effectiveSaved, globalChunk, manifest, this.defaultSeed);
-      state = result.state;
-      status = result.hydrationStatus;
-    } else if (effectiveSaved !== null && effectiveSaved !== undefined) {
-      if (!isValidGameState(effectiveSaved)) {
-        state = createInitialState(globalChunk, manifest, this.defaultSeed);
-        status = "invalid";
-      } else if (
-        effectiveSaved.schemaVersion !== globalChunk.schemaVersion ||
-        effectiveSaved.worldHash !== globalChunk.worldHash
-      ) {
-        state = createInitialState(globalChunk, manifest, this.defaultSeed);
-        status = "reset_world_changed";
+      if (typeof effectiveSaved === "string") {
+        const result = deserializeState(effectiveSaved, globalChunk, manifest, this.defaultSeed);
+        state = result.state;
+        status = result.hydrationStatus;
+      } else if (effectiveSaved !== null && effectiveSaved !== undefined) {
+        if (!isValidGameState(effectiveSaved)) {
+          state = createInitialState(globalChunk, manifest, this.defaultSeed);
+          status = "invalid";
+        } else if (
+          effectiveSaved.schemaVersion !== globalChunk.schemaVersion ||
+          effectiveSaved.worldHash !== globalChunk.worldHash
+        ) {
+          state = createInitialState(globalChunk, manifest, this.defaultSeed);
+          status = "reset_world_changed";
+        } else {
+          state = {
+            ...effectiveSaved,
+            stats: { ...effectiveSaved.stats },
+            axes: { ...effectiveSaved.axes },
+            inventory: { ...effectiveSaved.inventory },
+            flags: [...effectiveSaved.flags],
+            visitedStorylets: { ...effectiveSaved.visitedStorylets },
+            milestones: [...effectiveSaved.milestones],
+            loadedChunkIds: [...effectiveSaved.loadedChunkIds],
+            ...(effectiveSaved.persona ? { persona: { ...effectiveSaved.persona } } : {}),
+            ...(effectiveSaved.cast ? { cast: cloneCast(effectiveSaved.cast) } : {}),
+            ...(effectiveSaved.phaseActionCounts
+              ? { phaseActionCounts: { ...effectiveSaved.phaseActionCounts } }
+              : {}),
+            ...(effectiveSaved.runActionCounts
+              ? { runActionCounts: { ...effectiveSaved.runActionCounts } }
+              : {}),
+          };
+          status = "restored";
+        }
       } else {
-        state = {
-          ...effectiveSaved,
-          stats: { ...effectiveSaved.stats },
-          axes: { ...effectiveSaved.axes },
-          inventory: { ...effectiveSaved.inventory },
-          flags: [...effectiveSaved.flags],
-          visitedStorylets: { ...effectiveSaved.visitedStorylets },
-          milestones: [...effectiveSaved.milestones],
-          loadedChunkIds: [...effectiveSaved.loadedChunkIds],
-          ...(effectiveSaved.persona ? { persona: { ...effectiveSaved.persona } } : {}),
-          ...(effectiveSaved.cast ? { cast: cloneCast(effectiveSaved.cast) } : {}),
-          ...(effectiveSaved.phaseActionCounts
-            ? { phaseActionCounts: { ...effectiveSaved.phaseActionCounts } }
-            : {}),
-          ...(effectiveSaved.runActionCounts
-            ? { runActionCounts: { ...effectiveSaved.runActionCounts } }
-            : {}),
-        };
-        status = "restored";
+        state = createInitialState(globalChunk, manifest, this.defaultSeed);
+        status = "fresh";
       }
-    } else {
-      state = createInitialState(globalChunk, manifest, this.defaultSeed);
-      status = "fresh";
-    }
 
-    this.hydrationStatus = status;
-    this.turnDelta = null;
+      this.hydrationStatus = status;
+      this.turnDelta = null;
+      this.journal = [];
+      this.recordedTerminalRun = false;
+      this.choiceTraceLength = Math.max(0, state.turn - 1) + (state.focusTicks ?? 0);
 
-    const identityPool = this.loader.getIdentityPool();
-    if (identityPool && !state.persona) {
-      state = {
-        ...state,
-        persona: rollPersonaIndices(state.seed, identityPool, manifest.defaultLocale),
-      };
-    }
+      const identityPool = this.loader.getIdentityPool();
+      if (identityPool && !state.persona) {
+        state = {
+          ...state,
+          persona: rollPersonaIndices(state.seed, identityPool, manifest.defaultLocale),
+        };
+      }
 
-    const hydratedIds = await this.loader.ensureChunksForState(state);
-    state = { ...state, loadedChunkIds: hydratedIds };
-    this.lastOutcomeTextKey = null;
-    this.lastOutcomeNpcId = null;
+      if (globalChunk.focusLoop) {
+        const reconciled = reconcileActiveFocus(state, globalChunk);
+        state = {
+          ...state,
+          focusTicks: state.focusTicks ?? 0,
+          ticksSinceLastStorylet: state.ticksSinceLastStorylet ?? 0,
+          ...(reconciled !== undefined ? { activeFocusId: reconciled } : {}),
+        };
+      }
 
-    const ending = evaluateEnding(state, globalChunk);
-    if (ending) {
-      state = withActiveStoryletFields(state, undefined, undefined);
-      this.state = state;
-      this.currentEnding = ending;
-      this.currentStorylet = null;
-      this.persistState(state);
-      return this.getView();
-    }
+      const hydratedIds = await this.loader.ensureChunksForState(state);
+      state = { ...state, loadedChunkIds: hydratedIds };
+      this.lastOutcomeTextKey = null;
+      this.lastOutcomeNpcId = null;
 
-    const allLoaded = this.loader.getAllLoadedStorylets();
-    if (status === "restored" && state.currentStoryletId) {
-      const restored = allLoaded.find((s) => s.id === state.currentStoryletId);
-      if (restored && this.canRestoreStorylet(restored, state)) {
+      let ending = evaluateEnding(state, globalChunk);
+      if (!ending && state.phase > globalChunk.maxPhase) {
+        ending = getFallbackEnding(globalChunk);
+      }
+      if (ending) {
+        state = withActiveStoryletFields(state, undefined, undefined);
+        this.state = state;
+        this.currentEnding = ending;
+        this.currentStorylet = null;
+        this.recordTerminalRun(state, ending, globalChunk);
+        this.persistState(state);
+        return this.getView();
+      }
+
+      const allLoaded = this.loader.getAllLoadedStorylets(state.loadedChunkIds);
+      if (status === "restored") {
+        if (state.currentStoryletId) {
+          const restored = allLoaded.find((s) => s.id === state.currentStoryletId);
+          if (restored && this.canRestoreStorylet(restored, state, globalChunk)) {
+            state = withActiveStoryletFields(
+              state,
+              restored.id,
+              restored.targetNpc ? state.activeNpcId : undefined,
+            );
+            this.state = state;
+            this.currentStorylet = restored;
+            this.currentEnding = null;
+            this.persistState(state);
+            return this.getView();
+          }
+        } else if (globalChunk.focusLoop) {
+          // Restoring a saved idle-focus run stays in focus-idle without mutating rngState
+          state = withActiveStoryletFields(state, undefined, undefined);
+          this.state = state;
+          this.currentStorylet = null;
+          this.currentEnding = null;
+          this.persistState(state);
+          return this.getView();
+        }
+      }
+
+      if (globalChunk.focusLoop) {
+        if (status === "restored") {
+          // Saved storylet was no longer restorable: fall back cleanly to focus-idle
+          state = withActiveStoryletFields(state, undefined, undefined);
+          this.state = state;
+          this.currentStorylet = null;
+          this.currentEnding = null;
+          this.persistState(state);
+          return this.getView();
+        }
+        // Fresh start in focusLoop world: pop opening beat checkpoint if eligible, else focus-idle
+        const rng = SeededRNG.fromState(state.rngState);
+        const beatMatch = selectBeatCheckpointOnly(state, allLoaded, rng, globalChunk.cast);
         state = withActiveStoryletFields(
-          state,
-          restored.id,
-          restored.targetNpc ? state.activeNpcId : undefined,
+          { ...state, rngState: beatMatch.nextRngState },
+          beatMatch.storylet?.id,
+          beatMatch.activeNpcId,
         );
         this.state = state;
-        this.currentStorylet = restored;
+        this.currentStorylet = beatMatch.storylet;
         this.currentEnding = null;
         this.persistState(state);
         return this.getView();
       }
-    }
 
-    const rng = SeededRNG.fromState(state.rngState);
-    const match = selectNextStorylet(state, allLoaded, rng);
-    state = withActiveStoryletFields(
-      { ...state, rngState: match.nextRngState },
-      match.storylet?.id,
-      match.activeNpcId,
-    );
-    this.state = state;
+      const rng = SeededRNG.fromState(state.rngState);
+      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast);
+      state = withActiveStoryletFields(
+        { ...state, rngState: match.nextRngState },
+        match.storylet?.id,
+        match.activeNpcId,
+      );
+      this.state = state;
 
-    if (match.storylet) {
-      this.currentStorylet = match.storylet;
-      this.currentEnding = null;
-    } else {
-      this.currentStorylet = null;
-      this.currentEnding = getFallbackEnding(globalChunk);
-    }
+      if (match.storylet) {
+        this.currentStorylet = match.storylet;
+        this.currentEnding = null;
+      } else {
+        const fallback = getFallbackEnding(globalChunk);
+        this.currentStorylet = null;
+        this.currentEnding = fallback;
+        this.recordTerminalRun(state, fallback, globalChunk);
+      }
 
-    this.persistState(state);
-    return this.getView();
+      this.persistState(state);
+      return this.getView();
+    });
   }
 
   async reset(seed?: number): Promise<SessionView> {
-    const manifest = this.loader.getManifest();
-    const globalChunk = this.loader.getGlobalChunk();
-    const runSeed = seed ?? this.defaultSeed;
-    const identityPool = this.loader.getIdentityPool();
-    const persona = identityPool
-      ? rollPersonaIndices(runSeed, identityPool, manifest.defaultLocale)
-      : undefined;
-    const fresh = createInitialState(globalChunk, manifest, runSeed, persona, identityPool);
-    const hydratedIds = await this.loader.ensureChunksForState(fresh);
-    let state: GameState = { ...fresh, loadedChunkIds: hydratedIds };
-    this.lastOutcomeTextKey = null;
-    this.lastOutcomeNpcId = null;
-    this.hydrationStatus = "fresh";
-    this.turnDelta = null;
+    return this.withLock(async () => {
+      const manifest = this.loader.getManifest();
+      const globalChunk = this.loader.getGlobalChunk();
+      const runSeed = seed ?? this.defaultSeed;
+      const identityPool = this.loader.getIdentityPool();
+      const persona = identityPool
+        ? rollPersonaIndices(runSeed, identityPool, manifest.defaultLocale)
+        : undefined;
+      const fresh = createInitialState(globalChunk, manifest, runSeed, persona, identityPool);
+      const hydratedIds = await this.loader.ensureChunksForState(fresh);
+      let state: GameState = { ...fresh, loadedChunkIds: hydratedIds };
+      this.lastOutcomeTextKey = null;
+      this.lastOutcomeNpcId = null;
+      this.hydrationStatus = "fresh";
+      this.turnDelta = null;
+      this.journal = [];
+      this.recordedTerminalRun = false;
+      this.choiceTraceLength = 0;
 
-    const rng = SeededRNG.fromState(state.rngState);
-    const match = selectNextStorylet(state, this.loader.getAllLoadedStorylets(), rng);
-    state = withActiveStoryletFields(
-      { ...state, rngState: match.nextRngState },
-      match.storylet?.id,
-      match.activeNpcId,
-    );
-    this.state = state;
+      const allLoaded = this.loader.getAllLoadedStorylets(state.loadedChunkIds);
+      const rng = SeededRNG.fromState(state.rngState);
 
-    if (match.storylet) {
-      this.currentStorylet = match.storylet;
-      this.currentEnding = null;
-    } else {
-      this.currentStorylet = null;
-      this.currentEnding = getFallbackEnding(globalChunk);
-    }
+      if (globalChunk.focusLoop) {
+        const beatMatch = selectBeatCheckpointOnly(state, allLoaded, rng, globalChunk.cast);
+        state = withActiveStoryletFields(
+          { ...state, rngState: beatMatch.nextRngState },
+          beatMatch.storylet?.id,
+          beatMatch.activeNpcId,
+        );
+        this.state = state;
+        this.currentStorylet = beatMatch.storylet;
+        this.currentEnding = null;
+        this.persistState(state);
+        return this.getView();
+      }
 
-    this.persistState(state);
-    return this.getView();
+      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast);
+      state = withActiveStoryletFields(
+        { ...state, rngState: match.nextRngState },
+        match.storylet?.id,
+        match.activeNpcId,
+      );
+      this.state = state;
+
+      if (match.storylet) {
+        this.currentStorylet = match.storylet;
+        this.currentEnding = null;
+      } else {
+        const fallback = getFallbackEnding(globalChunk);
+        this.currentStorylet = null;
+        this.currentEnding = fallback;
+        this.recordTerminalRun(state, fallback, globalChunk);
+      }
+
+      this.persistState(state);
+      return this.getView();
+    });
   }
 
   async choose(input: PlayerInput): Promise<SessionView> {
+    return this.withLock(async () => {
+      if (!this.state) {
+        throw new Error("GameSession has not been initialized");
+      }
+      if (this.currentEnding || !this.currentStorylet) {
+        return this.getView();
+      }
+
+      const globalChunk = this.loader.getGlobalChunk();
+      const routeResult = await this.router.route(this.state, this.currentStorylet, input);
+
+      if (routeResult.kind === "deflect") {
+        this.lastOutcomeTextKey = routeResult.deflectionTextKey;
+        this.lastOutcomeNpcId = null;
+        this.turnDelta = null;
+        return this.getView();
+      }
+
+      this.lastOutcomeNpcId = this.state.activeNpcId ?? null;
+      const { nextState: rawAfterEffects, diffLog } = applyEffects(
+        this.state,
+        routeResult.effects,
+        routeResult.timeCost,
+        globalChunk,
+        this.currentStorylet.id,
+        this.loader.getIdentityPool(),
+        this.loader.getManifest().defaultLocale,
+      );
+      const reconciledFocus = reconcileActiveFocus(rawAfterEffects, globalChunk);
+      const afterEffects: GameState =
+        reconciledFocus !== undefined
+          ? { ...rawAfterEffects, activeFocusId: reconciledFocus }
+          : rawAfterEffects;
+
+      this.lastOutcomeTextKey = routeResult.outcomeTextKey;
+      this.turnDelta = projectTurnDelta(diffLog, globalChunk, afterEffects);
+      this.choiceTraceLength += 1;
+
+      let triggeredEnding = evaluateEnding(afterEffects, globalChunk);
+      if (!triggeredEnding && afterEffects.phase > globalChunk.maxPhase) {
+        triggeredEnding = getFallbackEnding(globalChunk);
+      }
+      if (triggeredEnding) {
+        const terminalState = withActiveStoryletFields(afterEffects, undefined, undefined);
+        this.state = terminalState;
+        this.currentEnding = triggeredEnding;
+        this.currentStorylet = null;
+        this.recordTerminalRun(terminalState, triggeredEnding, globalChunk);
+        this.persistState(terminalState);
+        return this.getView();
+      }
+
+      const hydratedIds = await this.loader.ensureChunksForState(afterEffects);
+      let nextState: GameState = { ...afterEffects, loadedChunkIds: hydratedIds };
+
+      if (globalChunk.focusLoop) {
+        nextState = withActiveStoryletFields(nextState, undefined, undefined);
+        this.state = nextState;
+        this.currentStorylet = null;
+        this.currentEnding = null;
+        this.persistState(nextState);
+        return this.getView();
+      }
+
+      const rng = SeededRNG.fromState(nextState.rngState);
+      const match = selectNextStorylet(
+        nextState,
+        this.loader.getAllLoadedStorylets(nextState.loadedChunkIds),
+        rng,
+        globalChunk.cast,
+      );
+      nextState = withActiveStoryletFields(
+        { ...nextState, rngState: match.nextRngState },
+        match.storylet?.id,
+        match.activeNpcId,
+      );
+      this.state = nextState;
+
+      if (match.storylet) {
+        this.currentStorylet = match.storylet;
+        this.currentEnding = null;
+      } else {
+        const fallback = getFallbackEnding(globalChunk);
+        this.currentStorylet = null;
+        this.currentEnding = fallback;
+        this.recordTerminalRun(nextState, fallback, globalChunk);
+      }
+
+      this.persistState(nextState);
+      return this.getView();
+    });
+  }
+
+  async tickFocus(focusId?: string): Promise<TickFocusResponse> {
+    return this.withLock(async () => {
+      if (!this.state) {
+        throw new Error("GameSession has not been initialized");
+      }
+      const globalChunk = this.loader.getGlobalChunk();
+      const resolvedFocusId =
+        focusId ??
+        reconcileActiveFocus(this.state, globalChunk) ??
+        globalChunk.focusLoop?.defaultFocusId ??
+        "";
+
+      // Stage 1: Pure focus tick & ending check
+      const stage1 = advanceFocusTick(this.state, resolvedFocusId, globalChunk);
+      if (!stage1.ok) {
+        return {
+          ok: false,
+          reason: stage1.reason,
+          interrupted: false,
+          view: this.getView(),
+        };
+      }
+
+      const mode = globalChunk.focusLoop?.modes.find((m) => m.id === resolvedFocusId);
+      const sfxUrl = mode?.sfxTag ? this.loader.getAssetUrl(mode.sfxTag) : undefined;
+
+      if (stage1.triggeredEnding) {
+        const terminalState = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
+        this.state = terminalState;
+        this.currentEnding = stage1.triggeredEnding;
+        this.currentStorylet = null;
+        this.turnDelta = stage1.turnDelta;
+        this.lastOutcomeTextKey = null;
+        this.lastOutcomeNpcId = null;
+        this.choiceTraceLength += 1;
+        this.pushJournalEntry(stage1.journalEntry, globalChunk);
+        this.recordTerminalRun(terminalState, stage1.triggeredEnding, globalChunk);
+        this.persistState(terminalState);
+        return {
+          ok: true,
+          interrupted: false,
+          journalEntry: stage1.journalEntry,
+          ...(sfxUrl ? { sfxUrl } : {}),
+          view: this.getView(),
+        };
+      }
+
+      // Hydration boundary: transactional — if network fails, this.state remains untouched
+      const hydratedIds = await this.loader.ensureChunksForState(stage1.candidateState);
+      const hydratedCandidate: GameState = {
+        ...stage1.candidateState,
+        loadedChunkIds: hydratedIds,
+      };
+      const loadedStorylets = this.loader.getAllLoadedStorylets(hydratedIds);
+
+      // Stage 2: Pure interrupt resolution
+      const stage2 = resolveFocusInterrupt(
+        hydratedCandidate,
+        resolvedFocusId,
+        globalChunk,
+        loadedStorylets,
+        SeededRNG.fromState(hydratedCandidate.rngState),
+      );
+
+      this.state = stage2.state;
+      this.currentStorylet = stage2.storyletId
+        ? (loadedStorylets.find((s) => s.id === stage2.storyletId) ?? null)
+        : null;
+      this.currentEnding = null;
+      this.turnDelta = stage1.turnDelta;
+      this.lastOutcomeTextKey = null;
+      this.lastOutcomeNpcId = null;
+      this.choiceTraceLength += 1;
+      this.pushJournalEntry(stage1.journalEntry, globalChunk);
+      this.persistState(stage2.state);
+
+      return {
+        ok: true,
+        interrupted: stage2.interrupted,
+        ...(stage2.storyletId ? { storyletId: stage2.storyletId } : {}),
+        journalEntry: stage1.journalEntry,
+        ...(!stage2.interrupted && sfxUrl ? { sfxUrl } : {}),
+        view: this.getView(),
+      };
+    });
+  }
+
+  setActiveFocus(focusId: string): SessionView {
     if (!this.state) {
       throw new Error("GameSession has not been initialized");
     }
-    if (this.currentEnding || !this.currentStorylet) {
-      return this.getView();
-    }
-
     const globalChunk = this.loader.getGlobalChunk();
-    const routeResult = await this.router.route(this.state, this.currentStorylet, input);
-
-    if (routeResult.kind === "deflect") {
-      this.lastOutcomeTextKey = routeResult.deflectionTextKey;
-      this.lastOutcomeNpcId = null;
-      this.turnDelta = null;
-      return this.getView();
+    const mode = globalChunk.focusLoop?.modes.find((m) => m.id === focusId);
+    if (mode && (mode.condition === undefined || evaluatePredicate(mode.condition, this.state))) {
+      this.state = { ...this.state, activeFocusId: mode.id };
+      this.persistState(this.state);
     }
-
-    this.lastOutcomeNpcId = this.state.activeNpcId ?? null;
-    const { nextState: afterEffects, diffLog } = applyEffects(
-      this.state,
-      routeResult.effects,
-      routeResult.timeCost,
-      globalChunk,
-      this.currentStorylet.id,
-      this.loader.getIdentityPool(),
-      this.loader.getManifest().defaultLocale,
-    );
-    this.lastOutcomeTextKey = routeResult.outcomeTextKey;
-    this.turnDelta = projectTurnDelta(diffLog);
-
-    const triggeredEnding = evaluateEnding(afterEffects, globalChunk);
-    if (triggeredEnding) {
-      const terminalState = withActiveStoryletFields(afterEffects, undefined, undefined);
-      this.state = terminalState;
-      this.currentEnding = triggeredEnding;
-      this.currentStorylet = null;
-      this.persistState(terminalState);
-      return this.getView();
-    }
-
-    const hydratedIds = await this.loader.ensureChunksForState(afterEffects);
-    let nextState: GameState = { ...afterEffects, loadedChunkIds: hydratedIds };
-
-    const rng = SeededRNG.fromState(nextState.rngState);
-    const match = selectNextStorylet(nextState, this.loader.getAllLoadedStorylets(), rng);
-    nextState = withActiveStoryletFields(
-      { ...nextState, rngState: match.nextRngState },
-      match.storylet?.id,
-      match.activeNpcId,
-    );
-    this.state = nextState;
-
-    if (match.storylet) {
-      this.currentStorylet = match.storylet;
-      this.currentEnding = null;
-    } else {
-      this.currentStorylet = null;
-      this.currentEnding = getFallbackEnding(globalChunk);
-    }
-
-    this.persistState(nextState);
     return this.getView();
   }
 
   async dispatchOffStorylet(command: OffStoryletCommand): Promise<DispatchOffStoryletResponse> {
-    if (!this.state) {
-      throw new Error("GameSession has not been initialized");
-    }
-    const globalChunk = this.loader.getGlobalChunk();
-    const res = dispatchOffStoryletCommand(this.state, command, globalChunk, this.currentStorylet);
-    if (!res.ok) {
-      return { ok: false, reason: res.reason, view: this.getView() };
-    }
+    return this.withLock(async () => {
+      if (!this.state) {
+        throw new Error("GameSession has not been initialized");
+      }
+      const globalChunk = this.loader.getGlobalChunk();
+      const res = dispatchOffStoryletCommand(
+        this.state,
+        command,
+        globalChunk,
+        this.currentStorylet,
+      );
+      if (!res.ok) {
+        return { ok: false, reason: res.reason, view: this.getView() };
+      }
 
-    this.turnDelta = res.turnDelta;
-    this.lastOutcomeTextKey = res.outcomeTextKey ?? null;
-    this.lastOutcomeNpcId =
-      command.kind === "cast_action" || command.kind === "gift_item" ? command.npcId : null;
+      this.turnDelta = res.turnDelta;
+      this.lastOutcomeTextKey = res.outcomeTextKey ?? null;
+      this.lastOutcomeNpcId =
+        command.kind === "cast_action" || command.kind === "gift_item" ? command.npcId : null;
+      this.choiceTraceLength += 1;
 
-    if (res.triggeredEnding) {
-      const terminalState = withActiveStoryletFields(res.nextState, undefined, undefined);
-      this.state = terminalState;
-      this.currentEnding = res.triggeredEnding;
-      this.currentStorylet = null;
-      this.persistState(terminalState);
+      if (res.triggeredEnding) {
+        const terminalState = withActiveStoryletFields(res.nextState, undefined, undefined);
+        this.state = terminalState;
+        this.currentEnding = res.triggeredEnding;
+        this.currentStorylet = null;
+        this.recordTerminalRun(terminalState, res.triggeredEnding, globalChunk);
+        this.persistState(terminalState);
+        return { ok: true, view: this.getView() };
+      }
+
+      const hydratedIds = await this.loader.ensureChunksForState(res.nextState);
+      const nextState: GameState = { ...res.nextState, loadedChunkIds: hydratedIds };
+      this.state = nextState;
+      this.persistState(nextState);
       return { ok: true, view: this.getView() };
-    }
-
-    const hydratedIds = await this.loader.ensureChunksForState(res.nextState);
-    const nextState: GameState = { ...res.nextState, loadedChunkIds: hydratedIds };
-    this.state = nextState;
-    this.persistState(nextState);
-    return { ok: true, view: this.getView() };
+    });
   }
 
   async switchLocale(lang: string): Promise<SessionView> {
@@ -619,6 +979,42 @@ export class GameSession {
     });
   }
 
+  private translateEndingCategory(category: Ending["category"], state: GameState): string {
+    const key = `ui.ending.${category}`;
+    const translated = this.loader.tryTranslate(key, state);
+    return translated ?? category.toUpperCase();
+  }
+
+  private translateMilestoneId(
+    id: string,
+    globalChunk: GlobalChunk,
+    state: GameState,
+    persona?: ResolvedPersonaView,
+  ): string {
+    const def = globalChunk.milestones.find((m) => m.id === id);
+    if (def) {
+      return this.loader.translate(def.labelKey, state, persona);
+    }
+    return this.loader.tryTranslate(`m.${id}`, state, persona) ?? id;
+  }
+
+  private resolveResultCardStamps(
+    state: GameState,
+    globalChunk: GlobalChunk,
+    persona?: ResolvedPersonaView,
+  ): string[] {
+    const rules = globalChunk.resultCard?.stampRules;
+    if (!rules || rules.length === 0) return [];
+    const stamps: string[] = [];
+    for (const rule of rules) {
+      if (evaluatePredicate(rule.condition, state)) {
+        stamps.push(this.loader.translate(rule.labelKey, state, persona));
+        if (stamps.length >= 2) break;
+      }
+    }
+    return stamps;
+  }
+
   getResultCardPayload(): ResultCardPayload | null {
     const state = this.state;
     const ending = this.currentEnding;
@@ -627,8 +1023,9 @@ export class GameSession {
     }
     const globalChunk = this.loader.getGlobalChunk();
     const archetype = evaluateArchetype(state, globalChunk);
-    const topMilestoneKeys = selectTopMilestones(state.milestones, 3);
-    const stats = this.buildStatViews(state);
+    const milestoneIds = selectTopMilestones(state.milestones, 3, globalChunk.milestones);
+    const allStats = this.buildStatViews(state);
+    const cardStats = allStats.filter((s) => s.displayMode === "bar" || s.displayMode === "value");
     const locale = this.loader.getLocale();
     const charPack = this.loader.getCharacterPack();
     const characterState = globalChunk.character
@@ -639,25 +1036,34 @@ export class GameSession {
         ? resolveCharacterRig(state, globalChunk.character, charPack, ending.category)
         : undefined;
     const persona = this.resolvePersona(state, locale);
+    const theme = resolveTheme(globalChunk, state);
 
     return {
+      seed: state.seed,
+      seedPrefix: this.loader.tryTranslate("ui.card.seedPrefix", state) ?? "#",
       worldTitle: this.loader.translate("ui.world_title", state, persona),
       endingId: ending.id,
       endingCategory: ending.category,
+      endingCategoryLabel: this.translateEndingCategory(ending.category, state),
       endingTitle: this.loader.translate(ending.titleKey, state, persona),
       endingEpilogue: this.loader.translate(ending.epilogueKey, state, persona),
+      ...(archetype ? { archetypeId: archetype.id } : {}),
       archetypeTitle: archetype
         ? this.loader.translate(archetype.titleKey, state, persona)
         : this.loader.translate("ui.default_archetype", state, persona),
-      topMilestones: topMilestoneKeys.map((key) => this.loader.translate(key, state, persona)),
-      stats,
+      milestoneIds,
+      topMilestones: milestoneIds.map((id) =>
+        this.translateMilestoneId(id, globalChunk, state, persona),
+      ),
+      stamps: this.resolveResultCardStamps(state, globalChunk, persona),
+      stats: cardStats,
       phase: state.phase,
       maxPhase: globalChunk.maxPhase,
       turn: state.turn,
       bgTag: ending.bgTag,
       bgUrl: this.loader.getAssetUrl(ending.bgTag),
       bgAsset: this.loader.getAssetEntry(ending.bgTag),
-      palette: globalChunk.palette,
+      theme,
       phaseLabel: this.formatPhaseLabel(state, globalChunk),
       milestonesHeading: this.getMilestonesHeading(state),
       locale,
@@ -679,13 +1085,20 @@ export class GameSession {
 
   private buildStatViews(state: GameState): StatView[] {
     const globalChunk = this.loader.getGlobalChunk();
-    return globalChunk.stats.map((def) => ({
-      id: def.id,
-      label: this.loader.translate(def.labelKey, state),
-      value: state.stats[def.id] ?? def.initial,
-      min: def.min,
-      ...(def.max !== undefined ? { max: def.max } : {}),
-    }));
+    const views: StatView[] = [];
+    for (const def of globalChunk.stats) {
+      const { labelKey, displayMode } = resolveStatPresentation(def, state);
+      if (displayMode === "hidden") continue;
+      views.push({
+        id: def.id,
+        label: this.loader.translate(labelKey, state),
+        value: state.stats[def.id] ?? def.initial,
+        min: def.min,
+        ...(def.max !== undefined ? { max: def.max } : {}),
+        displayMode,
+      });
+    }
+    return views;
   }
 
   private buildAxisViews(state: GameState): StatView[] {
@@ -696,6 +1109,7 @@ export class GameSession {
       value: state.axes[def.id] ?? def.initial,
       min: def.min,
       max: def.max,
+      displayMode: "bar",
     }));
   }
 
@@ -744,7 +1158,10 @@ export class GameSession {
   private buildShopViews(state: GameState, globalChunk: GlobalChunk): ShopItemView[] {
     if (!globalChunk.items) return [];
     const statLabels = new Map(
-      globalChunk.stats.map((s) => [s.id, this.loader.translate(s.labelKey, state)]),
+      globalChunk.stats.map((s) => {
+        const { labelKey } = resolveStatPresentation(s, state);
+        return [s.id, this.loader.translate(labelKey, state)];
+      }),
     );
     const result: ShopItemView[] = [];
     for (const item of globalChunk.items) {
@@ -777,7 +1194,9 @@ export class GameSession {
   private buildCastViews(state: GameState, globalChunk: GlobalChunk): NpcView[] | undefined {
     const castConfig = globalChunk.cast;
     if (!castConfig) return undefined;
-    const npcs = Object.values(state.cast ?? {}).sort((a, b) => a.id.localeCompare(b.id));
+    const npcs = Object.values(state.cast ?? {})
+      .filter((npc) => isNpcAvailable(npc, state, castConfig))
+      .sort((a, b) => a.id.localeCompare(b.id));
     const ownedGiftIds = (globalChunk.items ?? [])
       .filter((item) => item.kind === "gift" && (state.inventory[item.id] ?? 0) >= 1)
       .map((item) => item.id);
@@ -868,6 +1287,96 @@ export class GameSession {
     });
   }
 
+  private buildFocusModeViews(
+    state: GameState,
+    globalChunk: GlobalChunk,
+  ): {
+    focusModes?: FocusModeView[];
+    activeFocusId?: string;
+    idleBgUrl?: string;
+    idleBgAsset?: AssetManifestEntry;
+    idleAudioUrl?: string;
+    idleAudioAsset?: AudioAssetManifestEntry;
+  } {
+    const focusLoop = globalChunk.focusLoop;
+    if (!focusLoop) return {};
+
+    const activeFocusId = reconcileActiveFocus(state, globalChunk);
+    const focusModes: FocusModeView[] = focusLoop.modes.map((mode) => {
+      const available = mode.condition === undefined || evaluatePredicate(mode.condition, state);
+      return {
+        id: mode.id,
+        label: this.loader.translate(mode.labelKey, state),
+        available,
+        active: mode.id === activeFocusId,
+        timeCost: mode.timeCost,
+        ...(mode.bgTag
+          ? {
+              bgTag: mode.bgTag,
+              bgUrl: this.loader.getAssetUrl(mode.bgTag),
+              bgAsset: this.loader.getAssetEntry(mode.bgTag),
+            }
+          : {}),
+        ...(mode.audioTag
+          ? {
+              audioTag: mode.audioTag,
+              audioUrl: this.loader.getAssetUrl(mode.audioTag),
+              audioAsset: this.loader.getAudioAsset(mode.audioTag),
+            }
+          : {}),
+        ...(mode.sfxTag
+          ? {
+              sfxTag: mode.sfxTag,
+              sfxUrl: this.loader.getAssetUrl(mode.sfxTag),
+              sfxAsset: this.loader.getAudioAsset(mode.sfxTag),
+            }
+          : {}),
+      };
+    });
+
+    const activeMode = focusLoop.modes.find((m) => m.id === activeFocusId);
+    const idleBgTag = activeMode?.bgTag ?? focusLoop.bgTag;
+    const idleAudioTag = activeMode?.audioTag ?? focusLoop.audioTag;
+
+    return {
+      focusModes,
+      ...(activeFocusId ? { activeFocusId } : {}),
+      ...(idleBgTag
+        ? {
+            idleBgUrl: this.loader.getAssetUrl(idleBgTag),
+            idleBgAsset: this.loader.getAssetEntry(idleBgTag),
+          }
+        : {}),
+      ...(idleAudioTag
+        ? {
+            idleAudioUrl: this.loader.getAssetUrl(idleAudioTag),
+            idleAudioAsset: this.loader.getAudioAsset(idleAudioTag),
+          }
+        : {}),
+    };
+  }
+
+  private buildJournalViews(
+    state: GameState,
+    globalChunk: GlobalChunk,
+    persona?: ResolvedPersonaView,
+  ): JournalEntryView[] {
+    if (this.journal.length === 0) return [];
+    const modeMap = new Map((globalChunk.focusLoop?.modes ?? []).map((m) => [m.id, m]));
+    return this.journal.map((entry) => {
+      const mode = modeMap.get(entry.focusId);
+      return {
+        focusTicks: entry.focusTicks,
+        phase: entry.phase,
+        tick: entry.tick,
+        focusId: entry.focusId,
+        focusLabel: mode ? this.loader.translate(mode.labelKey, state, persona) : entry.focusId,
+        text: this.loader.translate(entry.logKey, state, persona),
+        ...(entry.statDeltas ? { statDeltas: { ...entry.statDeltas } } : {}),
+      };
+    });
+  }
+
   getView(): SessionView {
     if (!this.state) {
       throw new Error("GameSession has not been initialized");
@@ -887,7 +1396,17 @@ export class GameSession {
     const shopItems = this.buildShopViews(state, globalChunk);
     const cast = this.buildCastViews(state, globalChunk);
     const budgets = getPhaseBudgets(state, globalChunk);
-    const milestones = state.milestones.map((key) => this.loader.tryTranslate(key, state) ?? key);
+    const milestones = state.milestones.map((id) =>
+      this.translateMilestoneId(id, globalChunk, state, persona),
+    );
+    const theme = resolveTheme(globalChunk, state);
+    const focusInfo = this.buildFocusModeViews(state, globalChunk);
+    const journal = this.buildJournalViews(state, globalChunk, persona);
+
+    const compendiumState = this.storage
+      ? loadCompendium(this.storage, manifest.slug)
+      : createEmptyCompendium();
+    const compendium = projectCompendiumView(compendiumState, globalChunk, this.loader);
 
     const hasAudioAssets = Object.values(manifest.assets).some((a) => a.kind === "audio");
 
@@ -940,6 +1459,7 @@ export class GameSession {
       endingView = {
         id: this.currentEnding.id,
         category: this.currentEnding.category,
+        categoryLabel: this.translateEndingCategory(this.currentEnding.category, state),
         title: this.loader.translate(this.currentEnding.titleKey, state, persona),
         epilogue: this.loader.translate(this.currentEnding.epilogueKey, state, persona),
         bgTag: this.currentEnding.bgTag,
@@ -987,7 +1507,7 @@ export class GameSession {
       maxPhase: globalChunk.maxPhase,
       turn: state.turn,
       uiPhaseLabel: this.formatPhaseLabel(state, globalChunk),
-      palette: globalChunk.palette,
+      theme,
       stats,
       axes,
       inventoryItems,
@@ -1011,6 +1531,14 @@ export class GameSession {
       characterState,
       characterLayers,
       persona,
+      ...(focusInfo.focusModes ? { focusModes: focusInfo.focusModes } : {}),
+      ...(focusInfo.activeFocusId ? { activeFocusId: focusInfo.activeFocusId } : {}),
+      journal,
+      ...(focusInfo.idleBgUrl ? { idleBgUrl: focusInfo.idleBgUrl } : {}),
+      ...(focusInfo.idleBgAsset ? { idleBgAsset: focusInfo.idleBgAsset } : {}),
+      ...(focusInfo.idleAudioUrl ? { idleAudioUrl: focusInfo.idleAudioUrl } : {}),
+      ...(focusInfo.idleAudioAsset ? { idleAudioAsset: focusInfo.idleAudioAsset } : {}),
+      compendium,
     };
   }
 }

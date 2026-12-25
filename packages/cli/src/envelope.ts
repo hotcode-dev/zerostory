@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { LegacyWorldError, OptionalDependencyError } from "@zerostory/compiler";
 import {
@@ -196,7 +196,15 @@ export function emitUsageOrRuntimeError(
 }
 
 export function resolveWorldDir(positional: string | undefined): string {
-  return resolve(positional ?? process.cwd());
+  const abs = resolve(positional ?? process.cwd());
+  if (existsSync(abs)) {
+    try {
+      return realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  }
+  return abs;
 }
 
 export function checkWorldPathExists(worldDir: string): string {

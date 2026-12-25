@@ -1,12 +1,18 @@
 import {
   SeededRNG,
+  advanceFocusTick,
   applyEffects,
   createInitialState,
   dispatchOffStoryletCommand,
+  evaluateArchetype,
   evaluateEnding,
   evaluatePredicate,
   getFallbackEnding,
+  isNpcAvailable,
+  reconcileActiveFocus,
+  resolveFocusInterrupt,
   rollPersonaIndices,
+  selectBeatCheckpointOnly,
   selectNextStorylet,
 } from "@zerostory/engine";
 import type {
@@ -14,6 +20,7 @@ import type {
   BotStrategy,
   BridgeBrief,
   Ending,
+  FocusMode,
   GameState,
   GlobalChunk,
   HarnessDiagnostic,
@@ -46,6 +53,8 @@ export interface MonteCarloOptions {
   runsPerStrategy?: number;
   totalRuns?: number;
   maxTurns?: number;
+  maxStoryletTurns?: number;
+  maxFocusTicks?: number;
   baseSeed?: number;
   winRateBand?: { min: number; max: number };
   maxEndingShare?: number;
@@ -62,6 +71,12 @@ export interface EndingCoverage {
   sampleTrace?: ReplayTrace;
 }
 
+export interface CollectibleCoverage {
+  hits: number;
+  share: number;
+  secret: boolean;
+}
+
 export interface MonteCarloReport {
   totalRuns: number;
   runsPerStrategy: number;
@@ -71,6 +86,9 @@ export interface MonteCarloReport {
   avgTurns: number;
   maxEndingShare: number;
   endingCoverage: Record<string, EndingCoverage>;
+  archetypeCoverage: Record<string, CollectibleCoverage>;
+  milestoneCoverage: Record<string, CollectibleCoverage>;
+  focusVisits: Record<string, number>;
   storyletVisits: Record<string, number>;
   chunkVisits: Record<string, number>;
   repetitionRate: number;
@@ -105,7 +123,38 @@ function collectLoadedStorylets(
   return all;
 }
 
-function bindSelectedStorylet(
+function withActiveStorylet(
+  state: GameState,
+  storyletId?: string,
+  activeNpcId?: string,
+): GameState {
+  const { currentStoryletId: _prevStorylet, activeNpcId: _prevNpc, ...rest } = state;
+  return {
+    ...rest,
+    ...(storyletId !== undefined ? { currentStoryletId: storyletId } : {}),
+    ...(activeNpcId !== undefined ? { activeNpcId } : {}),
+  };
+}
+
+function bindInitialStorylet(
+  state: GameState,
+  globalChunk: GlobalChunk,
+  chunks: Record<string, StoryletChunk>,
+): { state: GameState; storylet: Storylet | null } {
+  const engineRng = SeededRNG.fromState(state.rngState);
+  const loaded = collectLoadedStorylets(globalChunk, chunks, state.loadedChunkIds);
+  const match = globalChunk.focusLoop
+    ? selectBeatCheckpointOnly(state, loaded, engineRng, globalChunk.cast)
+    : selectNextStorylet(state, loaded, engineRng, globalChunk.cast);
+  const nextState = withActiveStorylet(
+    { ...state, rngState: match.nextRngState },
+    match.storylet?.id,
+    match.activeNpcId,
+  );
+  return { state: nextState, storylet: match.storylet };
+}
+
+function bindNextStoryletClassic(
   state: GameState,
   globalChunk: GlobalChunk,
   chunks: Record<string, StoryletChunk>,
@@ -115,15 +164,29 @@ function bindSelectedStorylet(
     state,
     collectLoadedStorylets(globalChunk, chunks, state.loadedChunkIds),
     engineRng,
+    globalChunk.cast,
   );
-  const { currentStoryletId: _prevStorylet, activeNpcId: _prevNpc, ...rest } = state;
-  const nextState: GameState = {
-    ...rest,
-    rngState: match.nextRngState,
-    ...(match.storylet ? { currentStoryletId: match.storylet.id } : {}),
-    ...(match.activeNpcId !== undefined ? { activeNpcId: match.activeNpcId } : {}),
-  };
+  const nextState = withActiveStorylet(
+    { ...state, rngState: match.nextRngState },
+    match.storylet?.id,
+    match.activeNpcId,
+  );
   return { state: nextState, storylet: match.storylet };
+}
+
+function evaluateEndingOrMaxPhase(state: GameState, globalChunk: GlobalChunk): Ending | null {
+  const ending = evaluateEnding(state, globalChunk);
+  if (ending) return ending;
+  if (state.phase > globalChunk.maxPhase) {
+    return getFallbackEnding(globalChunk);
+  }
+  return null;
+}
+
+export function parseFocusToken(token: string): string | null {
+  if (!token.startsWith("focus:")) return null;
+  const id = token.slice("focus:".length);
+  return id.length > 0 ? id : null;
 }
 
 export function parseOffStoryletToken(token: string): OffStoryletCommand | null {
@@ -163,13 +226,14 @@ function enumerateValidOffStoryletCommands(
   globalChunk: GlobalChunk,
   currentStorylet: Storylet | null,
 ): OffStoryletCommand[] {
-  if (!currentStorylet) return [];
+  if (!currentStorylet && !globalChunk.focusLoop) return [];
   const candidates: OffStoryletCommand[] = [];
 
   if (globalChunk.cast && state.cast) {
     const npcs = Object.values(state.cast).sort((a, b) => a.id.localeCompare(b.id));
     for (const npc of npcs) {
       if (npc.status !== "alive") continue;
+      if (!isNpcAvailable(npc, state, globalChunk.cast)) continue;
       for (const action of globalChunk.cast.actions) {
         if (!action.categories.includes(npc.category)) continue;
         candidates.push({ kind: "cast_action", npcId: npc.id, actionId: action.id });
@@ -184,6 +248,7 @@ function enumerateValidOffStoryletCommands(
 
   for (const item of globalChunk.items ?? []) {
     if (item.kind === "consumable" && (state.inventory[item.id] ?? 0) >= 1) {
+      if (item.useCondition && !evaluatePredicate(item.useCondition, state)) continue;
       candidates.push({ kind: "use_item", itemId: item.id });
     }
     if (item.price) {
@@ -270,18 +335,31 @@ function pickOffStoryletCommand(
   return tied[botRng.nextInt(tied.length)] ?? null;
 }
 
-function scorePositiveStatDelta(action: Action): number {
+function getEffectiveStatDelta(effect: Action["effects"][number], state: GameState): number | null {
+  if (effect.op === "stat_delta") return effect.delta;
+  if (effect.op === "stat_set") {
+    const current = state.stats[effect.stat] ?? 0;
+    return effect.value - current;
+  }
+  return null;
+}
+
+function scorePositiveStatDelta(action: Action, state: GameState): number {
   let sum = 0;
   for (const effect of action.effects) {
-    if (effect.op === "stat_delta" && effect.delta > 0) sum += effect.delta;
+    const delta = getEffectiveStatDelta(effect, state);
+    if (delta !== null && delta > 0) sum += delta;
+    else if (effect.op === "axis_delta" && effect.delta > 0) sum += effect.delta * 0.5;
   }
   return sum;
 }
 
-function scoreNegativeStatMagnitude(action: Action): number {
+function scoreNegativeStatMagnitude(action: Action, state: GameState): number {
   let mag = 0;
   for (const effect of action.effects) {
-    if (effect.op === "stat_delta" && effect.delta < 0) mag += Math.abs(effect.delta);
+    const delta = getEffectiveStatDelta(effect, state);
+    if (delta !== null && delta < 0) mag += Math.abs(delta);
+    else if (effect.op === "axis_delta") mag += Math.abs(effect.delta) * 0.25;
   }
   return mag;
 }
@@ -291,8 +369,10 @@ function scoreExplorerNovelty(action: Action, state: GameState): number {
   for (const effect of action.effects) {
     if (effect.op === "set_flag" && !state.flags.includes(effect.flag)) score += 10;
     else if (effect.op === "add_item" && (state.inventory[effect.item] ?? 0) === 0) score += 10;
-    else if (effect.op === "add_milestone" && !state.milestones.includes(effect.milestoneKey))
+    else if (effect.op === "add_milestone" && !state.milestones.includes(effect.milestoneId))
       score += 4;
+    else if (effect.op === "stat_set" && state.stats[effect.stat] !== effect.value) score += 6;
+    else if (effect.op === "axis_delta" && Math.abs(effect.delta) > 0) score += 2;
   }
   return score;
 }
@@ -312,13 +392,13 @@ function pickActionForStrategy(
     let score = 0;
     switch (strategy) {
       case "greedy":
-        score = scorePositiveStatDelta(action);
+        score = scorePositiveStatDelta(action, state);
         break;
       case "reckless":
-        score = scoreNegativeStatMagnitude(action);
+        score = scoreNegativeStatMagnitude(action, state);
         break;
       case "cautious":
-        score = -scoreNegativeStatMagnitude(action);
+        score = -scoreNegativeStatMagnitude(action, state);
         break;
       case "explorer":
         score = scoreExplorerNovelty(action, state);
@@ -332,6 +412,73 @@ function pickActionForStrategy(
     }
   }
   return tied[rng.nextInt(tied.length)] as Action;
+}
+
+function isHealthCritical(state: GameState, globalChunk: GlobalChunk): boolean {
+  for (const stat of globalChunk.stats) {
+    if (stat.max === undefined) continue;
+    if (stat.displayMode === "badge" || stat.displayMode === "hidden") continue;
+    const span = stat.max - stat.min;
+    if (span <= 0) continue;
+    const val = state.stats[stat.id] ?? stat.initial;
+    if ((val - stat.min) / span <= 0.25) return true;
+  }
+  return false;
+}
+
+function pickFocusModeForStrategy(
+  strategy: BotStrategy,
+  state: GameState,
+  globalChunk: GlobalChunk,
+  botRng: SeededRNG,
+  focusVisitsInRun: ReadonlyMap<string, number>,
+): FocusMode | null {
+  const focusLoop = globalChunk.focusLoop;
+  if (!focusLoop) return null;
+
+  const eligible = focusLoop.modes.filter(
+    (m) => m.condition === undefined || evaluatePredicate(m.condition, state),
+  );
+  if (eligible.length === 0) return null;
+  if (eligible.length === 1 || strategy === "random") {
+    return eligible[botRng.nextInt(eligible.length)] ?? null;
+  }
+
+  let bestScore = Number.NEGATIVE_INFINITY;
+  let tied: FocusMode[] = [];
+  for (const mode of eligible) {
+    let score = 0;
+    if (strategy === "explorer") {
+      score = -(focusVisitsInRun.get(mode.id) ?? 0);
+    } else if (strategy === "greedy") {
+      for (const e of mode.effects) {
+        if (e.op === "stat_delta" && e.delta > 0) score += e.delta;
+        else if (e.op === "axis_delta" && e.delta > 0) score += e.delta * 0.5;
+      }
+    } else if (strategy === "reckless") {
+      for (const e of mode.effects) {
+        if (e.op === "stat_delta") score += Math.abs(e.delta);
+        else if (e.op === "axis_delta") score += Math.abs(e.delta);
+      }
+      score += (mode.interruptChance ?? focusLoop.defaultInterruptChance) * 10;
+    } else if (strategy === "cautious") {
+      for (const e of mode.effects) {
+        if (e.op === "stat_delta") {
+          const statDef = globalChunk.stats.find((s) => s.id === e.stat);
+          const isBounded = statDef?.max !== undefined && statDef.displayMode !== "badge";
+          if (e.delta > 0) score += isBounded ? e.delta * 2 : e.delta;
+          else score += e.delta * 2;
+        }
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      tied = [mode];
+    } else if (score === bestScore) {
+      tied.push(mode);
+    }
+  }
+  return tied[botRng.nextInt(tied.length)] ?? eligible[0] ?? null;
 }
 
 function extractMissingPredicates(
@@ -374,6 +521,18 @@ export type ReplayedTurn =
       outcomeTextKey?: string;
       stateBefore: GameState;
       stateAfter: GameState;
+    }
+  | {
+      kind: "focus_tick";
+      turn: number;
+      phase: number;
+      tick: number;
+      focusTicks: number;
+      focusId: string;
+      logKey: string;
+      interrupted: boolean;
+      stateBefore: GameState;
+      stateAfter: GameState;
     };
 
 export interface ReplayedTraceResult {
@@ -401,10 +560,10 @@ export function replayChoiceTrace(
   }
 
   let state: GameState = { ...initialState, loadedChunkIds: hydrateChunks(manifest, initialState) };
-  let ending = evaluateEnding(state, globalChunk);
+  let ending = evaluateEndingOrMaxPhase(state, globalChunk);
   let currentStorylet: Storylet | null = null;
   if (!ending) {
-    const selected = bindSelectedStorylet(state, globalChunk, chunks);
+    const selected = bindInitialStorylet(state, globalChunk, chunks);
     state = selected.state;
     currentStorylet = selected.storylet;
   }
@@ -413,6 +572,59 @@ export function replayChoiceTrace(
 
   for (const step of trace.choiceTrace) {
     if (ending) break;
+
+    const focusId = parseFocusToken(step);
+    if (focusId !== null) {
+      const stage1 = advanceFocusTick(state, focusId, globalChunk);
+      if (!stage1.ok) break;
+      const stateBefore = state;
+      if (stage1.triggeredEnding) {
+        state = withActiveStorylet(stage1.candidateState, undefined, undefined);
+        ending = stage1.triggeredEnding;
+        currentStorylet = null;
+        turns.push({
+          kind: "focus_tick",
+          turn: stateBefore.turn,
+          phase: stage1.journalEntry.phase,
+          tick: stage1.journalEntry.tick,
+          focusTicks: stage1.journalEntry.focusTicks,
+          focusId,
+          logKey: stage1.journalEntry.logKey,
+          interrupted: false,
+          stateBefore,
+          stateAfter: state,
+        });
+        break;
+      }
+      const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
+      const hydratedCandidate: GameState = {
+        ...stage1.candidateState,
+        loadedChunkIds: hydratedIds,
+      };
+      const loaded = collectLoadedStorylets(globalChunk, chunks, hydratedIds);
+      const stage2 = resolveFocusInterrupt(
+        hydratedCandidate,
+        focusId,
+        globalChunk,
+        loaded,
+        SeededRNG.fromState(hydratedCandidate.rngState),
+      );
+      state = stage2.state;
+      currentStorylet = stage2.storyletId ? (storyletById.get(stage2.storyletId) ?? null) : null;
+      turns.push({
+        kind: "focus_tick",
+        turn: stateBefore.turn,
+        phase: stage1.journalEntry.phase,
+        tick: stage1.journalEntry.tick,
+        focusTicks: stage1.journalEntry.focusTicks,
+        focusId,
+        logKey: stage1.journalEntry.logKey,
+        interrupted: stage2.interrupted,
+        stateBefore,
+        stateAfter: state,
+      });
+      continue;
+    }
 
     const offCmd = parseOffStoryletToken(step);
     if (offCmd) {
@@ -430,9 +642,11 @@ export function replayChoiceTrace(
         stateAfter: res.nextState,
       });
       state = res.nextState;
-      ending = res.triggeredEnding ?? evaluateEnding(state, globalChunk);
+      ending = res.triggeredEnding ?? evaluateEndingOrMaxPhase(state, globalChunk);
       if (!ending) {
         state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
+      } else {
+        currentStorylet = null;
       }
       continue;
     }
@@ -460,13 +674,16 @@ export function replayChoiceTrace(
     if (!storylet || !action) break;
 
     const stateBefore = state;
-    const { nextState } = applyEffects(
+    const { nextState: rawNext } = applyEffects(
       stateBefore,
       action.effects,
       action.timeCost,
       globalChunk,
       storylet.id,
     );
+    const reconciled = reconcileActiveFocus(rawNext, globalChunk);
+    const nextState: GameState =
+      reconciled !== undefined ? { ...rawNext, activeFocusId: reconciled } : rawNext;
     turns.push({
       kind: "storylet",
       turn: stateBefore.turn,
@@ -478,12 +695,17 @@ export function replayChoiceTrace(
       stateAfter: nextState,
     });
     state = nextState;
-    ending = evaluateEnding(state, globalChunk);
+    ending = evaluateEndingOrMaxPhase(state, globalChunk);
     if (!ending) {
       state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
-      const selected = bindSelectedStorylet(state, globalChunk, chunks);
-      state = selected.state;
-      currentStorylet = selected.storylet;
+      if (globalChunk.focusLoop) {
+        state = withActiveStorylet(state, undefined, undefined);
+        currentStorylet = null;
+      } else {
+        const selected = bindNextStoryletClassic(state, globalChunk, chunks);
+        state = selected.state;
+        currentStorylet = selected.storylet;
+      }
     } else {
       currentStorylet = null;
     }
@@ -497,23 +719,32 @@ export interface ReplayRunOptions {
   strategy?: BotStrategy;
   choices?: string[];
   maxTurns?: number;
+  maxStoryletTurns?: number;
+  maxFocusTicks?: number;
 }
 
 export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): ReplayTrace {
   const { manifest, globalChunk, chunks } = bundle;
   const strategy: BotStrategy = options.strategy ?? "random";
-  const maxTurns = options.maxTurns ?? 100;
+  const maxStoryletTurns = options.maxStoryletTurns ?? options.maxTurns ?? 100;
+  const maxFocusTicks = options.maxFocusTicks ?? 240;
   const botRng = new SeededRNG(options.seed ^ 0x9e3779b9);
+
+  const storyletById = new Map<string, Storylet>();
+  for (const s of globalChunk.globalStorylets) storyletById.set(s.id, s);
+  for (const ch of Object.values(chunks)) {
+    for (const s of ch.storylets) storyletById.set(s.id, s);
+  }
 
   let state = createInitialState(globalChunk, manifest, options.seed);
   state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
-  let finishedEnding = evaluateEnding(state, globalChunk);
+  let finishedEnding = evaluateEndingOrMaxPhase(state, globalChunk);
   let currentStorylet: Storylet | null = null;
   if (!finishedEnding) {
-    const selected = bindSelectedStorylet(state, globalChunk, chunks);
+    const selected = bindInitialStorylet(state, globalChunk, chunks);
     state = selected.state;
     currentStorylet = selected.storylet;
-    if (!currentStorylet) {
+    if (!currentStorylet && !globalChunk.focusLoop) {
       finishedEnding = getFallbackEnding(globalChunk);
     }
   }
@@ -521,17 +752,76 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
   const choiceTrace: string[] = [];
   const turns: ReplayTurn[] = [];
   const visitedCastActions = new Set<string>();
+  const focusVisitsInRun = new Map<string, number>();
+  let stickyFocusId: string | null = null;
+  let stickyRemaining = 0;
+  let stickyPhase = state.phase;
   let choiceIdx = 0;
 
   let turnCount = 0;
-  while (!finishedEnding && turnCount < maxTurns) {
-    if (!currentStorylet) {
-      finishedEnding = getFallbackEnding(globalChunk);
-      break;
-    }
-
+  let focusTickCount = 0;
+  while (!finishedEnding && turnCount < maxStoryletTurns && focusTickCount < maxFocusTicks) {
     if (options.choices && choiceIdx < options.choices.length) {
       const requested = options.choices[choiceIdx++] as string;
+      const focusId = parseFocusToken(requested);
+      if (focusId !== null) {
+        const stage1 = advanceFocusTick(state, focusId, globalChunk);
+        if (!stage1.ok) {
+          throw new Error(
+            `Invalid or unavailable focus tick "${requested}" (${stage1.reason}) at phase ${state.phase}.`,
+          );
+        }
+        focusTickCount++;
+        choiceTrace.push(`focus:${focusId}`);
+        if (stage1.triggeredEnding) {
+          state = withActiveStorylet(stage1.candidateState, undefined, undefined);
+          finishedEnding = stage1.triggeredEnding;
+          currentStorylet = null;
+          turns.push({
+            kind: "focus_tick",
+            turn: state.turn,
+            phase: state.phase,
+            tick: state.tick,
+            focusTicks: stage1.journalEntry.focusTicks,
+            focusId,
+            interrupted: false,
+            predicateChecks: [],
+            statsAfter: { ...state.stats },
+            axesAfter: { ...state.axes },
+          });
+          break;
+        }
+        const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
+        const hydratedCandidate: GameState = {
+          ...stage1.candidateState,
+          loadedChunkIds: hydratedIds,
+        };
+        const loaded = collectLoadedStorylets(globalChunk, chunks, hydratedIds);
+        const stage2 = resolveFocusInterrupt(
+          hydratedCandidate,
+          focusId,
+          globalChunk,
+          loaded,
+          SeededRNG.fromState(hydratedCandidate.rngState),
+        );
+        state = stage2.state;
+        currentStorylet = stage2.storyletId ? (storyletById.get(stage2.storyletId) ?? null) : null;
+        turns.push({
+          kind: "focus_tick",
+          turn: state.turn,
+          phase: state.phase,
+          tick: state.tick,
+          focusTicks: stage1.journalEntry.focusTicks,
+          focusId,
+          interrupted: stage2.interrupted,
+          ...(stage2.storyletId ? { storyletId: stage2.storyletId } : {}),
+          predicateChecks: [],
+          statsAfter: { ...state.stats },
+          axesAfter: { ...state.axes },
+        });
+        continue;
+      }
+
       const offCmd = parseOffStoryletToken(requested);
       if (offCmd) {
         const res = dispatchOffStoryletCommand(state, offCmd, globalChunk, currentStorylet);
@@ -550,11 +840,18 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
           statsAfter: { ...res.nextState.stats },
           axesAfter: { ...res.nextState.axes },
         });
-        finishedEnding = res.triggeredEnding ?? evaluateEnding(res.nextState, globalChunk);
+        finishedEnding =
+          res.triggeredEnding ?? evaluateEndingOrMaxPhase(res.nextState, globalChunk);
         state = finishedEnding
           ? res.nextState
           : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
         continue;
+      }
+
+      if (!currentStorylet) {
+        throw new Error(
+          `Cannot apply story choice "${requested}" while in focus-idle at phase ${state.phase}.`,
+        );
       }
 
       const storylet = currentStorylet;
@@ -594,13 +891,16 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
         passed: a.condition === undefined || evaluatePredicate(a.condition, state),
       }));
 
-      const { nextState } = applyEffects(
+      const { nextState: rawNext } = applyEffects(
         state,
         chosen.effects,
         chosen.timeCost,
         globalChunk,
         storylet.id,
       );
+      const reconciled = reconcileActiveFocus(rawNext, globalChunk);
+      const nextState: GameState =
+        reconciled !== undefined ? { ...rawNext, activeFocusId: reconciled } : rawNext;
       const token = `story:${storylet.id}:${chosen.id}`;
       choiceTrace.push(token);
       turns.push({
@@ -615,7 +915,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       });
       turnCount++;
 
-      finishedEnding = evaluateEnding(nextState, globalChunk);
+      finishedEnding = evaluateEndingOrMaxPhase(nextState, globalChunk);
       if (finishedEnding) {
         state = nextState;
         currentStorylet = null;
@@ -624,9 +924,14 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
           ...nextState,
           loadedChunkIds: hydrateChunks(manifest, nextState),
         };
-        const selected = bindSelectedStorylet(hydrated, globalChunk, chunks);
-        state = selected.state;
-        currentStorylet = selected.storylet;
+        if (globalChunk.focusLoop) {
+          state = withActiveStorylet(hydrated, undefined, undefined);
+          currentStorylet = null;
+        } else {
+          const selected = bindNextStoryletClassic(hydrated, globalChunk, chunks);
+          state = selected.state;
+          currentStorylet = selected.storylet;
+        }
       }
       continue;
     }
@@ -658,13 +963,105 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
         statsAfter: { ...res.nextState.stats },
         axesAfter: { ...res.nextState.axes },
       });
-      finishedEnding = res.triggeredEnding ?? evaluateEnding(res.nextState, globalChunk);
+      finishedEnding = res.triggeredEnding ?? evaluateEndingOrMaxPhase(res.nextState, globalChunk);
       state = finishedEnding
         ? res.nextState
         : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
     }
-
     if (finishedEnding) break;
+
+    if (!currentStorylet) {
+      if (!globalChunk.focusLoop) {
+        finishedEnding = getFallbackEnding(globalChunk);
+        break;
+      }
+      // Focus-idle tick with sticky horizon
+      const stickyMode = stickyFocusId
+        ? globalChunk.focusLoop.modes.find((m) => m.id === stickyFocusId)
+        : undefined;
+      const stickyValid =
+        stickyMode !== undefined &&
+        stickyRemaining > 0 &&
+        stickyPhase === state.phase &&
+        !isHealthCritical(state, globalChunk) &&
+        (stickyMode.condition === undefined || evaluatePredicate(stickyMode.condition, state));
+
+      let chosenFocusId: string;
+      if (stickyValid && stickyMode) {
+        chosenFocusId = stickyMode.id;
+        stickyRemaining--;
+      } else {
+        const picked = pickFocusModeForStrategy(
+          strategy,
+          state,
+          globalChunk,
+          botRng,
+          focusVisitsInRun,
+        );
+        chosenFocusId = picked?.id ?? globalChunk.focusLoop.defaultFocusId;
+        const remainingInPhase = Math.max(1, globalChunk.ticksPerPhase - state.tick);
+        stickyFocusId = chosenFocusId;
+        stickyPhase = state.phase;
+        stickyRemaining = Math.max(0, Math.min(3, remainingInPhase) - 1);
+      }
+
+      const stage1 = advanceFocusTick(state, chosenFocusId, globalChunk);
+      if (!stage1.ok) {
+        finishedEnding = getFallbackEnding(globalChunk);
+        break;
+      }
+      focusTickCount++;
+      focusVisitsInRun.set(chosenFocusId, (focusVisitsInRun.get(chosenFocusId) ?? 0) + 1);
+      choiceTrace.push(`focus:${chosenFocusId}`);
+
+      if (stage1.triggeredEnding) {
+        state = withActiveStorylet(stage1.candidateState, undefined, undefined);
+        finishedEnding = stage1.triggeredEnding;
+        currentStorylet = null;
+        turns.push({
+          kind: "focus_tick",
+          turn: state.turn,
+          phase: state.phase,
+          tick: state.tick,
+          focusTicks: stage1.journalEntry.focusTicks,
+          focusId: chosenFocusId,
+          interrupted: false,
+          predicateChecks: [],
+          statsAfter: { ...state.stats },
+          axesAfter: { ...state.axes },
+        });
+        break;
+      }
+      const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
+      const hydratedCandidate: GameState = {
+        ...stage1.candidateState,
+        loadedChunkIds: hydratedIds,
+      };
+      const loaded = collectLoadedStorylets(globalChunk, chunks, hydratedIds);
+      const stage2 = resolveFocusInterrupt(
+        hydratedCandidate,
+        chosenFocusId,
+        globalChunk,
+        loaded,
+        SeededRNG.fromState(hydratedCandidate.rngState),
+      );
+      state = stage2.state;
+      currentStorylet = stage2.storyletId ? (storyletById.get(stage2.storyletId) ?? null) : null;
+      turns.push({
+        kind: "focus_tick",
+        turn: state.turn,
+        phase: state.phase,
+        tick: state.tick,
+        focusTicks: stage1.journalEntry.focusTicks,
+        focusId: chosenFocusId,
+        interrupted: stage2.interrupted,
+        ...(stage2.storyletId ? { storyletId: stage2.storyletId } : {}),
+        predicateChecks: [],
+        statsAfter: { ...state.stats },
+        axesAfter: { ...state.axes },
+      });
+      continue;
+    }
 
     const storylet = currentStorylet;
     const eligibleActions = storylet.actions.filter(
@@ -681,13 +1078,16 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       passed: a.condition === undefined || evaluatePredicate(a.condition, state),
     }));
 
-    const { nextState } = applyEffects(
+    const { nextState: rawNext } = applyEffects(
       state,
       chosen.effects,
       chosen.timeCost,
       globalChunk,
       storylet.id,
     );
+    const reconciled = reconcileActiveFocus(rawNext, globalChunk);
+    const nextState: GameState =
+      reconciled !== undefined ? { ...rawNext, activeFocusId: reconciled } : rawNext;
     choiceTrace.push(`story:${storylet.id}:${chosen.id}`);
     turns.push({
       kind: "storylet",
@@ -701,7 +1101,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
     });
     turnCount++;
 
-    finishedEnding = evaluateEnding(nextState, globalChunk);
+    finishedEnding = evaluateEndingOrMaxPhase(nextState, globalChunk);
     if (finishedEnding) {
       state = nextState;
       currentStorylet = null;
@@ -710,9 +1110,14 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
         ...nextState,
         loadedChunkIds: hydrateChunks(manifest, nextState),
       };
-      const selected = bindSelectedStorylet(hydrated, globalChunk, chunks);
-      state = selected.state;
-      currentStorylet = selected.storylet;
+      if (globalChunk.focusLoop) {
+        state = withActiveStorylet(hydrated, undefined, undefined);
+        currentStorylet = null;
+      } else {
+        const selected = bindNextStoryletClassic(hydrated, globalChunk, chunks);
+        state = selected.state;
+        currentStorylet = selected.storylet;
+      }
     }
   }
 
@@ -734,13 +1139,20 @@ export function runMonteCarlo(
     (options.totalRuns !== undefined
       ? Math.max(1, Math.ceil(options.totalRuns / BOT_STRATEGIES.length))
       : 50);
-  const maxTurns = options.maxTurns ?? 100;
+  const maxStoryletTurns = options.maxStoryletTurns ?? options.maxTurns ?? 100;
+  const maxFocusTicks = options.maxFocusTicks ?? 240;
   const baseSeed = options.baseSeed ?? 1000;
   const winRateBand = options.winRateBand;
   const maxEndingShareCap = options.maxEndingShare ?? 0.3;
   const minStoryletsPerChunk = options.minStoryletsPerChunk ?? 5;
 
   const { manifest, globalChunk, chunks } = bundle;
+  const storyletById = new Map<string, Storylet>();
+  for (const s of globalChunk.globalStorylets) storyletById.set(s.id, s);
+  for (const ch of Object.values(chunks)) {
+    for (const s of ch.storylets) storyletById.set(s.id, s);
+  }
+
   const endingCoverage: Record<string, EndingCoverage> = {};
   for (const ending of globalChunk.endings) {
     endingCoverage[ending.id] = {
@@ -750,6 +1162,21 @@ export function runMonteCarlo(
       hits: 0,
       share: 0,
     };
+  }
+
+  const archetypeCoverage: Record<string, CollectibleCoverage> = {};
+  for (const arch of globalChunk.archetypes) {
+    archetypeCoverage[arch.id] = { hits: 0, share: 0, secret: Boolean(arch.secret) };
+  }
+
+  const milestoneCoverage: Record<string, CollectibleCoverage> = {};
+  for (const m of globalChunk.milestones) {
+    milestoneCoverage[m.id] = { hits: 0, share: 0, secret: Boolean(m.secret) };
+  }
+
+  const focusVisits: Record<string, number> = {};
+  for (const m of globalChunk.focusLoop?.modes ?? []) {
+    focusVisits[m.id] = 0;
   }
 
   const storyletVisits: Record<string, number> = {};
@@ -779,33 +1206,29 @@ export function runMonteCarlo(
       const choiceTrace: string[] = [];
       const visitedInRun = new Set<string>();
       const visitedCastActions = new Set<string>();
+      const focusVisitsInRun = new Map<string, number>();
+      let stickyFocusId: string | null = null;
+      let stickyRemaining = 0;
+      let stickyPhase = state.phase;
+
       state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
-      let finishedEnding = evaluateEnding(state, globalChunk);
+      let finishedEnding = evaluateEndingOrMaxPhase(state, globalChunk);
       let currentStorylet: Storylet | null = null;
       if (!finishedEnding) {
-        const selected = bindSelectedStorylet(state, globalChunk, chunks);
+        const selected = bindInitialStorylet(state, globalChunk, chunks);
         state = selected.state;
         currentStorylet = selected.storylet;
-        if (!currentStorylet) {
+        if (!currentStorylet && !globalChunk.focusLoop) {
           finishedEnding = getFallbackEnding(globalChunk);
         }
       }
 
       let turnsTaken = 0;
-      while (!finishedEnding && turnsTaken < maxTurns) {
-        if (!currentStorylet) {
-          finishedEnding = getFallbackEnding(globalChunk);
-          break;
-        }
-        const storylet = currentStorylet;
-        storyletVisits[storylet.id] = (storyletVisits[storylet.id] ?? 0) + 1;
-        totalSteps++;
-        if (visitedInRun.has(storylet.id)) repeatedSteps++;
-        else visitedInRun.add(storylet.id);
-
+      let focusTicksTaken = 0;
+      while (!finishedEnding && turnsTaken < maxStoryletTurns && focusTicksTaken < maxFocusTicks) {
         // Sample 0..2 valid off-storylet commands within phase budgets
         for (let k = 0; k < 2 && !finishedEnding; k++) {
-          const validCmds = enumerateValidOffStoryletCommands(state, globalChunk, storylet);
+          const validCmds = enumerateValidOffStoryletCommands(state, globalChunk, currentStorylet);
           const pickedCmd = pickOffStoryletCommand(
             strategy,
             validCmds,
@@ -815,18 +1238,96 @@ export function runMonteCarlo(
             visitedCastActions,
           );
           if (!pickedCmd) break;
-          const res = dispatchOffStoryletCommand(state, pickedCmd, globalChunk, storylet);
+          const res = dispatchOffStoryletCommand(state, pickedCmd, globalChunk, currentStorylet);
           if (!res.ok) break;
           if (pickedCmd.kind === "cast_action") {
             visitedCastActions.add(`${pickedCmd.npcId}:${pickedCmd.actionId}`);
           }
           choiceTrace.push(res.traceToken);
-          finishedEnding = res.triggeredEnding ?? evaluateEnding(res.nextState, globalChunk);
+          finishedEnding =
+            res.triggeredEnding ?? evaluateEndingOrMaxPhase(res.nextState, globalChunk);
           state = finishedEnding
             ? res.nextState
             : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
         }
         if (finishedEnding) break;
+
+        if (!currentStorylet) {
+          if (!globalChunk.focusLoop) {
+            finishedEnding = getFallbackEnding(globalChunk);
+            break;
+          }
+          const stickyMode = stickyFocusId
+            ? globalChunk.focusLoop.modes.find((m) => m.id === stickyFocusId)
+            : undefined;
+          const stickyValid =
+            stickyMode !== undefined &&
+            stickyRemaining > 0 &&
+            stickyPhase === state.phase &&
+            !isHealthCritical(state, globalChunk) &&
+            (stickyMode.condition === undefined || evaluatePredicate(stickyMode.condition, state));
+
+          let chosenFocusId: string;
+          if (stickyValid && stickyMode) {
+            chosenFocusId = stickyMode.id;
+            stickyRemaining--;
+          } else {
+            const picked = pickFocusModeForStrategy(
+              strategy,
+              state,
+              globalChunk,
+              botRng,
+              focusVisitsInRun,
+            );
+            chosenFocusId = picked?.id ?? globalChunk.focusLoop.defaultFocusId;
+            const remainingInPhase = Math.max(1, globalChunk.ticksPerPhase - state.tick);
+            stickyFocusId = chosenFocusId;
+            stickyPhase = state.phase;
+            stickyRemaining = Math.max(0, Math.min(3, remainingInPhase) - 1);
+          }
+
+          const stage1 = advanceFocusTick(state, chosenFocusId, globalChunk);
+          if (!stage1.ok) {
+            finishedEnding = getFallbackEnding(globalChunk);
+            break;
+          }
+          focusTicksTaken++;
+          focusVisits[chosenFocusId] = (focusVisits[chosenFocusId] ?? 0) + 1;
+          focusVisitsInRun.set(chosenFocusId, (focusVisitsInRun.get(chosenFocusId) ?? 0) + 1);
+          choiceTrace.push(`focus:${chosenFocusId}`);
+
+          if (stage1.triggeredEnding) {
+            state = withActiveStorylet(stage1.candidateState, undefined, undefined);
+            finishedEnding = stage1.triggeredEnding;
+            currentStorylet = null;
+            break;
+          }
+
+          const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
+          const hydratedCandidate: GameState = {
+            ...stage1.candidateState,
+            loadedChunkIds: hydratedIds,
+          };
+          const loaded = collectLoadedStorylets(globalChunk, chunks, hydratedIds);
+          const stage2 = resolveFocusInterrupt(
+            hydratedCandidate,
+            chosenFocusId,
+            globalChunk,
+            loaded,
+            SeededRNG.fromState(hydratedCandidate.rngState),
+          );
+          state = stage2.state;
+          currentStorylet = stage2.storyletId
+            ? (storyletById.get(stage2.storyletId) ?? null)
+            : null;
+          continue;
+        }
+
+        const storylet = currentStorylet;
+        storyletVisits[storylet.id] = (storyletVisits[storylet.id] ?? 0) + 1;
+        totalSteps++;
+        if (visitedInRun.has(storylet.id)) repeatedSteps++;
+        else visitedInRun.add(storylet.id);
 
         const eligibleActions = storylet.actions.filter(
           (a) => a.condition === undefined || evaluatePredicate(a.condition, state),
@@ -838,15 +1339,18 @@ export function runMonteCarlo(
         const action = pickActionForStrategy(strategy, eligibleActions, state, botRng);
         choiceTrace.push(`story:${storylet.id}:${action.id}`);
 
-        const { nextState } = applyEffects(
+        const { nextState: rawNext } = applyEffects(
           state,
           action.effects,
           action.timeCost,
           globalChunk,
           storylet.id,
         );
+        const reconciled = reconcileActiveFocus(rawNext, globalChunk);
+        const nextState: GameState =
+          reconciled !== undefined ? { ...rawNext, activeFocusId: reconciled } : rawNext;
         turnsTaken++;
-        finishedEnding = evaluateEnding(nextState, globalChunk);
+        finishedEnding = evaluateEndingOrMaxPhase(nextState, globalChunk);
         if (finishedEnding) {
           state = nextState;
           currentStorylet = null;
@@ -856,9 +1360,14 @@ export function runMonteCarlo(
           ...nextState,
           loadedChunkIds: hydrateChunks(manifest, nextState),
         };
-        const selected = bindSelectedStorylet(hydrated, globalChunk, chunks);
-        state = selected.state;
-        currentStorylet = selected.storylet;
+        if (globalChunk.focusLoop) {
+          state = withActiveStorylet(hydrated, undefined, undefined);
+          currentStorylet = null;
+        } else {
+          const selected = bindNextStoryletClassic(hydrated, globalChunk, chunks);
+          state = selected.state;
+          currentStorylet = selected.storylet;
+        }
       }
 
       totalTurns += turnsTaken;
@@ -867,11 +1376,14 @@ export function runMonteCarlo(
         const trace: ReplayTrace = { seed, strategy, choiceTrace };
         if (sampleTraces.length < 10) sampleTraces.push(trace);
         if (softLockCount <= 3) {
+          const hitFocusCap = focusTicksTaken >= maxFocusTicks;
           diagnostics.push({
             severity: "error",
             tier: 3,
-            code: "MONTE_CARLO_SOFT_LOCK",
-            message: `Run hit maxTurns (${maxTurns}) without reaching an ending.`,
+            code: hitFocusCap ? "FOCUS_TICK_BUDGET_EXCEEDED" : "MONTE_CARLO_SOFT_LOCK",
+            message: hitFocusCap
+              ? `Run hit maxFocusTicks (${maxFocusTicks}) without reaching an ending.`
+              : `Run hit maxStoryletTurns (${maxStoryletTurns}) without reaching an ending.`,
             replayTrace: trace,
           });
         }
@@ -889,8 +1401,27 @@ export function runMonteCarlo(
             if (sampleTraces.length < 15) sampleTraces.push(cov.sampleTrace);
           }
         }
+        const arch = evaluateArchetype(state, globalChunk);
+        const archEntry = arch ? archetypeCoverage[arch.id] : undefined;
+        if (archEntry) {
+          archEntry.hits++;
+        }
+        const earnedSet = new Set(state.milestones);
+        for (const mId of earnedSet) {
+          const mEntry = milestoneCoverage[mId];
+          if (mEntry) {
+            mEntry.hits++;
+          }
+        }
       }
     }
+  }
+
+  for (const cov of Object.values(archetypeCoverage)) {
+    cov.share = totalRuns > 0 ? cov.hits / totalRuns : 0;
+  }
+  for (const cov of Object.values(milestoneCoverage)) {
+    cov.share = totalRuns > 0 ? cov.hits / totalRuns : 0;
   }
 
   let maxObservedEndingShare = 0;
@@ -1004,6 +1535,9 @@ export function runMonteCarlo(
     avgTurns: totalRuns > 0 ? totalTurns / totalRuns : 0,
     maxEndingShare: maxObservedEndingShare,
     endingCoverage,
+    archetypeCoverage,
+    milestoneCoverage,
+    focusVisits,
     storyletVisits,
     chunkVisits,
     repetitionRate: totalSteps > 0 ? repeatedSteps / totalSteps : 0,

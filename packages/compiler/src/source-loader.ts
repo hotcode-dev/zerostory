@@ -194,24 +194,79 @@ export function loadWorldSource(
     ...(world.uiLabels ?? {}),
   };
   provenance.set("locale:ui.world_title", { file: "world.json", pointer: "/title" });
-  for (const s of world.stats) {
+  world.stats.forEach((s, i) => {
     defaultGlobalLocale[`stat.${s.id}`] = s.label;
     provenance.set(`locale:stat.${s.id}`, provenance.get(`stat:${s.id}`) ?? { file: "world.json" });
-  }
+    s.labelRules?.forEach((rule, j) => {
+      const key = `stat.${s.id}.label.${rule.id}`;
+      defaultGlobalLocale[key] = rule.label;
+      provenance.set(`locale:${key}`, {
+        file: "world.json",
+        pointer: `/stats/${i}/labelRules/${j}/label`,
+      });
+    });
+  });
   for (const a of world.axes) {
     defaultGlobalLocale[`axis.${a.id}`] = a.label;
     provenance.set(`locale:axis.${a.id}`, provenance.get(`axis:${a.id}`) ?? { file: "world.json" });
   }
-  for (const ar of world.archetypes) {
+  world.archetypes.forEach((ar, i) => {
     defaultGlobalLocale[`arch.${ar.id}`] = ar.title;
     provenance.set(
       `locale:arch.${ar.id}`,
       provenance.get(`arch:${ar.id}`) ?? { file: "world.json" },
     );
-  }
-  for (const m of world.milestones ?? []) {
+    if (ar.hint) {
+      const hintKey = `arch.${ar.id}.hint`;
+      defaultGlobalLocale[hintKey] = ar.hint;
+      provenance.set(`locale:${hintKey}`, {
+        file: "world.json",
+        pointer: `/archetypes/${i}/hint`,
+      });
+    }
+  });
+  (world.milestones ?? []).forEach((m, i) => {
     defaultGlobalLocale[`m.${m.id}`] = m.label;
     provenance.set(`locale:m.${m.id}`, provenance.get(`m:${m.id}`) ?? { file: "world.json" });
+    if (m.hint) {
+      const hintKey = `m.${m.id}.hint`;
+      defaultGlobalLocale[hintKey] = m.hint;
+      provenance.set(`locale:${hintKey}`, {
+        file: "world.json",
+        pointer: `/milestones/${i}/hint`,
+      });
+    }
+  });
+  world.resultCard?.stampRules?.forEach((rule, i) => {
+    const key = `card.stamp.${rule.id}`;
+    defaultGlobalLocale[key] = rule.label;
+    provenance.set(`locale:${key}`, {
+      file: "world.json",
+      pointer: `/resultCard/stampRules/${i}/label`,
+    });
+  });
+  if (world.focusLoop) {
+    provenance.set("focusLoop", { file: "world.json", pointer: "/focusLoop" });
+    world.focusLoop.modes.forEach((mode, i) => {
+      provenance.set(`focus:${mode.id}`, {
+        file: "world.json",
+        pointer: `/focusLoop/modes/${i}`,
+      });
+      const labelKey = `focus.${mode.id}.label`;
+      defaultGlobalLocale[labelKey] = mode.label;
+      provenance.set(`locale:${labelKey}`, {
+        file: "world.json",
+        pointer: `/focusLoop/modes/${i}/label`,
+      });
+      mode.logTexts.forEach((text, j) => {
+        const logKey = `focus.${mode.id}.log.${j}`;
+        defaultGlobalLocale[logKey] = text;
+        provenance.set(`locale:${logKey}`, {
+          file: "world.json",
+          pointer: `/focusLoop/modes/${i}/logTexts/${j}`,
+        });
+      });
+    });
   }
   for (const it of world.items ?? []) {
     defaultGlobalLocale[`item.${it.id}`] = it.label;
@@ -269,6 +324,16 @@ export function loadWorldSource(
         file: ep.file,
         pointer: `${ep.pointer}/epilogue`,
       });
+    }
+    if (e.hint) {
+      const hintKey = `ending.${e.id}.hint`;
+      defaultGlobalLocale[hintKey] = e.hint;
+      if (ep) {
+        provenance.set(`locale:${hintKey}`, {
+          file: ep.file,
+          pointer: `${ep.pointer}/hint`,
+        });
+      }
     }
   }
 
@@ -624,6 +689,7 @@ export function loadWorldSource(
             ...(t.slotOverrides && Object.keys(t.slotOverrides).length > 0
               ? { slotOverrides: t.slotOverrides }
               : {}),
+            ...(t.availableCondition ? { availableCondition: t.availableCondition } : {}),
           })),
           actions: world.cast.actions.map((a) => ({
             id: a.id,
@@ -649,8 +715,20 @@ export function loadWorldSource(
       id: s.id,
       labelKey: `stat.${s.id}`,
       initial: s.initial,
+      ...(s.initialRange !== undefined ? { initialRange: s.initialRange } : {}),
       min: s.min,
       ...(s.max !== undefined ? { max: s.max } : {}),
+      ...(s.displayMode !== undefined ? { displayMode: s.displayMode } : {}),
+      ...(s.labelRules && s.labelRules.length > 0
+        ? {
+            labelRules: s.labelRules.map((rule) => ({
+              id: rule.id,
+              condition: rule.condition,
+              labelKey: `stat.${s.id}.label.${rule.id}`,
+              ...(rule.displayMode !== undefined ? { displayMode: rule.displayMode } : {}),
+            })),
+          }
+        : {}),
     })),
     axes: world.axes.map((a) => ({
       id: a.id,
@@ -659,11 +737,21 @@ export function loadWorldSource(
       min: a.min,
       max: a.max,
     })),
+    milestones: (world.milestones ?? []).map((m) => ({
+      id: m.id,
+      labelKey: `m.${m.id}`,
+      ...(m.priority !== undefined ? { priority: m.priority } : {}),
+      ...(m.era !== undefined ? { era: m.era } : {}),
+      ...(m.rare ? { rare: true } : {}),
+      ...(m.secret ? { secret: true } : {}),
+      ...(m.hint ? { hintKey: `m.${m.id}.hint` } : {}),
+    })),
     endings: world.endings.map((e) => ({
       id: e.id,
       priority: e.priority,
       category: e.category,
       ...(e.secret ? { secret: true } : {}),
+      ...(e.hint ? { hintKey: `ending.${e.id}.hint` } : {}),
       trigger: e.condition,
       titleKey: `ending.${e.id}.title`,
       epilogueKey: `ending.${e.id}.epilogue`,
@@ -678,9 +766,54 @@ export function loadWorldSource(
       titleKey: `arch.${a.id}`,
       priority: a.priority,
       ...(a.condition ? { condition: a.condition } : {}),
+      ...(a.secret ? { secret: true } : {}),
+      ...(a.hint ? { hintKey: `arch.${a.id}.hint` } : {}),
     })),
     globalStorylets,
-    ...(world.palette ? { palette: world.palette } : {}),
+    ...(world.theme ? { theme: world.theme } : {}),
+    ...(world.themeRules && world.themeRules.length > 0 ? { themeRules: world.themeRules } : {}),
+    ...(world.resultCard
+      ? {
+          resultCard: {
+            ...(world.resultCard.stampRules && world.resultCard.stampRules.length > 0
+              ? {
+                  stampRules: world.resultCard.stampRules.map((rule) => ({
+                    id: rule.id,
+                    condition: rule.condition,
+                    labelKey: `card.stamp.${rule.id}`,
+                  })),
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(world.focusLoop
+      ? {
+          focusLoop: {
+            defaultFocusId: world.focusLoop.defaultFocusId,
+            ...(world.focusLoop.bgTag ? { bgTag: world.focusLoop.bgTag } : {}),
+            ...(world.focusLoop.audioTag ? { audioTag: world.focusLoop.audioTag } : {}),
+            defaultInterruptChance: world.focusLoop.defaultInterruptChance,
+            minTicksBetweenInterrupts: world.focusLoop.minTicksBetweenInterrupts,
+            maxTicksWithoutInterrupt: world.focusLoop.maxTicksWithoutInterrupt,
+            maxJournalEntries: world.focusLoop.maxJournalEntries,
+            modes: world.focusLoop.modes.map((mode) => ({
+              id: mode.id,
+              labelKey: `focus.${mode.id}.label`,
+              ...(mode.condition ? { condition: mode.condition } : {}),
+              timeCost: mode.timeCost,
+              effects: mode.effects,
+              logTextKeys: mode.logTexts.map((_, idx) => `focus.${mode.id}.log.${idx}`),
+              ...(mode.interruptChance !== undefined
+                ? { interruptChance: mode.interruptChance }
+                : {}),
+              ...(mode.bgTag ? { bgTag: mode.bgTag } : {}),
+              ...(mode.audioTag ? { audioTag: mode.audioTag } : {}),
+              ...(mode.sfxTag ? { sfxTag: mode.sfxTag } : {}),
+            })),
+          },
+        }
+      : {}),
     ...(world.character
       ? {
           character: {
@@ -717,6 +850,7 @@ export function loadWorldSource(
             ...(it.price ? { price: it.price } : {}),
             ...(it.shopCondition ? { shopCondition: it.shopCondition } : {}),
             ...(it.shopLimitPerRun !== undefined ? { shopLimitPerRun: it.shopLimitPerRun } : {}),
+            ...(it.useCondition ? { useCondition: it.useCondition } : {}),
             ...(it.useEffects ? { useEffects: it.useEffects } : {}),
             ...(it.giftAffinityDelta !== undefined
               ? { giftAffinityDelta: it.giftAffinityDelta }

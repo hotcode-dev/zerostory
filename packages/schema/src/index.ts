@@ -2,6 +2,7 @@ export * from "./audio.ts";
 export * from "./cast.ts";
 export * from "./character.ts";
 export * from "./events.ts";
+export * from "./focus.ts";
 export * from "./identity.ts";
 export * from "./item.ts";
 export * from "./predicate.ts";
@@ -10,6 +11,7 @@ export * from "./router.ts";
 export * from "./scene.ts";
 export * from "./source.ts";
 export * from "./state.ts";
+export * from "./theme.ts";
 export * from "./world.ts";
 
 import { CliJsonEnvelopeSchema, HarnessDiagnosticSchema } from "./events.ts";

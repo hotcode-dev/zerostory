@@ -15,5 +15,5 @@ worlds/*/report.html
 worlds/*/report.json
 worlds/*/dist-web/
 worlds/scratch/
-worlds/*-local/
+worlds/*-local
 packages/cli/assets/

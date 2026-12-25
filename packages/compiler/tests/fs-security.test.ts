@@ -113,6 +113,39 @@ describe("fs-security", () => {
     expect(() => assertSafeCleanTarget(worldDir, join(external, "bundle"))).not.toThrow();
   });
 
+  test("assertSafeCleanTarget allows top-level symlinked worldDir but rejects interior symlinks", () => {
+    const realWorld = makeTemp("zs-real-world-");
+    mkdirSync(join(realWorld, "storylets"), { recursive: true });
+    const linkHost = makeTemp("zs-link-host-");
+    const symlinkedWorld = join(linkHost, "demo-local");
+    symlinkSync(realWorld, symlinkedWorld);
+
+    // Non-existent dist/ inside top-level symlinked worldDir is allowed and resolves canonically
+    const safeDist = assertSafeCleanTarget(symlinkedWorld, join(symlinkedWorld, "dist"));
+    expect(safeDist.endsWith("/dist")).toBe(true);
+    expect(safeDist.startsWith(symlinkedWorld)).toBe(false);
+
+    // Protected source directory inside symlinked worldDir is still rejected (even if subdir does not exist yet)
+    expect(() =>
+      assertSafeCleanTarget(symlinkedWorld, join(symlinkedWorld, "storylets"), { force: true }),
+    ).toThrow(/protected source directory/);
+    expect(() =>
+      assertSafeCleanTarget(symlinkedWorld, join(symlinkedWorld, "assets/sub"), { force: true }),
+    ).toThrow(/protected source directory/);
+
+    // Interior symlink under worldDir is strictly rejected
+    const outside = makeTemp("zs-outside-clean-");
+    symlinkSync(outside, join(realWorld, "evil-link"));
+    expect(() =>
+      assertSafeCleanTarget(symlinkedWorld, join(symlinkedWorld, "evil-link/sub"), {
+        force: true,
+      }),
+    ).toThrow(/Symlink rejected/);
+    expect(() =>
+      assertSafeCleanTarget(realWorld, join(realWorld, "evil-link/sub"), { force: true }),
+    ).toThrow(/Symlink rejected/);
+  });
+
   test("writeFileAtomic writes content cleanly and rejects symlink targets", () => {
     const dir = makeTemp();
     const target = join(dir, "nested", "data.json");

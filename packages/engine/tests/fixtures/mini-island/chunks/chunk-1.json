@@ -22,7 +22,7 @@
             { "op": "add_item", "item": "flare_gun" },
             { "op": "set_flag", "flag": "searched_wreck" },
             { "op": "axis_delta", "axis": "cautious_bold", "delta": 15 },
-            { "op": "add_milestone", "milestoneKey": "m.wreck" }
+            { "op": "add_milestone", "milestoneId": "wreck" }
           ]
         },
         {
@@ -34,7 +34,7 @@
             { "op": "stat_delta", "stat": "health", "delta": 10 },
             { "op": "stat_delta", "stat": "hydration", "delta": -10 },
             { "op": "axis_delta", "axis": "cautious_bold", "delta": -15 },
-            { "op": "add_milestone", "milestoneKey": "m.shade" }
+            { "op": "add_milestone", "milestoneId": "shade" }
           ]
         }
       ]
@@ -59,7 +59,7 @@
           "effects": [
             { "op": "stat_delta", "stat": "hydration", "delta": 15 },
             { "op": "stat_delta", "stat": "health", "delta": -5 },
-            { "op": "add_milestone", "milestoneKey": "m.coconut" }
+            { "op": "add_milestone", "milestoneId": "coconut" }
           ]
         },
         {
@@ -100,7 +100,7 @@
           "timeCost": 6,
           "effects": [
             { "op": "add_item", "item": "ancient_map" },
-            { "op": "add_milestone", "milestoneKey": "m.map" }
+            { "op": "add_milestone", "milestoneId": "map" }
           ]
         }
       ]
@@ -125,7 +125,7 @@
           "effects": [
             { "op": "set_flag", "flag": "camp_ready" },
             { "op": "stat_delta", "stat": "health", "delta": -5 },
-            { "op": "add_milestone", "milestoneKey": "m.camp" }
+            { "op": "add_milestone", "milestoneId": "camp" }
           ]
         },
         {

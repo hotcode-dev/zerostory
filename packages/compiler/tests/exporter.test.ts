@@ -28,7 +28,7 @@ function makeValidWorld(dir: string): void {
   writeFileSync(
     join(dir, "world.json"),
     JSON.stringify({
-      sourceSchemaVersion: 2,
+      sourceSchemaVersion: 3,
       slug: "exp-world",
       title: 'Export "Test" World',
       authorNotes: "Short summary for OG tags.",

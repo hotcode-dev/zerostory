@@ -3,12 +3,13 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createVirtualPreviewServer } from "@zerostory/compiler";
-import { type Browser, chromium } from "playwright";
 import {
-  normalizeCardSurface,
+  resolveThemeTokens,
   selectReadableTextColor,
-  truncateMilestonesToHeight,
-} from "../src/card-renderer.ts";
+  validateThemeContrast,
+} from "@zerostory/engine";
+import { type Browser, chromium } from "playwright";
+import { truncateMilestonesToHeight } from "../src/card-renderer.ts";
 
 const DIST_SHELL_DIR = resolve(import.meta.dir, "../dist-shell");
 const LIGHTHOUSE_DIST_DIR = resolve(import.meta.dir, "../../../worlds/lighthouse-test/dist");
@@ -243,10 +244,30 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     }
   }, 30_000);
 
-  test("card-renderer pure helpers enforce WCAG contrast and truncation", () => {
-    expect(normalizeCardSurface(undefined)).toBe("#0B132B");
-    const darkened = normalizeCardSurface(["#FFFFFF"]);
-    expect(selectReadableTextColor(darkened)).toBe("#F8FAFC");
+  test("theme contrast helpers preserve light/dark surfaces and truncate milestones", () => {
+    const light = resolveThemeTokens({
+      surface: "#F5EDD8",
+      ink: "#201A14",
+      accent: "#8A3B12",
+      secondary: "#2F5E5B",
+    });
+    expect(light.isDark).toBe(false);
+    expect(light.surface).toBe("#F5EDD8");
+    expect(light.cardSurface).toBe("#F5EDD8");
+    expect(validateThemeContrast(light)).toEqual([]);
+    expect(selectReadableTextColor("#F5EDD8")).toBe("#0B132B");
+    expect(selectReadableTextColor("#0B132B")).toBe("#F8FAFC");
+
+    const lowContrast = validateThemeContrast(
+      resolveThemeTokens({
+        surface: "#FFFFFF",
+        ink: "#E5E7EB",
+        accent: "#3B82F6",
+        secondary: "#10B981",
+      }),
+    );
+    expect(lowContrast.length).toBeGreaterThan(0);
+
     const truncated = truncateMilestonesToHeight(["a", "b", "c", "d"], 42, 1300, 1400);
     expect(truncated.length).toBe(3);
     expect(truncated[2]?.endsWith("…")).toBe(true);
@@ -337,4 +358,397 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await context.close();
     }
   }, 30_000);
+
+  test("?seed= overwrite confirmation modal vs same-seed reload preserves ?lang=", async () => {
+    if (!browser || !preview) throw new Error("Setup missing");
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    try {
+      // 1. Fresh load with ?lang=th&seed=42 strips ?seed= while keeping ?lang=th
+      await page.goto(`${preview.url}/?lang=th&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".story-title");
+      const urlAfterBoot = new URL(page.url());
+      expect(urlAfterBoot.searchParams.get("lang")).toBe("th");
+      expect(urlAfterBoot.searchParams.has("seed")).toBe(false);
+      expect(await page.locator("#app").getAttribute("data-seed")).toBe("42");
+
+      const initialTurn = (await page.locator(".turn-tag").textContent())?.trim() ?? "";
+
+      // Advance 1 turn so an active mid-run save exists
+      await page.locator(".action-btn[data-action-id]").first().click();
+      await page.waitForTimeout(80);
+      const turnAfterChoice = (await page.locator(".turn-tag").textContent())?.trim() ?? "";
+      expect(turnAfterChoice).not.toBe(initialTurn);
+
+      // 2. Revisit same seed (?lang=th&seed=42) -> no modal, restores mid-run state
+      await page.goto(`${preview.url}/?lang=th&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".story-title");
+      expect(await page.locator('[data-seed-modal="true"]').count()).toBe(0);
+      expect(await page.locator("#app").getAttribute("data-seed")).toBe("42");
+      expect((await page.locator(".turn-tag").textContent())?.trim() ?? "").toBe(turnAfterChoice);
+      const urlSameSeed = new URL(page.url());
+      expect(urlSameSeed.searchParams.get("lang")).toBe("th");
+      expect(urlSameSeed.searchParams.has("seed")).toBe(false);
+
+      // 3. Revisit different seed (?lang=th&seed=99) -> modal shows; Cancel keeps seed 42
+      await page.goto(`${preview.url}/?lang=th&seed=99`, { waitUntil: "networkidle" });
+      await page.waitForSelector('[data-seed-modal="true"]');
+      await page.locator('button[data-action="seed-cancel"]').click();
+      await page.waitForSelector(".story-title");
+      expect(await page.locator("#app").getAttribute("data-seed")).toBe("42");
+      expect((await page.locator(".turn-tag").textContent())?.trim() ?? "").toBe(turnAfterChoice);
+      const urlAfterCancel = new URL(page.url());
+      expect(urlAfterCancel.searchParams.get("lang")).toBe("th");
+      expect(urlAfterCancel.searchParams.has("seed")).toBe(false);
+
+      // 4. Revisit different seed (?lang=th&seed=99) -> Confirm starts fresh seed 99
+      await page.goto(`${preview.url}/?lang=th&seed=99`, { waitUntil: "networkidle" });
+      await page.waitForSelector('[data-seed-modal="true"]');
+      await page.locator('button[data-action="seed-confirm"]').click();
+      await page.waitForSelector(".story-title");
+      expect(await page.locator("#app").getAttribute("data-seed")).toBe("99");
+      expect((await page.locator(".turn-tag").textContent())?.trim() ?? "").toBe(initialTurn);
+      const urlAfterConfirm = new URL(page.url());
+      expect(urlAfterConfirm.searchParams.get("lang")).toBe("th");
+      expect(urlAfterConfirm.searchParams.has("seed")).toBe(false);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  test("Focus Auto-Tick with fake clock, 2-zone stable media stage, badge stat, light/dark themeRules, and 360x640 Thai zero-overflow", async () => {
+    if (!browser) throw new Error("Browser missing");
+    const tmpDist = mkdtempSync(join(tmpdir(), "zs-focus-e2e-"));
+    cpSync(LIGHTHOUSE_DIST_DIR, tmpDist, { recursive: true });
+
+    const globalPath = join(tmpDist, "chunks/global.json");
+    const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as Record<string, unknown>;
+    const stats = globalChunk.stats as Array<Record<string, unknown>>;
+    stats.push({
+      id: "era",
+      labelKey: "stat.era",
+      initial: 0,
+      min: 0,
+      max: 1,
+      displayMode: "badge",
+      labelRules: [
+        {
+          condition: { op: "cmp_phase", cmp: "gte", value: 2 },
+          labelKey: "stat.era.label.1",
+          priority: 10,
+        },
+        {
+          condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+          labelKey: "stat.era.label.0",
+          priority: 1,
+        },
+      ],
+    });
+    globalChunk.theme = {
+      surface: "#F5EDD8",
+      ink: "#201A14",
+      accent: "#8A3B12",
+      secondary: "#2F5E5B",
+    };
+    globalChunk.themeRules = [
+      {
+        priority: 10,
+        condition: { op: "cmp_phase", cmp: "gte", value: 2 },
+        theme: {
+          surface: "#0F172A",
+          ink: "#F8FAFC",
+          accent: "#F4A261",
+          secondary: "#5BC0BE",
+        },
+      },
+    ];
+    globalChunk.ticksPerPhase = 6;
+    globalChunk.focusLoop = {
+      defaultFocusId: "patrol",
+      defaultInterruptChance: 0.4,
+      minTicksBetweenInterrupts: 1,
+      maxTicksWithoutInterrupt: 2,
+      maxJournalEntries: 30,
+      modes: [
+        {
+          id: "patrol",
+          labelKey: "focus.patrol.label",
+          timeCost: 1,
+          bgTag: "lantern_room",
+          audioTag: "lantern_hum",
+          sfxTag: "choice_click",
+          effects: [{ op: "stat_delta", stat: "lantern", delta: 1 }],
+          logTextKeys: ["focus.patrol.log.0"],
+        },
+        {
+          id: "study",
+          labelKey: "focus.study.label",
+          timeCost: 1,
+          bgTag: "lighthouse_interior",
+          effects: [{ op: "stat_delta", stat: "sanity", delta: 1 }],
+          logTextKeys: ["focus.study.log.0"],
+        },
+      ],
+    };
+    writeFileSync(globalPath, JSON.stringify(globalChunk), "utf8");
+
+    // Remove isBeatCheckpoint from chunk_day1 and chunk_day2 so the world boots directly into focus-idle
+    for (const chunkFile of ["chunks/chunk_day1.json", "chunks/chunk_day2.json"]) {
+      const chunkPath = join(tmpDist, chunkFile);
+      const chunkData = JSON.parse(readFileSync(chunkPath, "utf8")) as {
+        storylets: Array<Record<string, unknown>>;
+      };
+      for (const s of chunkData.storylets) {
+        if (s.isBeatCheckpoint) s.isBeatCheckpoint = false;
+      }
+      writeFileSync(chunkPath, JSON.stringify(chunkData), "utf8");
+    }
+
+    for (const loc of ["en", "th"] as const) {
+      const locPath = join(tmpDist, `locales/${loc}/global.json`);
+      const locData = JSON.parse(readFileSync(locPath, "utf8")) as Record<string, string>;
+      if (loc === "en") {
+        Object.assign(locData, {
+          "stat.era": "Era",
+          "stat.era.label.0": "First Watch",
+          "stat.era.label.1": "Deep Storm",
+          "focus.patrol.label": "Patrol",
+          "focus.patrol.log.0": "You walk the lantern gallery while the tide rises.",
+          "focus.study.label": "Study",
+          "focus.study.log.0": "You read old keeper logs beside the brass lamp.",
+        });
+      } else {
+        Object.assign(locData, {
+          "stat.era": "ยุค",
+          "stat.era.label.0": "ยามแรก",
+          "stat.era.label.1": "พายุลึก",
+          "focus.patrol.label": "ลาดตระเวน",
+          "focus.patrol.log.0": "คุณเดินตรวจรอบหอตะเกียงขณะที่คลื่นลมซัดฝั่งอย่างต่อเนื่อง",
+          "focus.study.label": "ค้นคว้า",
+          "focus.study.log.0": "คุณเปิดสมุดบันทึกผู้เฝ้าประภาคารเก่าข้างโคมทองเหลือง",
+        });
+      }
+      writeFileSync(locPath, JSON.stringify(locData), "utf8");
+    }
+
+    const focusPreview = createVirtualPreviewServer({
+      distDir: tmpDist,
+      shellDir: DIST_SHELL_DIR,
+    });
+    const context = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    try {
+      await page.clock.install();
+      await page.goto(`${focusPreview.url}/?lang=th&seed=42`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('[data-focus-bar="true"]');
+
+      // Verify light parchment theme & badge stat rendered in Thai
+      expect(await page.locator("#app").getAttribute("data-theme-mode")).toBe("light");
+      expect(await page.locator('[data-stat-id="era"][data-stat-mode="badge"]').textContent()).toBe(
+        "ยามแรก",
+      );
+
+      // Verify zero horizontal overflow at 360x640 Thai
+      const overflowIdle = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1,
+      );
+      expect(overflowIdle).toBe(false);
+
+      // Mark the existing <img> element in the Media Stage to verify it does NOT unmount/flicker on idle tick
+      await page.evaluate(() => {
+        const img = document.querySelector(".story-media-zone img.scene-svg");
+        if (img) (img as HTMLElement).dataset.stableNode = "kept";
+      });
+
+      // Click manual Step once -> should advance focus tick and show journal or interrupt
+      await page.locator('button[data-focus-step="true"]').click();
+      await page.waitForSelector('.story-title, [data-journal-feed="true"] .journal-entry');
+
+      // If still idle, verify Media Stage <img> node stayed mounted (zero flicker)
+      if ((await page.locator(".story-title").count()) === 0) {
+        expect(
+          await page.locator('.story-media-zone img.scene-svg[data-stable-node="kept"]').count(),
+        ).toBe(1);
+        expect(await page.locator('[data-journal-feed="true"] .journal-entry').count()).toBe(1);
+      }
+
+      // Select 2s auto-tick speed and advance fake clock until a storylet interrupts
+      await page.locator('button[data-focus-speed="2s"]').click();
+      for (let i = 0; i < 4; i++) {
+        if ((await page.locator(".story-title").count()) > 0) break;
+        await page.clock.runFor(2100);
+      }
+      await page.waitForSelector(".story-title");
+
+      // Choose an action -> resolves storylet and enters idle; auto-tick resumes after >= 2000ms grace delay
+      await page.locator(".action-btn[data-action-id]").first().click();
+      await page.locator(".story-title").waitFor({ state: "detached" });
+      const entriesBeforeGrace = await page
+        .locator('[data-journal-feed="true"] .journal-entry')
+        .count();
+      await page.clock.runFor(500);
+      // After 500ms (< 2000ms grace delay), focus timer must NOT have ticked yet
+      expect(await page.locator(".story-title").count()).toBe(0);
+      expect(await page.locator('[data-journal-feed="true"] .journal-entry').count()).toBe(
+        entriesBeforeGrace,
+      );
+      await page.clock.runFor(2200);
+      const interruptedOrTicked =
+        (await page.locator(".story-title").count()) > 0 ||
+        (await page.locator('[data-journal-feed="true"] .journal-entry').count()) >
+          entriesBeforeGrace;
+      expect(interruptedOrTicked).toBe(true);
+
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+      focusPreview.stop();
+      rmSync(tmpDist, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("multi-run Compendium persistence, secret ??? masking, hints, and live TH <-> EN switching", async () => {
+    if (!browser) throw new Error("Browser missing");
+    const tmpDist = mkdtempSync(join(tmpdir(), "zs-compendium-e2e-"));
+    cpSync(LIGHTHOUSE_DIST_DIR, tmpDist, { recursive: true });
+
+    const globalPath = join(tmpDist, "chunks/global.json");
+    const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as {
+      endings: Array<Record<string, unknown>>;
+    };
+    // Add hintKey on ending_dark_watch and add an unreachable secret ending
+    const darkWatch = globalChunk.endings.find((e) => e.id === "ending_dark_watch");
+    if (darkWatch) darkWatch.hintKey = "ending.ending_dark_watch.hint";
+    globalChunk.endings.push({
+      id: "end_secret_abyss",
+      priority: 0,
+      category: "survival",
+      secret: true,
+      trigger: { op: "has_flag", flag: "never_set_secret_flag" },
+      titleKey: "ending.end_secret_abyss.title",
+      epilogueKey: "ending.end_secret_abyss.epilogue",
+      bgTag: "rocky_base",
+      archetypeId: "watchman",
+    });
+    writeFileSync(globalPath, JSON.stringify(globalChunk), "utf8");
+
+    for (const loc of ["en", "th"] as const) {
+      const locPath = join(tmpDist, `locales/${loc}/global.json`);
+      const locData = JSON.parse(readFileSync(locPath, "utf8")) as Record<string, string>;
+      if (loc === "en") {
+        Object.assign(locData, {
+          "ending.ending_dark_watch.hint": "Let the lantern or your mind fail.",
+          "ending.end_secret_abyss.title": "The Hidden Leviathan",
+          "ending.end_secret_abyss.epilogue": "Only the abyss remembers.",
+        });
+      } else {
+        Object.assign(locData, {
+          "ending.ending_dark_watch.hint": "ปล่อยให้ตะเกียงหรือสติดับลง",
+          "ending.end_secret_abyss.title": "สัตว์ยักษ์ใต้สมุทรลับ",
+          "ending.end_secret_abyss.epilogue": "มีเพียงห้วงลึกที่จดจำ",
+        });
+      }
+      writeFileSync(locPath, JSON.stringify(locData), "utf8");
+    }
+
+    const compPreview = createVirtualPreviewServer({
+      distDir: tmpDist,
+      shellDir: DIST_SHELL_DIR,
+    });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(`${compPreview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".story-title");
+
+      // Open Character tab -> Compendium before completing any run
+      await page.locator('button[data-tab="character"]').click();
+      await page.locator('button[data-action="open-compendium"]').click();
+      await page.waitForSelector('[data-compendium-view="true"]');
+
+      // Verify secret ending is masked as ??? in text and aria-label, with zero ID/title leak in DOM
+      const secretCard = page.locator('[data-secret-masked="true"]').first();
+      expect(await secretCard.textContent()).toContain("???");
+      expect(await secretCard.getAttribute("aria-label")).toContain("???");
+      const htmlBefore = await page.evaluate(() => document.body.innerHTML);
+      expect(htmlBefore).not.toContain("end_secret_abyss");
+      expect(htmlBefore).not.toContain("The Hidden Leviathan");
+
+      // Verify non-secret locked ending shows its hint
+      expect(
+        await page.locator('[data-entry-id="ending_dark_watch"] .compendium-hint').textContent(),
+      ).toBe("Let the lantern or your mind fail.");
+
+      // Close Compendium, return to Story, and complete run 1 (seed 42)
+      await page.locator('button[data-action="close-compendium"]').click();
+      await page.locator('button[data-action="return-to-story"]').click();
+      for (let step = 0; step < 12; step++) {
+        if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
+        await page.locator(".action-btn[data-action-id]").first().click();
+        await page.waitForTimeout(80);
+      }
+      await page
+        .locator('img[data-card-ready="true"]')
+        .waitFor({ state: "visible", timeout: 10_000 });
+
+      // Open Compendium from ending screen -> verify 1 unlocked ending and 1 memorial entry
+      await page.locator('button[data-action="open-compendium"]').click();
+      await page.waitForSelector('[data-compendium-view="true"]');
+      expect(
+        await page.locator('[data-compendium-section="memorial"] .memorial-card').count(),
+      ).toBe(1);
+      expect(await page.locator('[data-memorial-seed="42"]').count()).toBe(1);
+
+      // Reload on ending screen -> verify reload does NOT duplicate memorial entry
+      await page.reload({ waitUntil: "networkidle" });
+      await page.waitForSelector('button[data-action="open-compendium"]');
+      await page.locator('button[data-action="open-compendium"]').click();
+      await page.waitForSelector('[data-compendium-view="true"]');
+      expect(
+        await page.locator('[data-compendium-section="memorial"] .memorial-card').count(),
+      ).toBe(1);
+
+      // Switch EN -> TH live inside Compendium and verify live re-localization
+      const enTitle = (await page.locator(".compendium-title").textContent())?.trim() ?? "";
+      const enMemorial =
+        (await page.locator('[data-memorial-seed="42"]').textContent())?.trim() ?? "";
+      await page.locator('button[data-locale="th"]').click();
+      await page.waitForTimeout(120);
+      const thTitle = (await page.locator(".compendium-title").textContent())?.trim() ?? "";
+      const thMemorial =
+        (await page.locator('[data-memorial-seed="42"]').textContent())?.trim() ?? "";
+      expect(thTitle).not.toBe(enTitle);
+      expect(thMemorial).not.toBe(enMemorial);
+      const htmlTh = await page.evaluate(() => document.body.innerHTML);
+      expect(htmlTh).not.toContain("end_secret_abyss");
+      expect(htmlTh).not.toContain("สัตว์ยักษ์ใต้สมุทรลับ");
+
+      // Play a second run and verify memorial log records 2 runs
+      await page.locator('button[data-action="close-compendium"]').click();
+      await page.locator('button[data-action="play-again"]').click();
+      await page.waitForSelector(".story-title");
+      for (let step = 0; step < 12; step++) {
+        if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
+        await page.locator(".action-btn[data-action-id]").first().click();
+        await page.waitForTimeout(80);
+      }
+      await page.locator('button[data-action="open-compendium"]').click();
+      await page.waitForSelector('[data-compendium-view="true"]');
+      expect(
+        await page.locator('[data-compendium-section="memorial"] .memorial-card').count(),
+      ).toBe(2);
+    } finally {
+      await context.close();
+      compPreview.stop();
+      rmSync(tmpDist, { recursive: true, force: true });
+    }
+  }, 45_000);
 });

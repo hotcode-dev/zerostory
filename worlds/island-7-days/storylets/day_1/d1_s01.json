@@ -37,7 +37,7 @@
         },
         {
           "op": "add_milestone",
-          "milestoneKey": "m.made_camp"
+          "milestoneId": "made_camp"
         }
       ]
     },

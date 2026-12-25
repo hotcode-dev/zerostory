@@ -15,12 +15,24 @@ const buildResult = await Bun.build({
   target: "browser",
   minify: true,
   sourcemap: "none",
+  metafile: true,
 });
 
 if (!buildResult.success) {
   for (const log of buildResult.logs) {
     console.error(log);
   }
+  process.exit(1);
+}
+
+const bundledInputs = Object.keys(buildResult.metafile?.inputs ?? {});
+const zodInputs = bundledInputs.filter((inputPath) =>
+  /(?:^|[\\/])(?:node_modules[\\/])?zod(?:[\\/]|$)/i.test(inputPath),
+);
+if (zodInputs.length > 0) {
+  console.error(
+    `ERROR: apps/web bundled runtime zod module(s) into app.js:\n${zodInputs.join("\n")}`,
+  );
   process.exit(1);
 }
 

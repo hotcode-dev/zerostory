@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CastConfigSchema, StoryletTargetNpcSchema } from "./cast.ts";
 import { GlobalCharacterConfigSchema } from "./character.ts";
+import { FocusLoopConfigSchema } from "./focus.ts";
 import { ItemDefinitionSchema } from "./item.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
 import {
@@ -9,10 +10,11 @@ import {
   LOCALE_TAG_REGEX,
   LocaleTagSchema,
 } from "./primitives.ts";
+import { ResultCardConfigSchema, ThemeRuleSchema, ThemeTokensSchema } from "./theme.ts";
 
 export { ENTITY_ID_REGEX, LOCALE_TAG_REGEX, EntityIdSchema, LocaleTagSchema };
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const ChunkStrategySchema = z.enum([
   "by_day",
@@ -62,6 +64,7 @@ export const EndingSchema = z.object({
   priority: z.number().int(),
   category: EndingCategorySchema,
   secret: z.boolean().optional(),
+  hintKey: z.string().min(1).optional(),
   trigger: PredicateSchema,
   titleKey: z.string().min(1),
   epilogueKey: z.string().min(1),
@@ -77,16 +80,43 @@ export const ArchetypeRuleSchema = z.object({
   titleKey: z.string().min(1),
   priority: z.number().int(),
   condition: PredicateSchema.optional(),
+  secret: z.boolean().optional(),
+  hintKey: z.string().min(1).optional(),
 });
 export type ArchetypeRule = z.infer<typeof ArchetypeRuleSchema>;
+
+export const MilestoneDefinitionSchema = z.object({
+  id: EntityIdSchema,
+  labelKey: z.string().min(1),
+  priority: z.number().int().optional(),
+  era: EntityIdSchema.optional(),
+  rare: z.boolean().optional(),
+  secret: z.boolean().optional(),
+  hintKey: z.string().min(1).optional(),
+});
+export type MilestoneDefinition = z.infer<typeof MilestoneDefinitionSchema>;
+
+export const StatDisplayModeSchema = z.enum(["bar", "value", "badge", "hidden"]);
+export type StatDisplayMode = z.infer<typeof StatDisplayModeSchema>;
+
+export const StatLabelRuleSchema = z.object({
+  id: EntityIdSchema,
+  condition: PredicateSchema,
+  labelKey: z.string().min(1),
+  displayMode: StatDisplayModeSchema.optional(),
+});
+export type StatLabelRule = z.infer<typeof StatLabelRuleSchema>;
 
 export const StatDefinitionSchema = z
   .object({
     id: EntityIdSchema,
     labelKey: z.string().min(1),
     initial: z.number().finite(),
+    initialRange: z.tuple([z.number().int(), z.number().int()]).optional(),
     min: z.number().finite(),
     max: z.number().finite().optional(),
+    displayMode: StatDisplayModeSchema.optional(),
+    labelRules: z.array(StatLabelRuleSchema).optional(),
   })
   .superRefine((val, ctx) => {
     if (val.max !== undefined && val.min > val.max) {
@@ -104,6 +134,42 @@ export const StatDefinitionSchema = z
             ? `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`
             : `Stat "${val.id}" initial (${val.initial}) must be >= min (${val.min}).`,
       });
+    }
+    if (val.displayMode === "bar" && val.max === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["displayMode"],
+        message: `Stat "${val.id}" cannot use displayMode "bar" without a finite max.`,
+      });
+    }
+    for (let i = 0; i < (val.labelRules?.length ?? 0); i++) {
+      const rule = val.labelRules?.[i];
+      if (rule?.displayMode === "bar" && val.max === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["labelRules", i, "displayMode"],
+          message: `Stat "${val.id}" labelRule "${rule.id}" cannot use displayMode "bar" without a finite max.`,
+        });
+      }
+    }
+    if (val.initialRange !== undefined) {
+      const [lo, hi] = val.initialRange;
+      if (lo > hi) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["initialRange"],
+          message: `Stat "${val.id}" initialRange [${lo}, ${hi}] must satisfy min <= max.`,
+        });
+      } else if (lo < val.min || (val.max !== undefined && hi > val.max)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["initialRange"],
+          message:
+            val.max !== undefined
+              ? `Stat "${val.id}" initialRange [${lo}, ${hi}] must be within [${val.min}, ${val.max}].`
+              : `Stat "${val.id}" initialRange [${lo}, ${hi}] must be >= min (${val.min}).`,
+        });
+      }
     }
   });
 export type StatDefinition = z.infer<typeof StatDefinitionSchema>;
@@ -140,11 +206,15 @@ export const GlobalChunkSchema = z.object({
   maxPhase: z.number().int().min(1),
   stats: z.array(StatDefinitionSchema),
   axes: z.array(BoundedStatDefinitionSchema),
+  milestones: z.array(MilestoneDefinitionSchema),
   endings: z.array(EndingSchema).min(1),
   fallbackEndingId: EntityIdSchema,
   archetypes: z.array(ArchetypeRuleSchema),
   globalStorylets: z.array(StoryletSchema),
-  palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
+  theme: ThemeTokensSchema.optional(),
+  themeRules: z.array(ThemeRuleSchema).optional(),
+  resultCard: ResultCardConfigSchema.optional(),
+  focusLoop: FocusLoopConfigSchema.optional(),
   character: GlobalCharacterConfigSchema.optional(),
   characterProfiles: z.record(EntityIdSchema, GlobalCharacterConfigSchema).optional(),
   items: z.array(ItemDefinitionSchema).optional(),
@@ -208,7 +278,7 @@ export type DefaultSceneAspect = z.infer<typeof DefaultSceneAspectSchema>;
 export const WorldManifestSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   worldHash: z.string().min(1),
-  slug: EntityIdSchema.optional(),
+  slug: EntityIdSchema,
   defaultLocale: LocaleTagSchema,
   locales: z.array(LocaleTagSchema).min(1),
   chunkStrategy: ChunkStrategySchema,

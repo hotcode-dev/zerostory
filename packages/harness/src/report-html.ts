@@ -21,6 +21,9 @@ export interface CoverageReportData {
   chunkVisits: Record<string, number>;
   storyletVisits: Record<string, number>;
   endingCoverage: MonteCarloReport["endingCoverage"];
+  archetypeCoverage: MonteCarloReport["archetypeCoverage"];
+  milestoneCoverage: MonteCarloReport["milestoneCoverage"];
+  focusVisits: Record<string, number>;
   producerConsumerMap: ProducerConsumerMap;
   diagnostics: HarnessDiagnostic[];
 }
@@ -60,6 +63,9 @@ export function buildCoverageReportData(input: CoverageReportInput): CoverageRep
     chunkVisits: { ...monteCarlo.chunkVisits },
     storyletVisits: { ...monteCarlo.storyletVisits },
     endingCoverage: { ...monteCarlo.endingCoverage },
+    archetypeCoverage: { ...monteCarlo.archetypeCoverage },
+    milestoneCoverage: { ...monteCarlo.milestoneCoverage },
+    focusVisits: { ...monteCarlo.focusVisits },
     producerConsumerMap,
     diagnostics: [...diagnostics],
   };

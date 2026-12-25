@@ -2,22 +2,35 @@ import { z } from "zod";
 import { AudioConfigSchema } from "./audio.ts";
 import { SourceCastConfigSchema, StoryletTargetNpcSchema } from "./cast.ts";
 import { CharacterConfigSchema } from "./character.ts";
+import { SourceFocusLoopSchema } from "./focus.ts";
 import { IdentityConfigSchema } from "./identity.ts";
 import { SourceItemDefinitionSchema } from "./item.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
 import { EntityIdSchema, LocaleTagSchema } from "./primitives.ts";
 import { SceneMediaConfigSchema } from "./scene.ts";
-import { ChunkStrategySchema, EndingCategorySchema } from "./world.ts";
+import { SourceResultCardConfigSchema, ThemeRuleSchema, ThemeTokensSchema } from "./theme.ts";
+import { ChunkStrategySchema, EndingCategorySchema, StatDisplayModeSchema } from "./world.ts";
 
-export const SOURCE_SCHEMA_VERSION = 2;
+export const SOURCE_SCHEMA_VERSION = 3;
+
+export const SourceStatLabelRuleSchema = z.object({
+  id: EntityIdSchema,
+  condition: PredicateSchema,
+  label: z.string().min(1),
+  displayMode: StatDisplayModeSchema.optional(),
+});
+export type SourceStatLabelRule = z.infer<typeof SourceStatLabelRuleSchema>;
 
 export const SourceStatSchema = z
   .object({
     id: EntityIdSchema,
     label: z.string().min(1),
     initial: z.number().finite(),
+    initialRange: z.tuple([z.number().int(), z.number().int()]).optional(),
     min: z.number().finite(),
     max: z.number().finite().optional(),
+    displayMode: StatDisplayModeSchema.optional(),
+    labelRules: z.array(SourceStatLabelRuleSchema).optional(),
   })
   .superRefine((val, ctx) => {
     if (val.max !== undefined && val.min > val.max) {
@@ -35,6 +48,42 @@ export const SourceStatSchema = z
             ? `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`
             : `Stat "${val.id}" initial (${val.initial}) must be >= min (${val.min}).`,
       });
+    }
+    if (val.displayMode === "bar" && val.max === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["displayMode"],
+        message: `Stat "${val.id}" cannot use displayMode "bar" without a finite max.`,
+      });
+    }
+    for (let i = 0; i < (val.labelRules?.length ?? 0); i++) {
+      const rule = val.labelRules?.[i];
+      if (rule?.displayMode === "bar" && val.max === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["labelRules", i, "displayMode"],
+          message: `Stat "${val.id}" labelRule "${rule.id}" cannot use displayMode "bar" without a finite max.`,
+        });
+      }
+    }
+    if (val.initialRange !== undefined) {
+      const [lo, hi] = val.initialRange;
+      if (lo > hi) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["initialRange"],
+          message: `Stat "${val.id}" initialRange [${lo}, ${hi}] must satisfy min <= max.`,
+        });
+      } else if (lo < val.min || (val.max !== undefined && hi > val.max)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["initialRange"],
+          message:
+            val.max !== undefined
+              ? `Stat "${val.id}" initialRange [${lo}, ${hi}] must be within [${val.min}, ${val.max}].`
+              : `Stat "${val.id}" initialRange [${lo}, ${hi}] must be >= min (${val.min}).`,
+        });
+      }
     }
   });
 export type SourceStat = z.infer<typeof SourceStatSchema>;
@@ -79,6 +128,7 @@ export const SourceEndingSchema = z.object({
   epilogue: z.string().min(1),
   category: EndingCategorySchema,
   secret: z.boolean().optional(),
+  hint: z.string().min(1).optional(),
   condition: PredicateSchema,
   priority: z.number().int(),
   bgTag: EntityIdSchema,
@@ -93,8 +143,21 @@ export const SourceArchetypeSchema = z.object({
   title: z.string().min(1),
   priority: z.number().int(),
   condition: PredicateSchema.optional(),
+  secret: z.boolean().optional(),
+  hint: z.string().min(1).optional(),
 });
 export type SourceArchetype = z.infer<typeof SourceArchetypeSchema>;
+
+export const SourceMilestoneSchema = z.object({
+  id: EntityIdSchema,
+  label: z.string().min(1),
+  priority: z.number().int().optional(),
+  era: EntityIdSchema.optional(),
+  rare: z.boolean().optional(),
+  secret: z.boolean().optional(),
+  hint: z.string().min(1).optional(),
+});
+export type SourceMilestone = z.infer<typeof SourceMilestoneSchema>;
 
 export const SourceLabelEntrySchema = z.object({
   id: EntityIdSchema,
@@ -110,6 +173,7 @@ export const LocaleQaRuleSchema = z.object({
   maxLabelChars: z.number().int().positive().optional(),
   maxBodyChars: z.number().int().positive().optional(),
   checkScriptRatio: z.boolean().optional(),
+  latinAllowlist: z.array(z.string().min(1)).optional(),
 });
 export type LocaleQaRule = z.infer<typeof LocaleQaRuleSchema>;
 
@@ -133,21 +197,24 @@ export const WorldSourceConfigSchema = z
     locales: z.array(LocaleTagSchema).min(1),
     title: z.string().min(1),
     allowFreeText: z.boolean().default(false),
-    uiLabels: z.record(z.string().regex(/^ui\.[a-z0-9_.-]+$/), z.string().min(1)).optional(),
+    uiLabels: z.record(z.string().regex(/^ui\.[a-zA-Z0-9_.-]+$/), z.string().min(1)).optional(),
     chunkStrategy: ChunkStrategySchema,
     ticksPerPhase: z.number().int().min(1),
     maxPhase: z.number().int().min(1),
     chunks: z.array(SourceChunkConfigSchema).min(1),
     stats: z.array(SourceStatSchema).min(1),
     axes: z.array(BoundedSourceStatSchema).default([]),
-    milestones: z.array(SourceLabelEntrySchema).optional(),
+    milestones: z.array(SourceMilestoneSchema).optional(),
     items: z.array(SourceItemDefinitionSchema).optional(),
     cast: SourceCastConfigSchema.optional(),
     maxItemActionsPerPhase: z.number().int().min(0).max(20).optional(),
     endings: z.array(SourceEndingSchema).min(1),
     fallbackEndingId: EntityIdSchema,
     archetypes: z.array(SourceArchetypeSchema).default([]),
-    palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).optional(),
+    theme: ThemeTokensSchema.optional(),
+    themeRules: z.array(ThemeRuleSchema).optional(),
+    resultCard: SourceResultCardConfigSchema.optional(),
+    focusLoop: SourceFocusLoopSchema.optional(),
     media: SceneMediaConfigSchema.optional(),
     audio: AudioConfigSchema.optional(),
     qa: WorldQaConfigSchema.optional(),

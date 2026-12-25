@@ -271,6 +271,57 @@ describe("@zerostory/harness (v2 headless)", () => {
     );
     expect(personaWarn.passed).toBe(true);
     expect(personaWarn.diagnostics[0]?.severity).toBe("warning");
+
+    // Thai-default QA runs script ratio + Latin leak on defaultLocale and honors latinAllowlist
+    const thDefaultFail = validateAllLocales(
+      {
+        th: {
+          global: { "stat.hp": "พลังชีวิต" },
+          c1: { "s1.body": "คุณขึ้นรถไฟฟ้า BTS และไปที่ CentralPlaza ในเมือง" },
+        },
+      },
+      "th",
+      {
+        profile: "mobile-compact",
+        localeRules: { th: { latinAllowlist: ["BTS"] } },
+      },
+    );
+    expect(thDefaultFail.passed).toBe(false);
+    expect(thDefaultFail.diagnostics.some((d) => d.code === "I18N_LATIN_LEAK")).toBe(true);
+    expect(thDefaultFail.diagnostics[0]?.message).toContain("CentralPlaza");
+    expect(thDefaultFail.diagnostics[0]?.message).not.toContain("BTS");
+
+    const thDefaultPass = validateAllLocales(
+      {
+        th: {
+          global: { "stat.hp": "พลังชีวิต" },
+          c1: { "s1.body": "คุณขึ้นรถไฟฟ้า BTS และต่อสาย MRT กลับบ้านในค่ำคืนฝนตก" },
+        },
+      },
+      "th",
+      {
+        profile: "mobile-compact",
+        localeRules: { th: { latinAllowlist: ["BTS", "MRT"] } },
+      },
+    );
+    expect(thDefaultPass.passed).toBe(true);
+
+    // Thai stop-word stripping avoids false-positive dedup on distinct Thai sentences sharing function words
+    const thDistinct = findDuplicates(
+      [
+        {
+          id: "t_a",
+          text: "คุณจะเดินไปในตลาดที่อยู่ริมแม่น้ำและซื้อขนมหวานกับแม่ค้าใจดี",
+        },
+        {
+          id: "t_b",
+          text: "คุณจะนั่งเรือในคลองที่อยู่ข้างวัดและฟังเสียงระฆังกับพระภิกษุ",
+        },
+      ],
+      0.78,
+      "th",
+    );
+    expect(thDistinct).toEqual([]);
   });
 
   test("coverage report data, HTML (no inline style attr), and transcripts", () => {
@@ -545,5 +596,124 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(explicit.endingId).toBe("end_roadtrip");
     expect(explicit.turns?.[0]?.kind).toBe("off_storylet");
     expect(explicit.turns?.[0]?.commandToken).toBe("shop:buy:sedan_car");
+  });
+
+  test("validates v3/v5 static diagnostics (theme contrast, focusLoop, stat_set, bare milestoneId), focus prose QA, and focus-loop Monte Carlo + transcripts", () => {
+    const badBundle = loadMiniIslandBundle();
+    badBundle.globalChunk.theme = {
+      surface: "#F6F1E7",
+      ink: "#E5DFD3",
+      accent: "#EFECE4",
+      secondary: "#EAE4D8",
+    };
+    badBundle.globalChunk.focusLoop = {
+      defaultFocusId: "gated_only",
+      defaultInterruptChance: 0.3,
+      minTicksBetweenInterrupts: 1,
+      maxTicksWithoutInterrupt: 3,
+      maxJournalEntries: 30,
+      modes: [
+        {
+          id: "gated_only",
+          labelKey: "focus.gated_only.label",
+          condition: { op: "has_flag", flag: "never_set" },
+          timeCost: 1,
+          effects: [{ op: "add_milestone", milestoneId: "undeclared_m" }],
+          logTextKeys: ["focus.gated_only.log.0"],
+        },
+      ],
+    };
+    const c1 = badBundle.chunks["chunk-1"];
+    if (c1?.storylets[0]?.actions[0]) {
+      c1.storylets[0].actions[0].effects.push({
+        op: "stat_set",
+        stat: "health",
+        value: 999,
+      });
+    }
+    const staticRes = validateWorldStatic(badBundle);
+    const codes = new Set(staticRes.diagnostics.map((d) => d.code));
+    expect(codes.has("THEME_CONTRAST_LOW")).toBe(true);
+    expect(codes.has("NO_UNCONDITIONAL_FOCUS_MODE")).toBe(true);
+    expect(codes.has("UNKNOWN_MILESTONE_ID")).toBe(true);
+    expect(codes.has("STAT_SET_OUT_OF_BOUNDS")).toBe(true);
+
+    // focus.*.log.* stays under Thai prose QA, while card.stamp.* and *.hint are short labels
+    const qaRes = validateLocalePair(
+      {
+        "card.stamp.era1": "Era I",
+        "ending.win.hint": "Survive",
+        "focus.rest.label": "Rest",
+        "focus.rest.log.0": "You rest quietly.",
+      },
+      {
+        "card.stamp.era1": "ยุค ๑",
+        "ending.win.hint": "รอดชีวิต",
+        "focus.rest.label": "พักผ่อน",
+        "focus.rest.log.0": "Mostly English focus log prose",
+      },
+      "th",
+      "global",
+      { profile: "mobile-compact" },
+    );
+    expect(qaRes.passed).toBe(false);
+    expect(qaRes.failedKeys).toContain("focus.rest.log.0");
+    expect(qaRes.failedKeys).not.toContain("card.stamp.era1");
+    expect(qaRes.failedKeys).not.toContain("ending.win.hint");
+    expect(qaRes.failedKeys).not.toContain("focus.rest.label");
+
+    // Focus-loop Monte Carlo simulation, coverage metrics, and transcript rendering
+    const focusBundle = loadMiniIslandBundle();
+    focusBundle.globalChunk.focusLoop = {
+      defaultFocusId: "forage",
+      bgTag: "beach_day",
+      defaultInterruptChance: 0.45,
+      minTicksBetweenInterrupts: 1,
+      maxTicksWithoutInterrupt: 3,
+      maxJournalEntries: 30,
+      modes: [
+        {
+          id: "forage",
+          labelKey: "focus.forage.label",
+          timeCost: 2,
+          effects: [{ op: "stat_delta", stat: "hydration", delta: -2 }],
+          logTextKeys: ["focus.forage.log.0"],
+        },
+        {
+          id: "rest",
+          labelKey: "focus.rest.label",
+          timeCost: 2,
+          effects: [{ op: "stat_delta", stat: "health", delta: 3 }],
+          logTextKeys: ["focus.rest.log.0"],
+        },
+      ],
+    };
+    if (focusBundle.locales.en?.global) {
+      focusBundle.locales.en.global["focus.forage.label"] = "Forage";
+      focusBundle.locales.en.global["focus.forage.log.0"] = "You comb the shoreline.";
+      focusBundle.locales.en.global["focus.rest.label"] = "Rest";
+      focusBundle.locales.en.global["focus.rest.log.0"] = "You catch your breath in the shade.";
+    }
+    const mc = runMonteCarlo(focusBundle, { runsPerStrategy: 10, baseSeed: 42 });
+    expect(mc.softLockCount).toBe(0);
+    expect((mc.focusVisits.forage ?? 0) + (mc.focusVisits.rest ?? 0)).toBeGreaterThan(0);
+    expect(Object.keys(mc.archetypeCoverage)).toContain("arch_survivor");
+    expect(Object.keys(mc.milestoneCoverage)).toContain("wreck");
+
+    const sample = Object.values(mc.endingCoverage).find((c) => c.sampleTrace)?.sampleTrace;
+    expect(sample).toBeDefined();
+    if (sample) {
+      expect(sample.choiceTrace.some((t) => t.startsWith("focus:"))).toBe(true);
+      const md = renderLocaleTranscript(focusBundle, sample, "en");
+      expect(md).toContain("Focus Tick #");
+    }
+
+    // FOCUS_TICK_BUDGET_EXCEEDED when maxFocusTicks is artificially tiny
+    const budgetHit = runMonteCarlo(focusBundle, {
+      runsPerStrategy: 1,
+      baseSeed: 42,
+      maxFocusTicks: 1,
+    });
+    expect(budgetHit.diagnostics.some((d) => d.code === "FOCUS_TICK_BUDGET_EXCEEDED")).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 {
-  "sourceSchemaVersion": 2,
+  "sourceSchemaVersion": 3,
   "slug": "island-7-days",
   "defaultLocale": "en",
   "locales": ["en", "th"],
@@ -32,7 +32,23 @@
     "ui.mood.dead": "Lost",
     "ui.age.young": "Fresh",
     "ui.age.adult": "Hardened",
-    "ui.age.elder": "Weathered"
+    "ui.age.elder": "Weathered",
+    "ui.ending.rescue": "Rescued",
+    "ui.ending.secret": "Secret",
+    "ui.ending.death": "Lost",
+    "ui.item.unavailable": "Unavailable right now",
+    "ui.cast.empty": "No companions available right now.",
+    "ui.compendium.title": "Compendium",
+    "ui.compendium.endings": "Endings",
+    "ui.compendium.archetypes": "Archetypes",
+    "ui.compendium.milestones": "Milestones",
+    "ui.compendium.memorial": "Past Voyages",
+    "ui.compendium.lockedSecret": "???",
+    "ui.seed.promptTitle": "Start shared seed?",
+    "ui.seed.promptBody": "You have an active run (#{{existingSeed}}). Start a new run with seed #{{seed}}?",
+    "ui.seed.confirm": "Start new run",
+    "ui.seed.cancel": "Keep current run",
+    "ui.card.seedPrefix": "#"
   },
   "chunkStrategy": "by_day",
   "ticksPerPhase": 4,
@@ -315,7 +331,12 @@
       "priority": 10
     }
   ],
-  "palette": ["#0F2C3F", "#1E88A8", "#40916C", "#E8C99B", "#FF9F1C", "#5D576B"],
+  "theme": {
+    "surface": "#0F2C3F",
+    "ink": "#F8FAFC",
+    "accent": "#FF9F1C",
+    "secondary": "#5BC0BE"
+  },
   "media": {
     "sceneAspect": {
       "width": 1,

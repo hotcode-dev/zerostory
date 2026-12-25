@@ -5,13 +5,13 @@ description: Author, validate, translate, simulate, and build ZeroStory interact
 
 # ZeroStory World Authoring
 
-ZeroStory v2 is a fully deterministic, file-first toolchain. You author plain Git-tracked JSON files and media assets; the `zerostory` CLI validates, simulates, translates, and compiles them into a headless World Pack (`dist/`).
+ZeroStory v3/v5 (`sourceSchemaVersion: 3`, compiled runtime `schemaVersion: 5`) is a fully deterministic, file-first toolchain. You author plain Git-tracked JSON files and media assets; the `zerostory` CLI validates, simulates, translates, and compiles them into a headless World Pack (`dist/`).
 
 ## Source Layout
 
 ```text
 my-world/
-  world.json                       # Rules, stats, axes, endings, archetypes, media config
+  world.json                       # Rules, stats, axes, theme, focusLoop, milestones, endings, archetypes, media config
   storylets/<chunkId>/<id>.json    # One storylet per file (id MUST match filename stem)
   storylets/global/<id>.json       # Optional global storylets available in every chunk
   locales/<lang>/<chunkId>.json    # Secondary locale flat key-value overlays
@@ -23,7 +23,8 @@ my-world/
 ```
 
 - Keep default-locale prose **inline** in `world.json` and `storylets/`. Do **not** create `locales/<defaultLocale>/`.
-- Lower `priority` numbers evaluate **first** for endings, archetypes, and beat checkpoints. Higher `priority` numbers win for `character.moodRules[]` and `character.rules[]`.
+- External world repos can be symlinked under `worlds/<name>-local` (ignored by `.gitignore` and safely discovered by Studio). Interior symlinks inside a world directory are always rejected.
+- Lower `priority` numbers evaluate **first** for endings, archetypes, milestones, and beat checkpoints. Higher `priority` numbers win for `character.moodRules[]` and `character.rules[]`. `labelRules[]` and `themeRules[]` are first-match-wins in array declaration order.
 - Use `--json` on CLI commands for structured `CliJsonEnvelope` output (`summary` holds pre-truncation counts; diagnostics cap at `--limit 50` unless `--all` is passed).
 - Exit codes: `0` pass, `1` validation/simulation failure, `2` usage/legacy/missing-dependency/IO error.
 
@@ -40,15 +41,15 @@ my-world/
    zerostory schema all --json
    ```
 3. **Edit small files**: update `world.json`, add/edit `storylets/<chunkId>/<id>.json`, and add scene assets under `assets/scenes/`.
-4. **Validate** structure, media, Unicode TF-IDF dedup, and i18n parity:
+4. **Validate** structure, WCAG AA theme contrast, media, Unicode TF-IDF dedup (English + Thai stop-words), and bilingual i18n parity:
    ```sh
    zerostory validate [worldDir] --json
    zerostory validate [worldDir] --only static,dedup --chunk chunk_day1 --json
    ```
-   Pass `--strict` to treat warnings (such as aspect-ratio drift) as errors.
+   Pass `--strict` to treat warnings (such as aspect-ratio drift or `STAT_SET_OUT_OF_BOUNDS`) as errors. Configure per-locale `qa.localeRules.<lang>.latinAllowlist` for domain abbreviations (e.g. `["BTS", "MRT"]`) in Thai-default or Thai-overlay worlds.
 5. **Inspect graph links** before fixing broken predicates or endings:
    ```sh
-   zerostory inspect [worldDir] --id <id> --kind flag|item|ending|storylet|bgTag|audioTag --json
+   zerostory inspect [worldDir] --id <id> --kind flag|item|ending|storylet|bgTag|audioTag|milestone --json
    ```
 6. **Translate secondary locales** and manage lockfiles:
    ```sh
@@ -56,7 +57,7 @@ my-world/
    zerostory i18n diff [worldDir] --update-lock --locale th --json
    ```
    Never run `--update-lock` without `--locale <lang>` or `--all-locales`.
-7. **Simulate & replay** for balance and ending reachability:
+7. **Simulate & replay** for balance, ending/archetype/milestone/focus coverage:
    ```sh
    zerostory simulate [worldDir] --runs 250 --json
    zerostory simulate [worldDir] --runs 1000 --report --include-traces --json
@@ -74,39 +75,47 @@ my-world/
    zerostory studio [dir]
    ```
 
+## Multi-Era, Theme, Focus & Compendium Primitives (`sourceSchemaVersion: 3`, `schemaVersion: 5`)
+
+- **Stats & Multi-Era Presentation (`world.json` → `stats[]`):**
+  - Omit `max` for unbounded currency stats; `axes[]` remain bounded with finite `max`.
+  - Set `displayMode` (`"bar" | "value" | "badge" | "hidden"`; `"bar"` requires `max`) and first-match-wins `labelRules: [{ id, condition, label, displayMode? }]` (compiled to `stat.<statId>.label.<ruleId>`).
+  - Set `initialRange: [minInt, maxInt]` to deterministically roll starting integer values via FNV-1a `(seed, stat.id)` without consuming `rngState`.
+  - Use `{ "op": "stat_set", "stat": "<id>", "value": <n> }` on interactive storylet actions (never in `AtomicEffect`) for era jumps or absolute resets.
+- **WCAG-Verified Light/Dark Themes & Result Card Stamps (`world.json` → `theme`, `themeRules[]`, `resultCard`):**
+  - Replace positional `palette` with optional `theme: { surface, ink, accent, secondary }` (all `#RRGGBB`) and first-match-wins `themeRules: [{ id, condition, theme }]`. Static validation enforces WCAG AA (`ink` on `surface`/`cardSurface` >= 4.5:1; `accent`/`secondary` on `surface` >= 3.0:1).
+  - Add optional `resultCard.stampRules: [{ id, condition, label }]` (compiled to `card.stamp.<ruleId>`, rendering up to 2 matching stamps on the `1080x1920` PNG card).
+- **Milestones & Compendium Metadata (`world.json` → `milestones[]`, `endings[]`, `archetypes[]`):**
+  - Declare milestones with `{ id, label, priority?, era?, rare?, secret?, hint? }` and emit bare `milestoneId` in `{ "op": "add_milestone", "milestoneId": "<id>" }` (validated by `UNKNOWN_MILESTONE_ID`).
+  - Optional `hint` strings compile symmetrically to `ending.<id>.hint`, `arch.<id>.hint`, and `m.<id>.hint`. Locked `secret: true` entries count in the Compendium denominator and mask text + ARIA as `???`.
+- **Optional Focus Auto-Tick Layer (`world.json` → `focusLoop`):**
+  - Configure `{ defaultFocusId, bgTag?, audioTag?, defaultInterruptChance, minTicksBetweenInterrupts, maxTicksWithoutInterrupt, maxJournalEntries?, modes[] }`. `defaultFocusId` must point to an unconditional mode (`NO_UNCONDITIONAL_FOCUS_MODE`).
+  - Each mode defines `{ id, label, condition?, timeCost?, effects: AtomicEffect[], logTexts[], interruptChance?, bgTag?, audioTag?, sfxTag? }`. `focus.<modeId>.log.<index>` entries stay under prose i18n QA.
+  - Off-storylet commands (Cast, Shop, Items) are allowed during focus-idle; `activeFocusId` reconciles automatically across era transitions.
+- **Era-Gated Cast & Items (`world.json` → `cast`, `items[]`):**
+  - Add `availableCondition` on `cast.templates[]` to scope NPCs to specific eras/states while keeping `npc_exists` global across eras.
+  - Add `useCondition` on consumable `items[]` to gate item usage cleanly without breaking storylet invariants.
+
 ## Dynamic Character Rig (`schemaVersion: 2`)
 
 - **Pack manifest (`assets/characters/pack.json`):** Set `"schemaVersion": 2`, uniform `"canvas": { "width", "height" }`, `"format"` (`svg|webp|png|jpeg`), `"pixelated"`, ordered `"slots": [{ id, z, optional?, stack?, anchorFrom? }]`, and `"parts": { [slotId]: [{ id, path, variants?, anchors? }] }`.
   - Non-`optional` slots pick a deterministic base identity part **once** per playthrough from `state.seed`. `optional: true` slots start empty until a rule activates them.
   - `anchorFrom` offsets a child slot by `parentPart.anchors[childSlotId]` (`[dx, dy]` in `canvas` pixels, cumulative along the chain; if the parent slot is empty/hidden, children are omitted).
   - Backward-compatible `schemaVersion: 1` flat `entries` packs (and single `default.<ext>` fallbacks) continue to work.
-- **Reactive rules (`world.json` → `character.rules[]`):** Each rule has `slot`, `condition` (`PredicateSchema`: `cmp`, `cmp_phase`, `has_flag`, `has_item`, `tick_between`, `npc_exists`, `npc_affinity`, `and`/`or`/`not`), `priority` (integer, default `0`, **higher wins**), and optional `part`, `variant`, or `hide: true`.
-  - Non-stacked slots (`stack: false`) cascade `hide`, `part`, and `variant` independently by descending priority.
-  - Stacked slots (`stack: true`, e.g. `status_fx` / `injury`) render all matching `part` rules simultaneously in ascending priority order so higher-priority overlays draw on top.
-
-## Life-Sim Layer (`sourceSchemaVersion: 2`, `schemaVersion: 4`)
-
-- **Unbounded stats (currencies):** Omit `max` on a `stats[]` entry in `world.json` (e.g. `money`) for currency stats with only a `min` floor; `axes[]` remain bounded with required finite `max`.
-- **Unified Items, Inventory & Shop (`world.json` → `items[]`, `maxItemActionsPerPhase?`):**
-  - Each item defines `id`, `label`, optional `description`, `kind` (`consumable | gift | keepsake`), optional `maxStack` (defaults to `1` for keepsakes, `99` for consumables/gifts), optional `price: { stat, amount }`, `shopCondition`, `shopLimitPerRun`, and `AtomicEffect[]` hooks (`useEffects`, `giftEffects`, `onAcquire` firing once on each `0 -> >=1` transition).
-  - `AtomicEffect` is limited to non-reentrant ops (`stat_delta`, `axis_delta`, `set_flag`, `clear_flag`, `add_milestone`, `npc_delta`) and never advances `phase`, spawns/kills NPCs, or mutates inventory. Do not target `"$active"` in `useEffects` or `onAcquire`.
-- **Procedural Cast & Active Relationships (`world.json` → `cast`):**
-  - Declare locale-aligned `namePools`, optional `traitPool`, `templates[]` (`family | friend | partner | pet`), `actions[]` (bounded by `maxSocialActionsPerPhase`, per-NPC `cooldownPhases`, and optional `maxUsesPerRun`), and `maxCastSize` (living NPC cap, default `12`, archive cap `32`).
-  - Storylets can target an eligible NPC via `targetNpc: { category?, templateId?, status?, minAffinity?, maxAffinity?, pick? }` and interpolate `{{npc.name}}`, `{{npc.role}}`, `{{npc.affinity}}`, and `{{npc.trait}}` across locales. Do not use `target: "$active"` inside `storylet.condition`.
-  - Cast and items are independently opt-in: worlds omitting `cast` render a 2-tab shell; worlds declaring `cast` render a 3-tab shell (`Story | Cast | You`).
+- **Reactive rules (`world.json` → `character.rules[]`):** Each rule has `slot`, `condition` (`PredicateSchema`), `priority` (integer, default `0`, **higher wins**), and optional `part`, `variant`, or `hide: true`.
 
 ## Media & Optional Generators
 
-- **Default scene aspect ratio is `1:1`** (`tolerance: 0.05`). Square art matches PixelLab and standard AI image generators and fits the `1080x1920` result card's `1080x1080` square stage without cropping.
+- **Default scene aspect ratio is `1:1`** (`tolerance: 0.05`). Square art fits the `1080x1920` result card's `1080x1080` square stage without cropping.
 - Set `"pixelated": true` in `media` or character packs/entries for crisp pixel art (`image-rendering: pixelated`).
-- **Audio (`audioTag` & `sfxTag`):** Supply real `.mp3`, `.ogg`, or `.wav` assets under `assets/audio/<tag>.<ext>` (for production worlds, generated with dedicated sound tools such as ElevenLabs or sound libraries, parallel to PixelLab for images). Set `audioTag` on storylets/endings for scene BGM (persists across silent storylets; fades out on endings without `audioTag`) and `sfxTag` on actions/storylets/endings for one-shot SFX. Override looping per track via `audio.tracks.<tag>.loop` in `world.json`.
+- **Audio (`audioTag` & `sfxTag`):** Supply `.mp3`, `.ogg`, or `.wav` assets under `assets/audio/<tag>.<ext>`. Set `audioTag` on storylets/endings/focus modes for BGM and `sfxTag` on actions/storylets/endings/focus modes for one-shot SFX.
 - SVGs are strictly sanitized (no `<script>`, `<foreignObject>`, event handlers, `<!DOCTYPE>`, external URLs, or inline `style`). Raster images are header-probed for bounds.
-- Optional deterministic generators (placeholder/mock/test assets; `characters`/`identity` require `optionalDependencies` installed, `sfx` is zero-dependency):
+- Optional deterministic generators:
   ```sh
-  zerostory generate characters [worldDir] --json                             # v1 DiceBear character pack
+  zerostory generate characters [worldDir] --json
   zerostory generate identity [worldDir] --json
-  zerostory generate sfx [worldDir] --json                                   # Uses world.json audio.generator
-  zerostory generate sfx [worldDir] --preset storm --tag storm_bg --json     # Mock/test single .wav track
+  zerostory generate sfx [worldDir] --json
+  zerostory generate sfx [worldDir] --preset storm --tag storm_bg --json
   ```
 - Install this skill into an agent harness anytime:
   ```sh

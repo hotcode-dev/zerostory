@@ -32,7 +32,7 @@ export function initWorld(
       .slice(0, 64) || "my-world";
 
   const worldJson = {
-    sourceSchemaVersion: 2,
+    sourceSchemaVersion: 3,
     slug,
     defaultLocale: "en",
     locales: ["en"],

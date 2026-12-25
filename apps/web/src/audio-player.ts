@@ -219,6 +219,11 @@ export function createAudioPlayer(storage: SimpleStorage): AudioPlayer {
         lastSceneKey = key;
         playSfx(view.currentStorylet.sfxUrl);
       }
+      return;
+    }
+
+    if (view.idleAudioUrl && view.idleAudioUrl !== activeBgmUrl) {
+      startBgmNow(view.idleAudioUrl, view.idleAudioAsset?.loop ?? true);
     }
   }
 

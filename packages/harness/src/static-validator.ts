@@ -1,3 +1,4 @@
+import { resolveThemeTokens, validateThemeContrast } from "@zerostory/engine";
 import {
   type AnyCharacterAssetManifest,
   type Effect,
@@ -125,6 +126,7 @@ export function collectPredicateRefs(predicate: Predicate): {
 
 export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
   stats: string[];
+  statSets: Array<{ stat: string; value: number }>;
   axes: string[];
   setFlags: string[];
   clearFlags: string[];
@@ -135,6 +137,7 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
   npcTargets: string[];
 } {
   const stats: string[] = [];
+  const statSets: Array<{ stat: string; value: number }> = [];
   const axes: string[] = [];
   const setFlags: string[] = [];
   const clearFlags: string[] = [];
@@ -148,6 +151,10 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
     switch (e.op) {
       case "stat_delta":
         stats.push(e.stat);
+        break;
+      case "stat_set":
+        stats.push(e.stat);
+        statSets.push({ stat: e.stat, value: e.value });
         break;
       case "axis_delta":
         axes.push(e.axis);
@@ -165,7 +172,7 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
         removeItems.push(e.item);
         break;
       case "add_milestone":
-        milestones.push(e.milestoneKey);
+        milestones.push(e.milestoneId);
         break;
       case "npc_spawn":
         npcTemplates.push(e.templateId);
@@ -180,6 +187,7 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
   }
   return {
     stats,
+    statSets,
     axes,
     setFlags,
     clearFlags,
@@ -377,7 +385,9 @@ export function validateWorldStatic(
   }
 
   const statIds = new Set(bundle.globalChunk.stats.map((s) => s.id));
+  const statMap = new Map(bundle.globalChunk.stats.map((s) => [s.id, s]));
   const axisIds = new Set(bundle.globalChunk.axes.map((a) => a.id));
+  const milestoneIds = new Set(bundle.globalChunk.milestones.map((m) => m.id));
   const imageTags = new Set(
     Object.entries(bundle.manifest.assets)
       .filter(([, a]) => a.kind === "image")
@@ -403,8 +413,383 @@ export function validateWorldStatic(
   const npcTemplateIds = new Set(castConfig?.templates.map((t) => t.id) ?? []);
   const namePoolIds = new Set(Object.keys(castConfig?.namePoolSizes ?? {}));
 
+  const validateOffStoryletPredicate = (
+    predicate: Predicate,
+    consumerId: string,
+    entityId: string,
+    provKey?: string,
+  ): void => {
+    const refs = collectPredicateRefs(predicate);
+    if (refs.npcTargets.includes("$active")) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 1,
+            code: "OFF_STORYLET_ACTIVE_NPC_FORBIDDEN",
+            entityId,
+            message: `${consumerId} condition must not target "$active" NPC.`,
+          },
+          provKey ?? entityId,
+          provenance,
+        ),
+      );
+    }
+    for (const s of refs.stats) {
+      if (!statIds.has(s)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_STAT",
+              entityId,
+              message: `${consumerId} condition references unknown stat "${s}".`,
+            },
+            provKey ?? entityId,
+            provenance,
+          ),
+        );
+      }
+    }
+    for (const a of refs.axes) {
+      if (!axisIds.has(a)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_AXIS",
+              entityId,
+              message: `${consumerId} condition references unknown axis "${a}".`,
+            },
+            provKey ?? entityId,
+            provenance,
+          ),
+        );
+      }
+    }
+    for (const tplId of refs.npcTemplates) {
+      if (!npcTemplateIds.has(tplId)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "UNKNOWN_NPC_TEMPLATE",
+              entityId,
+              message: `${consumerId} condition references unknown NPC template "${tplId}".`,
+            },
+            provKey ?? entityId,
+            provenance,
+          ),
+        );
+      }
+    }
+    for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", consumerId);
+    for (const it of refs.items) addEntry(producerConsumerMap.items, it, "consumers", consumerId);
+  };
+
+  const validateMilestoneRefs = (
+    milestones: ReadonlyArray<string>,
+    contextLabel: string,
+    provKey: string,
+    storyletMeta?: { storyletId: string; chunkId: string },
+  ): void => {
+    for (const mId of milestones) {
+      if (!milestoneIds.has(mId)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "UNKNOWN_MILESTONE_ID",
+              ...(storyletMeta ? storyletMeta : { entityId: mId }),
+              message: `${contextLabel} references undeclared milestoneId "${mId}".`,
+              hint: `Declare "${mId}" in world.json milestones[].`,
+            },
+            provKey,
+            provenance,
+          ),
+        );
+      } else if (!defaultKeys.has(`m.${mId}`)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "warning",
+              tier: 2,
+              code: "MISSING_LOCALE_KEY",
+              ...(storyletMeta ? storyletMeta : { entityId: mId }),
+              locale: bundle.manifest.defaultLocale,
+              message: `Missing locale key "m.${mId}" for milestone "${mId}".`,
+            },
+            provKey,
+            provenance,
+          ),
+        );
+      }
+    }
+  };
+
+  // Theme WCAG AA contrast validation
+  if (bundle.globalChunk.theme) {
+    const resolved = resolveThemeTokens(bundle.globalChunk.theme);
+    for (const v of validateThemeContrast(resolved)) {
+      diagnostics.push({
+        severity: "error",
+        tier: 1,
+        code: "THEME_CONTRAST_LOW",
+        file: "world.json",
+        pointer: "/theme",
+        message: `World theme contrast failed for ${v.pair} (${v.foreground} on ${v.background}): ${v.ratio.toFixed(2)}:1 < ${v.required}:1.`,
+      });
+    }
+  }
+  bundle.globalChunk.themeRules?.forEach((rule, idx) => {
+    validateOffStoryletPredicate(rule.condition, `themeRule:${rule.id}`, rule.id);
+    const resolved = resolveThemeTokens(rule.theme);
+    for (const v of validateThemeContrast(resolved)) {
+      diagnostics.push({
+        severity: "error",
+        tier: 1,
+        code: "THEME_CONTRAST_LOW",
+        entityId: rule.id,
+        file: "world.json",
+        pointer: `/themeRules/${idx}/theme`,
+        message: `Theme rule "${rule.id}" contrast failed for ${v.pair} (${v.foreground} on ${v.background}): ${v.ratio.toFixed(2)}:1 < ${v.required}:1.`,
+      });
+    }
+  });
+
+  // Stat labelRules[] validation
+  for (const statDef of bundle.globalChunk.stats) {
+    for (const rule of statDef.labelRules ?? []) {
+      validateOffStoryletPredicate(
+        rule.condition,
+        `stat:${statDef.id}.labelRule:${rule.id}`,
+        statDef.id,
+        `stat:${statDef.id}`,
+      );
+      if (!defaultKeys.has(rule.labelKey)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "MISSING_LOCALE_KEY",
+              entityId: statDef.id,
+              locale: bundle.manifest.defaultLocale,
+              message: `Missing locale key "${rule.labelKey}" for stat "${statDef.id}" labelRule "${rule.id}".`,
+            },
+            `stat:${statDef.id}`,
+            provenance,
+          ),
+        );
+      }
+    }
+  }
+
+  // ResultCard stampRules[] validation
+  for (const stamp of bundle.globalChunk.resultCard?.stampRules ?? []) {
+    validateOffStoryletPredicate(stamp.condition, `resultCard.stamp:${stamp.id}`, stamp.id);
+    if (!defaultKeys.has(stamp.labelKey)) {
+      diagnostics.push({
+        severity: "error",
+        tier: 2,
+        code: "MISSING_LOCALE_KEY",
+        entityId: stamp.id,
+        locale: bundle.manifest.defaultLocale,
+        message: `Missing locale key "${stamp.labelKey}" for resultCard stampRule "${stamp.id}".`,
+      });
+    }
+  }
+
+  // FocusLoop validation
+  const focusLoop = bundle.globalChunk.focusLoop;
+  if (focusLoop) {
+    const defaultMode = focusLoop.modes.find((m) => m.id === focusLoop.defaultFocusId);
+    if (!defaultMode || defaultMode.condition !== undefined) {
+      diagnostics.push({
+        severity: "error",
+        tier: 1,
+        code: "NO_UNCONDITIONAL_FOCUS_MODE",
+        file: "world.json",
+        pointer: "/focusLoop/defaultFocusId",
+        entityId: focusLoop.defaultFocusId,
+        message: `focusLoop.defaultFocusId "${focusLoop.defaultFocusId}" must reference an unconditional focus mode (condition omitted).`,
+      });
+    }
+    if (focusLoop.bgTag && !imageTags.has(focusLoop.bgTag)) {
+      diagnostics.push({
+        severity: "error",
+        tier: 2,
+        code: "UNKNOWN_BG_TAG",
+        file: "world.json",
+        pointer: "/focusLoop/bgTag",
+        message: `focusLoop references unknown image bgTag "${focusLoop.bgTag}".`,
+      });
+    }
+    if (focusLoop.audioTag && !audioTags.has(focusLoop.audioTag)) {
+      diagnostics.push({
+        severity: "error",
+        tier: 2,
+        code: "UNKNOWN_AUDIO_TAG",
+        file: "world.json",
+        pointer: "/focusLoop/audioTag",
+        message: `focusLoop references unknown audioTag "${focusLoop.audioTag}".`,
+      });
+    }
+    for (const mode of focusLoop.modes) {
+      const pKey = `focus:${mode.id}`;
+      if (mode.condition) {
+        validateOffStoryletPredicate(mode.condition, `focus:${mode.id}`, mode.id, pKey);
+      }
+      if (mode.bgTag && !imageTags.has(mode.bgTag)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_BG_TAG",
+              entityId: mode.id,
+              message: `Focus mode "${mode.id}" references unknown image bgTag "${mode.bgTag}".`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      if (mode.audioTag && !audioTags.has(mode.audioTag)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_AUDIO_TAG",
+              entityId: mode.id,
+              message: `Focus mode "${mode.id}" references unknown audioTag "${mode.audioTag}".`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      if (mode.sfxTag && !audioTags.has(mode.sfxTag)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "UNKNOWN_AUDIO_TAG",
+              entityId: mode.id,
+              message: `Focus mode "${mode.id}" references unknown sfxTag "${mode.sfxTag}".`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      if (!defaultKeys.has(mode.labelKey)) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 2,
+              code: "MISSING_LOCALE_KEY",
+              entityId: mode.id,
+              locale: bundle.manifest.defaultLocale,
+              message: `Missing locale key "${mode.labelKey}" for focus mode "${mode.id}".`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      for (const logKey of mode.logTextKeys) {
+        if (!defaultKeys.has(logKey)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "MISSING_LOCALE_KEY",
+                entityId: mode.id,
+                locale: bundle.manifest.defaultLocale,
+                message: `Missing locale key "${logKey}" for focus mode "${mode.id}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      const eRefs = collectEffectRefs(mode.effects);
+      if (eRefs.npcTargets.includes("$active")) {
+        diagnostics.push(
+          attachProv(
+            {
+              severity: "error",
+              tier: 1,
+              code: "OFF_STORYLET_ACTIVE_NPC_FORBIDDEN",
+              entityId: mode.id,
+              message: `Focus mode "${mode.id}" effects must not target "$active" NPC.`,
+            },
+            pKey,
+            provenance,
+          ),
+        );
+      }
+      for (const s of eRefs.stats) {
+        if (!statIds.has(s)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_STAT",
+                entityId: mode.id,
+                message: `Focus mode "${mode.id}" references unknown stat "${s}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const a of eRefs.axes) {
+        if (!axisIds.has(a)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_AXIS",
+                entityId: mode.id,
+                message: `Focus mode "${mode.id}" references unknown axis "${a}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const f of eRefs.setFlags) {
+        addEntry(producerConsumerMap.flags, f, "producers", `focus:${mode.id}`);
+      }
+      validateMilestoneRefs(eRefs.milestones, `Focus mode "${mode.id}"`, pKey);
+    }
+  }
+
   if (castConfig) {
     for (const tpl of castConfig.templates) {
+      if (tpl.availableCondition) {
+        validateOffStoryletPredicate(
+          tpl.availableCondition,
+          `cast_template:${tpl.id}`,
+          tpl.id,
+          `cast_template:${tpl.id}`,
+        );
+      }
       if (tpl.namePoolId === "$identity") {
         if (!bundle.identityPool && !bundle.manifest.identityPool) {
           diagnostics.push(
@@ -557,6 +942,11 @@ export function validateWorldStatic(
       }
       for (const f of eRefs.setFlags)
         addEntry(producerConsumerMap.flags, f, "producers", `cast_action:${castAction.id}`);
+      validateMilestoneRefs(
+        eRefs.milestones,
+        `Cast action "${castAction.id}"`,
+        `cast_action:${castAction.id}`,
+      );
     }
   }
 
@@ -615,11 +1005,20 @@ export function validateWorldStatic(
       addEntry(producerConsumerMap.items, item.id, "consumers", `item:${item.id}`);
     }
     if (item.shopCondition) {
-      const refs = collectPredicateRefs(item.shopCondition);
-      for (const f of refs.flags)
-        addEntry(producerConsumerMap.flags, f, "consumers", `shop:${item.id}`);
-      for (const it of refs.items)
-        addEntry(producerConsumerMap.items, it, "consumers", `shop:${item.id}`);
+      validateOffStoryletPredicate(
+        item.shopCondition,
+        `shop:${item.id}`,
+        item.id,
+        `item:${item.id}`,
+      );
+    }
+    if (item.useCondition) {
+      validateOffStoryletPredicate(
+        item.useCondition,
+        `item.use:${item.id}`,
+        item.id,
+        `item:${item.id}`,
+      );
     }
     for (const [slotName, effects] of [
       ["useEffects", item.useEffects],
@@ -644,11 +1043,13 @@ export function validateWorldStatic(
       }
       for (const f of eRefs.setFlags)
         addEntry(producerConsumerMap.flags, f, "producers", `item:${item.id}`);
+      validateMilestoneRefs(eRefs.milestones, `Item "${item.id}" ${slotName}`, `item:${item.id}`);
     }
     if (item.giftEffects) {
       const eRefs = collectEffectRefs(item.giftEffects);
       for (const f of eRefs.setFlags)
         addEntry(producerConsumerMap.flags, f, "producers", `item:${item.id}`);
+      validateMilestoneRefs(eRefs.milestones, `Item "${item.id}" giftEffects`, `item:${item.id}`);
     }
   }
 
@@ -1103,6 +1504,29 @@ export function validateWorldStatic(
           );
         }
       }
+      for (const ss of eRefs.statSets) {
+        const def = statMap.get(ss.stat);
+        if (def && (ss.value < def.min || (def.max !== undefined && ss.value > def.max))) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "warning",
+                tier: 2,
+                code: "STAT_SET_OUT_OF_BOUNDS",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                entityId: ss.stat,
+                message:
+                  def.max !== undefined
+                    ? `Action "${action.id}" stat_set on "${ss.stat}" sets ${ss.value}, outside [${def.min}, ${def.max}].`
+                    : `Action "${action.id}" stat_set on "${ss.stat}" sets ${ss.value}, below min ${def.min}.`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
       for (const a of eRefs.axes) {
         if (!axisIds.has(a)) {
           diagnostics.push(
@@ -1146,25 +1570,10 @@ export function validateWorldStatic(
           );
         }
       }
-      for (const m of eRefs.milestones) {
-        if (!defaultKeys.has(m)) {
-          diagnostics.push(
-            attachProv(
-              {
-                severity: "warning",
-                tier: 2,
-                code: "MISSING_LOCALE_KEY",
-                storyletId: storylet.id,
-                chunkId: storylet.chunkId,
-                locale: bundle.manifest.defaultLocale,
-                message: `Missing locale key "${m}" for milestone.`,
-              },
-              pKey,
-              provenance,
-            ),
-          );
-        }
-      }
+      validateMilestoneRefs(eRefs.milestones, `Action "${action.id}"`, pKey, {
+        storyletId: storylet.id,
+        chunkId: storylet.chunkId,
+      });
     }
   }
 
@@ -1434,9 +1843,10 @@ export function inspectEntity(
   if (bundle.globalChunk.axes.some((a) => a.id === id)) matches.push("axis");
   if (bundle.globalChunk.archetypes.some((a) => a.id === id)) matches.push("archetype");
   if (
+    bundle.globalChunk.milestones.some((m) => m.id === id) ||
     allStorylets.some((s) =>
       s.actions.some((a) =>
-        a.effects.some((e) => e.op === "add_milestone" && e.milestoneKey === id),
+        a.effects.some((e) => e.op === "add_milestone" && e.milestoneId === id),
       ),
     )
   ) {
@@ -1504,6 +1914,10 @@ export function inspectEntity(
   } else if (chosenKind === "bgTag") {
     for (const s of allStorylets) if (s.bgTag === id) consumers.add(`storylet:${s.id}`);
     for (const e of bundle.globalChunk.endings) if (e.bgTag === id) consumers.add(`ending:${e.id}`);
+    if (bundle.globalChunk.focusLoop?.bgTag === id) consumers.add("focusLoop");
+    for (const m of bundle.globalChunk.focusLoop?.modes ?? []) {
+      if (m.bgTag === id) consumers.add(`focus:${m.id}`);
+    }
   } else if (chosenKind === "audioTag") {
     for (const s of allStorylets) {
       if (s.audioTag === id || s.sfxTag === id) consumers.add(`storylet:${s.id}`);
@@ -1513,6 +1927,10 @@ export function inspectEntity(
     }
     for (const e of bundle.globalChunk.endings) {
       if (e.audioTag === id || e.sfxTag === id) consumers.add(`ending:${e.id}`);
+    }
+    if (bundle.globalChunk.focusLoop?.audioTag === id) consumers.add("focusLoop");
+    for (const m of bundle.globalChunk.focusLoop?.modes ?? []) {
+      if (m.audioTag === id || m.sfxTag === id) consumers.add(`focus:${m.id}`);
     }
   } else if (chosenKind === "stat" || chosenKind === "axis") {
     for (const s of allStorylets) {
@@ -1527,14 +1945,29 @@ export function inspectEntity(
         if (hit) producers.add(`storylet:${s.id}`);
       }
     }
+    for (const m of bundle.globalChunk.focusLoop?.modes ?? []) {
+      if (m.condition) {
+        const refs = collectPredicateRefs(m.condition);
+        const hit = chosenKind === "stat" ? refs.stats.includes(id) : refs.axes.includes(id);
+        if (hit) consumers.add(`focus:${m.id}`);
+      }
+      const eRefs = collectEffectRefs(m.effects);
+      const hit = chosenKind === "stat" ? eRefs.stats.includes(id) : eRefs.axes.includes(id);
+      if (hit) producers.add(`focus:${m.id}`);
+    }
   } else if (chosenKind === "milestone") {
     for (const s of allStorylets) {
       if (
         s.actions.some((a) =>
-          a.effects.some((e) => e.op === "add_milestone" && e.milestoneKey === id),
+          a.effects.some((e) => e.op === "add_milestone" && e.milestoneId === id),
         )
       ) {
         producers.add(`storylet:${s.id}`);
+      }
+    }
+    for (const m of bundle.globalChunk.focusLoop?.modes ?? []) {
+      if (m.effects.some((e) => e.op === "add_milestone" && e.milestoneId === id)) {
+        producers.add(`focus:${m.id}`);
       }
     }
   }

@@ -80,20 +80,9 @@ my-world/
   - Non-`optional` slots pick a deterministic base identity part **once** per playthrough from `state.seed`. `optional: true` slots start empty until a rule activates them.
   - `anchorFrom` offsets a child slot by `parentPart.anchors[childSlotId]` (`[dx, dy]` in `canvas` pixels, cumulative along the chain; if the parent slot is empty/hidden, children are omitted).
   - Backward-compatible `schemaVersion: 1` flat `entries` packs (and single `default.<ext>` fallbacks) continue to work.
-- **Reactive rules (`world.json` → `character.rules[]`):** Each rule has `slot`, `condition` (`PredicateSchema`: `cmp`, `cmp_phase`, `has_flag`, `has_item`, `tick_between`, `npc_exists`, `npc_affinity`, `and`/`or`/`not`), `priority` (integer, default `0`, **higher wins**), and optional `part`, `variant`, or `hide: true`.
+- **Reactive rules (`world.json` → `character.rules[]`):** Each rule has `slot`, `condition` (`PredicateSchema`: `cmp`, `cmp_phase`, `has_flag`, `has_item`, `tick_between`, `and`/`or`/`not`), `priority` (integer, default `0`, **higher wins**), and optional `part`, `variant`, or `hide: true`.
   - Non-stacked slots (`stack: false`) cascade `hide`, `part`, and `variant` independently by descending priority.
   - Stacked slots (`stack: true`, e.g. `status_fx` / `injury`) render all matching `part` rules simultaneously in ascending priority order so higher-priority overlays draw on top.
-
-## Life-Sim Layer (`sourceSchemaVersion: 2`, `schemaVersion: 4`)
-
-- **Unbounded stats (currencies):** Omit `max` on a `stats[]` entry in `world.json` (e.g. `money`) for currency stats with only a `min` floor; `axes[]` remain bounded with required finite `max`.
-- **Unified Items, Inventory & Shop (`world.json` → `items[]`, `maxItemActionsPerPhase?`):**
-  - Each item defines `id`, `label`, optional `description`, `kind` (`consumable | gift | keepsake`), optional `maxStack` (defaults to `1` for keepsakes, `99` for consumables/gifts), optional `price: { stat, amount }`, `shopCondition`, `shopLimitPerRun`, and `AtomicEffect[]` hooks (`useEffects`, `giftEffects`, `onAcquire` firing once on each `0 -> >=1` transition).
-  - `AtomicEffect` is limited to non-reentrant ops (`stat_delta`, `axis_delta`, `set_flag`, `clear_flag`, `add_milestone`, `npc_delta`) and never advances `phase`, spawns/kills NPCs, or mutates inventory. Do not target `"$active"` in `useEffects` or `onAcquire`.
-- **Procedural Cast & Active Relationships (`world.json` → `cast`):**
-  - Declare locale-aligned `namePools`, optional `traitPool`, `templates[]` (`family | friend | partner | pet`), `actions[]` (bounded by `maxSocialActionsPerPhase`, per-NPC `cooldownPhases`, and optional `maxUsesPerRun`), and `maxCastSize` (living NPC cap, default `12`, archive cap `32`).
-  - Storylets can target an eligible NPC via `targetNpc: { category?, templateId?, status?, minAffinity?, maxAffinity?, pick? }` and interpolate `{{npc.name}}`, `{{npc.role}}`, `{{npc.affinity}}`, and `{{npc.trait}}` across locales. Do not use `target: "$active"` inside `storylet.condition`.
-  - Cast and items are independently opt-in: worlds omitting `cast` render a 2-tab shell; worlds declaring `cast` render a 3-tab shell (`Story | Cast | You`).
 
 ## Media & Optional Generators
 

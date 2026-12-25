@@ -17,6 +17,7 @@ import { startStudioServer } from "../server/index.ts";
 import {
   SESSION_COOKIE_NAME,
   discoverWorlds,
+  getWorldOpKey,
   isLocalHostHeader,
   isLocalOriginHeader,
 } from "../server/routes.ts";
@@ -86,6 +87,33 @@ describe("@zerostory/studio v2 server", () => {
     expect(found).toHaveLength(2);
     expect(found.map((w) => w.slug)).toEqual(["dup-slug-alpha", "dup-slug-beta"]);
     expect(found.every((w) => w.disambiguated)).toBe(true);
+  });
+
+  test("discoverWorlds follows *-local symlinks only, deduplicates by realpath, survives cycles, and keys activeWorldOps canonically", () => {
+    const root = makeTemp("zs-studio-sym-root-");
+    const external = makeTemp("zs-studio-sym-ext-");
+    const extWorldA = join(external, "siam-ext");
+    const extWorldB = join(external, "other-ext");
+    mkdirSync(extWorldA, { recursive: true });
+    mkdirSync(extWorldB, { recursive: true });
+    writeFileSync(join(extWorldA, "world.json"), JSON.stringify({ slug: "siam", title: "Siam" }));
+    writeFileSync(join(extWorldB, "world.json"), JSON.stringify({ slug: "other", title: "Other" }));
+
+    // Allowed *-local symlink
+    symlinkSync(extWorldA, join(root, "siam-local"));
+    // Duplicate *-local symlink pointing to same realpath -> must deduplicate
+    symlinkSync(extWorldA, join(root, "siam-alias-local"));
+    // Non-*-local symlink -> must be ignored
+    symlinkSync(extWorldB, join(root, "other-link"));
+    // Self-referential symlink cycle ending in -local -> must not hang or throw
+    symlinkSync(join(root, "cycle-local"), join(root, "cycle-local"));
+
+    const found = discoverWorlds(root);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.slug).toBe("siam");
+    // Canonical lock key matches across realpath and symlink alias
+    expect(getWorldOpKey(join(root, "siam-local"))).toBe(getWorldOpKey(extWorldA));
+    expect(getWorldOpKey(join(root, "siam-alias-local"))).toBe(getWorldOpKey(extWorldA));
   });
 
   test("handles auth, ETag 428/412, weak/* rejection, validation, simulate, build, export, and cookie-free preview", async () => {

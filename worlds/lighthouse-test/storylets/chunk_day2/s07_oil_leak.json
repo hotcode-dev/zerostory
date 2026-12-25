@@ -18,7 +18,7 @@
       "effects": [
         { "op": "stat_delta", "stat": "lantern", "delta": 14 },
         { "op": "stat_delta", "stat": "sanity", "delta": -10 },
-        { "op": "add_milestone", "milestoneKey": "m.storm_held" }
+        { "op": "add_milestone", "milestoneId": "storm_held" }
       ]
     },
     {
@@ -29,7 +29,7 @@
       "effects": [
         { "op": "stat_delta", "stat": "lantern", "delta": -25 },
         { "op": "stat_delta", "stat": "sanity", "delta": 8 },
-        { "op": "add_milestone", "milestoneKey": "m.storm_held" }
+        { "op": "add_milestone", "milestoneId": "storm_held" }
       ]
     }
   ]

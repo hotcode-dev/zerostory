@@ -12,24 +12,26 @@ import type {
   WorldManifest,
 } from "@zerostory/schema";
 import { type InterpolationContext, interpolateText } from "./interpolate.ts";
+import { isRecord } from "./json-guards.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { ENGINE_SCHEMA_VERSION } from "./theme.ts";
 
 function assertWorldManifest(raw: unknown): WorldManifest {
   if (
     !isRecord(raw) ||
-    raw.schemaVersion !== 4 ||
+    raw.schemaVersion !== ENGINE_SCHEMA_VERSION ||
     typeof raw.worldHash !== "string" ||
+    typeof raw.slug !== "string" ||
+    raw.slug.length === 0 ||
     typeof raw.initialChunkId !== "string" ||
     typeof raw.defaultLocale !== "string" ||
     !Array.isArray(raw.locales) ||
     !isRecord(raw.chunks) ||
     !isRecord(raw.assets)
   ) {
-    throw new Error("Invalid WorldManifest payload (expected schemaVersion 4)");
+    throw new Error(
+      `Invalid WorldManifest payload (expected schemaVersion ${ENGINE_SCHEMA_VERSION} and non-empty slug)`,
+    );
   }
   return raw as unknown as WorldManifest;
 }
@@ -37,12 +39,18 @@ function assertWorldManifest(raw: unknown): WorldManifest {
 function assertGlobalChunk(raw: unknown): GlobalChunk {
   if (
     !isRecord(raw) ||
-    raw.schemaVersion !== 4 ||
+    raw.schemaVersion !== ENGINE_SCHEMA_VERSION ||
     typeof raw.worldHash !== "string" ||
     typeof raw.ticksPerPhase !== "number" ||
+    !Array.isArray(raw.milestones) ||
     !Array.isArray(raw.endings)
   ) {
-    throw new Error("Invalid GlobalChunk payload (expected schemaVersion 4)");
+    throw new Error(
+      `Invalid GlobalChunk payload (expected schemaVersion ${ENGINE_SCHEMA_VERSION} and milestones[])`,
+    );
+  }
+  if (raw.theme !== undefined && !isRecord(raw.theme)) {
+    throw new Error("Invalid GlobalChunk payload (invalid theme)");
   }
   return raw as unknown as GlobalChunk;
 }
@@ -240,6 +248,21 @@ export class ChunkLoader {
     globalChunk: GlobalChunk;
     locale: string;
   }> {
+    if (this.manifest && this.globalChunk) {
+      const targetLocale =
+        preferredLocale && this.manifest.locales.includes(preferredLocale)
+          ? preferredLocale
+          : this.currentLocale || this.manifest.defaultLocale;
+      if (targetLocale !== this.currentLocale) {
+        await this.switchLocale(targetLocale, [this.manifest.initialChunkId]);
+      }
+      return {
+        manifest: this.manifest,
+        globalChunk: this.globalChunk,
+        locale: this.currentLocale,
+      };
+    }
+
     const manifestUrl = this.buildUrl("manifest.json", false);
     const rawManifest = await this.fetchJsonWithRetry(manifestUrl);
     const manifest = assertWorldManifest(rawManifest);
@@ -540,12 +563,18 @@ export class ChunkLoader {
     return this.currentLocale;
   }
 
-  getAllLoadedStorylets(): Storylet[] {
+  getAllLoadedStorylets(loadedChunkIds: ReadonlyArray<string>): Storylet[] {
     const globalChunk = this.getGlobalChunk();
     const all: Storylet[] = [...globalChunk.globalStorylets];
-    for (const chunk of this.storyletChunks.values()) {
-      for (const storylet of chunk.storylets) {
-        all.push(storylet);
+    const seen = new Set<string>();
+    for (const chunkId of loadedChunkIds) {
+      if (seen.has(chunkId)) continue;
+      seen.add(chunkId);
+      const chunk = this.storyletChunks.get(chunkId);
+      if (chunk) {
+        for (const storylet of chunk.storylets) {
+          all.push(storylet);
+        }
       }
     }
     return all;
