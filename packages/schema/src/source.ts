@@ -180,6 +180,22 @@ export const LocaleQaRuleSchema = z.object({
 });
 export type LocaleQaRule = z.infer<typeof LocaleQaRuleSchema>;
 
+export const CoherenceRuleSchema = z.object({
+  id: EntityIdSchema,
+  bgTagPrefixes: z.array(z.string().min(1)).optional(),
+  audioTagPrefixes: z.array(z.string().min(1)).optional(),
+  allowedChunks: z.array(EntityIdSchema).optional(),
+  requireStatEquals: z
+    .object({
+      stat: EntityIdSchema,
+      value: z.number(),
+    })
+    .optional(),
+  requireFlag: EntityIdSchema.optional(),
+  severity: z.enum(["error", "warning"]).default("error"),
+});
+export type CoherenceRule = z.infer<typeof CoherenceRuleSchema>;
+
 export const WorldQaConfigSchema = z.object({
   winRateBand: z
     .tuple([z.number().min(0).max(1), z.number().min(0).max(1)])
@@ -189,6 +205,7 @@ export const WorldQaConfigSchema = z.object({
   i18nProfile: I18nProfileSchema.default("generic"),
   dedupThreshold: z.number().min(0).max(1).default(0.78),
   localeRules: z.record(LocaleTagSchema, LocaleQaRuleSchema).optional(),
+  coherenceRules: z.array(CoherenceRuleSchema).optional(),
 });
 export type WorldQaConfig = z.infer<typeof WorldQaConfigSchema>;
 

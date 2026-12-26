@@ -46,6 +46,7 @@ export function collectValidationDiagnostics(
   if (runStatic) {
     const staticRes = validateWorldStatic(loaded.bundle, {
       provenance: loaded.provenance,
+      coherenceRules: loaded.world.qa?.coherenceRules,
     });
     diagnostics.push(...staticRes.diagnostics);
   }

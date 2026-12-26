@@ -1,6 +1,7 @@
 import { resolveThemeTokens, validateThemeContrast } from "@zerostory/engine";
 import {
   type AnyCharacterAssetManifest,
+  type CoherenceRule,
   type Effect,
   type Ending,
   type GlobalChunk,
@@ -319,9 +320,43 @@ function attachProv(
   };
 }
 
+export function predicateRequiresStatEquals(
+  predicate: Predicate | undefined,
+  stat: string,
+  value: number,
+): boolean {
+  if (!predicate) return false;
+  if (
+    predicate.op === "cmp" &&
+    predicate.target === "stat" &&
+    predicate.id === stat &&
+    predicate.cmp === "eq" &&
+    predicate.value === value
+  ) {
+    return true;
+  }
+  if (predicate.op === "and") {
+    return predicate.predicates.some((child) => predicateRequiresStatEquals(child, stat, value));
+  }
+  return false;
+}
+
+export function predicateRequiresFlag(predicate: Predicate | undefined, flag: string): boolean {
+  if (!predicate) return false;
+  if (predicate.op === "has_flag" && predicate.flag === flag) return true;
+  if (predicate.op === "and") {
+    return predicate.predicates.some((child) => predicateRequiresFlag(child, flag));
+  }
+  return false;
+}
+
 export function validateWorldStatic(
   bundle: WorldBundleData,
-  options?: { minStoryletsPerChunk?: number; provenance?: SourceProvenanceMap },
+  options?: {
+    minStoryletsPerChunk?: number;
+    provenance?: SourceProvenanceMap;
+    coherenceRules?: ReadonlyArray<CoherenceRule>;
+  },
 ): StaticValidationResult {
   const minStoryletsPerChunk = options?.minStoryletsPerChunk ?? 5;
   const provenance = options?.provenance;
@@ -1577,6 +1612,86 @@ export function validateWorldStatic(
         storyletId: storylet.id,
         chunkId: storylet.chunkId,
       });
+    }
+
+    if (options?.coherenceRules && options.coherenceRules.length > 0) {
+      for (const rule of options.coherenceRules) {
+        const bgMatch = rule.bgTagPrefixes?.some((prefix) => storylet.bgTag.startsWith(prefix));
+        const audioMatch =
+          storylet.audioTag !== undefined &&
+          rule.audioTagPrefixes?.some((prefix) => storylet.audioTag?.startsWith(prefix));
+        if (!bgMatch && !audioMatch) continue;
+
+        const matchedAsset = bgMatch
+          ? `bgTag "${storylet.bgTag}"`
+          : `audioTag "${storylet.audioTag}"`;
+        const isGlobal = storylet.chunkId === "global";
+
+        if (!isGlobal && rule.allowedChunks && !rule.allowedChunks.includes(storylet.chunkId)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: rule.severity ?? "error",
+                tier: 2,
+                code: "COHERENCE_ASSET_CHUNK_MISMATCH",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                entityId: rule.id,
+                message: `Storylet "${storylet.id}" in chunk "${storylet.chunkId}" uses ${matchedAsset} (rule "${rule.id}"), which is only allowed in chunks: ${rule.allowedChunks.join(", ")}.`,
+                hint: `Use an asset belonging to chunk "${storylet.chunkId}" or move the storylet to an allowed chunk.`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+
+        if (
+          isGlobal &&
+          rule.requireStatEquals &&
+          !predicateRequiresStatEquals(
+            storylet.condition,
+            rule.requireStatEquals.stat,
+            rule.requireStatEquals.value,
+          )
+        ) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: rule.severity ?? "error",
+                tier: 2,
+                code: "COHERENCE_GLOBAL_ASSET_UNGUARDED",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                entityId: rule.id,
+                message: `Global storylet "${storylet.id}" uses ${matchedAsset} (rule "${rule.id}") without enforcing stat "${rule.requireStatEquals.stat} == ${rule.requireStatEquals.value}" in its condition.`,
+                hint: `Add { "op": "cmp", "target": "stat", "id": "${rule.requireStatEquals.stat}", "cmp": "eq", "value": ${rule.requireStatEquals.value} } to storylet.condition or switch to a neutral asset.`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+
+        if (rule.requireFlag && !predicateRequiresFlag(storylet.condition, rule.requireFlag)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: rule.severity ?? "error",
+                tier: 2,
+                code: "COHERENCE_FLAG_GUARD_MISSING",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                entityId: rule.id,
+                message: `Storylet "${storylet.id}" uses ${matchedAsset} (rule "${rule.id}") without enforcing flag "${rule.requireFlag}" in its condition.`,
+                hint: `Add { "op": "has_flag", "flag": "${rule.requireFlag}" } to storylet.condition.`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
     }
   }
 
