@@ -1099,11 +1099,18 @@ button:focus-visible {
 }
 
 .bottom-nav.three-tabs {
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.bottom-nav.four-tabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  gap: 4px;
 }
 
 .nav-tab {
   min-height: 44px;
+  min-width: 0;
   padding: 6px 10px;
   border-radius: 10px;
   border: 1px solid transparent;
@@ -1118,6 +1125,26 @@ button:focus-visible {
   justify-content: center;
   gap: 7px;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.nav-tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.bottom-nav.four-tabs .nav-tab {
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 4px;
+  font-size: 0.7rem;
+  line-height: 1.2;
+}
+
+.bottom-nav.four-tabs .nav-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .nav-tab:hover {
@@ -1854,6 +1881,266 @@ button:focus-visible {
 
 .journal-delta-chip.neg {
   color: var(--danger);
+}
+
+.journal-delta-chip.accent {
+  color: var(--accent-ink);
+}
+
+.journal-delta-chip.neutral {
+  color: var(--teal-ink);
+}
+
+/* ── Gameplay Event Logs Tab ───────────────────────────────────────────────── */
+
+.logs-view {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.logs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.logs-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.logs-title {
+  font-family: var(--font-serif);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.logs-count-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule);
+  color: var(--ink-muted);
+}
+
+.logs-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.logs-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.logs-filter-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-elevated);
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.logs-filter-btn:hover {
+  color: var(--ink);
+  background: var(--paper-sunk);
+}
+
+.logs-filter-btn.active {
+  background: var(--ink);
+  color: var(--paper-elevated);
+  border-color: var(--ink);
+}
+
+.logs-state-drawer {
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.logs-state-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.logs-state-summary::-webkit-details-marker {
+  display: none;
+}
+
+.logs-state-summary-meta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.logs-state-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--rule);
+}
+
+.logs-state-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.logs-state-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.logs-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.logs-empty {
+  padding: 18px 14px;
+  background: var(--paper-elevated);
+  border: 1px dashed var(--rule-strong);
+  border-radius: 10px;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.log-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--rule-strong);
+  border-radius: 10px;
+}
+
+.log-entry.kind-choice,
+.log-entry.kind-ending {
+  border-left-color: var(--accent-ink);
+}
+
+.log-entry.kind-storylet {
+  border-left-color: var(--teal-ink);
+}
+
+.log-entry.kind-action {
+  border-left-color: var(--good);
+}
+
+.log-entry-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.log-kind-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--paper-sunk);
+  color: var(--ink-muted);
+}
+
+.log-kind-pill.kind-choice,
+.log-kind-pill.kind-ending {
+  color: var(--accent-ink);
+}
+
+.log-kind-pill.kind-storylet {
+  color: var(--teal-ink);
+}
+
+.log-kind-pill.kind-action {
+  color: var(--good);
+}
+
+.log-pos {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-entry-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.log-entry-sub {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+.log-entry-detail {
+  font-size: 0.8rem;
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.logs-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.log-tag {
+  font-family: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 1px 5px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .item-unavailable-note {

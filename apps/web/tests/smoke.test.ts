@@ -273,7 +273,7 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     expect(truncated[2]?.endsWith("…")).toBe(true);
   });
 
-  test("renders 2-tab non-opt-in shell without Cast or Shop", async () => {
+  test("renders 3-tab non-opt-in shell (Story, Logs, Character) without Cast or Shop", async () => {
     if (!browser) throw new Error("Browser missing");
     if (!existsSync(join(ISLAND_DIST_DIR, "manifest.json"))) {
       throw new Error("worlds/island-7-days/dist/ missing. Run `zerostory build` first.");
@@ -297,8 +297,9 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     try {
       await page.goto(`${islandPreview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
       await page.waitForSelector(".story-title");
-      expect(await page.locator(".bottom-nav .nav-tab").count()).toBe(2);
+      expect(await page.locator(".bottom-nav .nav-tab").count()).toBe(3);
       expect(await page.locator('button[data-tab="cast"]').count()).toBe(0);
+      expect(await page.locator('button[data-tab="logs"]').count()).toBe(1);
       await page.locator('button[data-tab="character"]').click();
       await page.waitForSelector(".character-view");
       expect(await page.locator("[data-shop-drawer]").count()).toBe(0);
@@ -309,7 +310,7 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     }
   }, 30_000);
 
-  test("renders 3-tab shell, unbounded stat badge, Cast actions, gifting, consumables, and Shop on lighthouse-test", async () => {
+  test("renders 4-tab shell, unbounded stat badge, Cast actions, gifting, consumables, Logs tab, and Shop on lighthouse-test", async () => {
     if (!browser || !preview) throw new Error("Setup missing");
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
@@ -324,8 +325,8 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await page.goto(`${preview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
       await page.waitForSelector(".story-title");
 
-      // 3-tab bottom nav + unbounded money stat without progress bar + pre-click action effect chips
-      expect(await page.locator(".bottom-nav .nav-tab").count()).toBe(3);
+      // 4-tab bottom nav + unbounded money stat without progress bar + pre-click action effect chips
+      expect(await page.locator(".bottom-nav .nav-tab").count()).toBe(4);
       expect(await page.locator('[data-stat-id="money"] .stat-unbounded-badge').count()).toBe(1);
       expect(await page.locator('[data-stat-id="money"] .stat-bar').count()).toBe(0);
       expect(
@@ -770,4 +771,75 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       rmSync(tmpDist, { recursive: true, force: true });
     }
   }, 45_000);
+
+  test("Logs tab records live storylets, choices, deltas, actions, endings, filters, and stays overflow-free at 360x640 Thai", async () => {
+    if (!browser || !preview) throw new Error("Setup missing");
+    const context = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    try {
+      await page.goto(`${preview.url}/?lang=th&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".story-title");
+
+      // Make a storylet choice and an off-storylet purchase
+      await page.locator(".action-btn[data-action-id]").first().click();
+      await page.waitForTimeout(80);
+      await page.locator('button[data-tab="character"]').click();
+      await page.waitForSelector("[data-shop-drawer]");
+      await page.locator('button[data-buy-item="thermos_tea"]').click();
+      await page.waitForTimeout(60);
+
+      // Open Logs tab and verify recorded entries + zero horizontal overflow at 360x640 Thai
+      await page.locator('button[data-tab="logs"]').click();
+      await page.waitForSelector('[data-logs-view="true"]');
+
+      const overflowLogs = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1,
+      );
+      expect(overflowLogs).toBe(false);
+
+      expect(await page.locator('[data-log-kind="session"]').count()).toBe(1);
+      expect(await page.locator('[data-log-kind="storylet"]').count()).toBeGreaterThanOrEqual(2);
+      expect(await page.locator('[data-log-kind="choice"]').count()).toBe(1);
+      expect(await page.locator('[data-log-kind="action"]').count()).toBe(1);
+      expect(
+        await page.locator('[data-log-kind="choice"] .journal-delta-chip').count(),
+      ).toBeGreaterThan(0);
+
+      // Filter by Actions -> only action entry visible
+      await page.locator('button[data-log-filter="action"]').click();
+      expect(await page.locator("[data-logs-feed] .log-entry").count()).toBe(1);
+      expect(await page.locator('[data-log-kind="action"]').count()).toBe(1);
+
+      // Filter back to All and toggle state snapshot drawer
+      await page.locator('button[data-log-filter="all"]').click();
+      await page.locator('[data-logs-state="true"] summary').click();
+      expect(await page.locator('[data-logs-state="true"]').getAttribute("open")).not.toBeNull();
+
+      // Clear logs -> shows empty state
+      await page.locator('button[data-action="clear-logs"]').click();
+      await page.waitForSelector('[data-logs-empty="true"]');
+
+      // Play through to ending and verify ending entry appears in Logs tab
+      await page.locator('button[data-tab="story"]').click();
+      for (let step = 0; step < 12; step++) {
+        if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
+        await page.locator(".action-btn[data-action-id]").first().click();
+        await page.waitForTimeout(80);
+      }
+      await page.locator('button[data-tab="logs"]').click();
+      await page.waitForSelector('[data-log-kind="ending"]');
+
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
 });

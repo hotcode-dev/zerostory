@@ -3,8 +3,10 @@ import {
   type CompendiumEntryView,
   type CompendiumSectionView,
   DeterministicButtonRouter,
+  type DispatchOffStoryletResponse,
   GameSession,
   type SessionView,
+  type TickFocusResponse,
   createFetchFetcher,
   deserializeState,
   evaluateEnding,
@@ -18,6 +20,13 @@ import type {
 } from "@zerostory/schema";
 import { createAudioPlayer } from "./audio-player.ts";
 import { type CharacterCardLayer, renderResultCardPng, shareResultCard } from "./card-renderer.ts";
+import {
+  GameEventLog,
+  type GameLogFilter,
+  type GameLogKind,
+  extractTurnDeltaChips,
+  formatLogsPlainText,
+} from "./event-log.ts";
 
 class SafeStorage {
   private readonly memory = new Map<string, string>();
@@ -130,6 +139,7 @@ const ICON_CAST = [
   "M2.5 20a5.5 5.5 0 0 1 11 0",
   "M15 19.5a4.5 4.5 0 0 1 6.5-4",
 ];
+const ICON_LOGS = ["M8 6h12", "M8 12h12", "M8 18h12", "M4 6h.01", "M4 12h.01", "M4 18h.01"];
 const ICON_CHEVRON = ["M9 6l6 6-6 6"];
 const ICON_AUDIO_ON = [
   "M11 5L6 9H2v6h4l5 4V5z",
@@ -289,7 +299,7 @@ async function boot(): Promise<void> {
   }
 
   let busy = false;
-  let activeTab: "story" | "cast" | "character" = "story";
+  let activeTab: "story" | "cast" | "logs" | "character" = "story";
   let compendiumOpen = false;
   let activeStatTipId: string | null = null;
   let openGiftNpcId: string | null = null;
@@ -300,6 +310,13 @@ async function boot(): Promise<void> {
   let renderedCardUrl: string | null = null;
   let renderedCardKey: string | null = null;
   let characterFailed = false;
+
+  // Live gameplay & engine event log state
+  const eventLog = new GameEventLog();
+  let logFilter: GameLogFilter = "all";
+  let logsStateOpen = false;
+  let logsCopied = false;
+  let logsCopyTimerId: number | null = null;
 
   // Focus Auto-Tick scheduler state
   let desiredSpeed: FocusSpeed = "pause";
@@ -325,8 +342,201 @@ async function boot(): Promise<void> {
     const val = session.translateUi(key);
     return val === key && fallback !== undefined ? fallback : val;
   };
+  const logText = (locale: string, key: string, en: string, th: string) =>
+    ui(key, locale === "th" ? th : en);
   const audio = createAudioPlayer(storage);
   const randomSeed = () => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
+
+  function logStoryletEntered(view: SessionView, subtitle?: string): void {
+    const storylet = view.currentStorylet;
+    if (!storylet) return;
+    const tags = [storylet.id, storylet.chunkId];
+    if (view.activeNpc) tags.push(view.activeNpc.id);
+    const sub =
+      subtitle && view.activeNpc
+        ? `${subtitle} · ${view.activeNpc.name}`
+        : (subtitle ?? view.activeNpc?.name);
+    eventLog.push({
+      kind: "storylet",
+      phase: view.phase,
+      tick: view.tick,
+      turn: view.turn,
+      title: storylet.title,
+      ...(sub ? { subtitle: sub } : {}),
+      tags,
+      deltas: [],
+    });
+  }
+
+  function logEndingReached(view: SessionView): void {
+    if (!view.ending) return;
+    const tags = [view.ending.id, view.ending.category];
+    const archetype = view.resultCardPayload?.archetypeTitle;
+    eventLog.push({
+      kind: "ending",
+      phase: view.phase,
+      tick: view.tick,
+      turn: view.turn,
+      title: view.ending.title,
+      ...(archetype ? { subtitle: archetype } : {}),
+      detail: view.ending.epilogue,
+      tags,
+      deltas: [],
+    });
+  }
+
+  function recordInitialSession(view: SessionView, isReset: boolean): void {
+    const title = isReset
+      ? logText(view.locale, "ui.logs.session_reset", "New run started", "เริ่มรอบใหม่")
+      : view.hydrationStatus === "restored"
+        ? logText(view.locale, "ui.logs.session_restored", "Run restored", "โหลดเซฟเดิม")
+        : logText(view.locale, "ui.logs.session_started", "Run started", "เริ่มการเล่น");
+    const subtitle = view.persona
+      ? `${view.persona.displayName}${view.persona.subtitle ? ` · ${view.persona.subtitle}` : ""}`
+      : undefined;
+    eventLog.push({
+      kind: "session",
+      phase: view.phase,
+      tick: view.tick,
+      turn: view.turn,
+      title,
+      ...(subtitle ? { subtitle } : {}),
+      tags: [`seed:${view.state.seed}`, view.hydrationStatus, `lang:${view.locale}`],
+      deltas: [],
+    });
+    if (view.ending) {
+      logEndingReached(view);
+    } else if (view.currentStorylet) {
+      logStoryletEntered(view);
+    }
+  }
+
+  function recordChoiceEvent(prevView: SessionView, nextView: SessionView, actionId: string): void {
+    const prevStorylet = prevView.currentStorylet;
+    const matchedAction = prevStorylet?.actions.find((a) => a.id === actionId);
+    const tags: string[] = [];
+    if (prevStorylet) tags.push(prevStorylet.id);
+    tags.push(actionId);
+    if (matchedAction && matchedAction.timeCost > 0) {
+      tags.push(`+${matchedAction.timeCost}t`);
+    }
+    eventLog.push({
+      kind: "choice",
+      phase: nextView.phase,
+      tick: nextView.tick,
+      turn: nextView.turn,
+      title: matchedAction?.label ?? actionId,
+      ...(prevStorylet ? { subtitle: prevStorylet.title } : {}),
+      ...(nextView.lastOutcomeText ? { detail: nextView.lastOutcomeText } : {}),
+      tags,
+      deltas: extractTurnDeltaChips(nextView.turnDelta, nextView, prevView),
+    });
+    if (nextView.isGameOver && nextView.ending) {
+      logEndingReached(nextView);
+    } else if (nextView.currentStorylet) {
+      logStoryletEntered(nextView);
+    }
+  }
+
+  function recordFocusTickEvent(prevView: SessionView, res: TickFocusResponse): void {
+    const nextView = res.view;
+    if (!res.ok) {
+      eventLog.push({
+        kind: "system",
+        phase: nextView.phase,
+        tick: nextView.tick,
+        turn: nextView.turn,
+        title: logText(
+          nextView.locale,
+          "ui.logs.focus_skipped",
+          "Focus tick skipped",
+          "ข้ามรอบโฟกัส",
+        ),
+        ...(res.reason ? { detail: res.reason } : {}),
+        tags: ["focus_tick"],
+        deltas: [],
+      });
+      return;
+    }
+    const latestJournal = nextView.journal[nextView.journal.length - 1];
+    const focusId = latestJournal?.focusId ?? nextView.activeFocusId ?? "focus";
+    const tags = [focusId];
+    if (latestJournal) tags.push(`tick:${latestJournal.focusTicks}`);
+    if (res.interrupted) tags.push("interrupt");
+    eventLog.push({
+      kind: "focus",
+      phase: nextView.phase,
+      tick: nextView.tick,
+      turn: nextView.turn,
+      title: latestJournal?.focusLabel ?? focusId,
+      ...(latestJournal?.text ? { detail: latestJournal.text } : {}),
+      tags,
+      deltas: extractTurnDeltaChips(nextView.turnDelta, nextView, prevView),
+    });
+    if (nextView.isGameOver && nextView.ending) {
+      logEndingReached(nextView);
+    } else if (res.interrupted && nextView.currentStorylet) {
+      logStoryletEntered(
+        nextView,
+        logText(nextView.locale, "ui.logs.focus_interrupt", "Focus interrupt", "เหตุการณ์แทรก"),
+      );
+    }
+  }
+
+  function recordOffStoryletEvent(
+    prevView: SessionView,
+    cmd: OffStoryletCommand,
+    res: DispatchOffStoryletResponse,
+  ): void {
+    const nextView = res.view;
+    const findItemLabel = (itemId: string) =>
+      prevView.inventoryItems.find((i) => i.id === itemId)?.label ??
+      prevView.shopItems.find((i) => i.id === itemId)?.label ??
+      nextView.inventoryItems.find((i) => i.id === itemId)?.label ??
+      itemId;
+    const findNpcName = (npcId: string) =>
+      prevView.cast?.find((n) => n.id === npcId)?.name ??
+      nextView.cast?.find((n) => n.id === npcId)?.name ??
+      npcId;
+
+    let title: string;
+    const tags: string[] = [cmd.kind];
+    if (cmd.kind === "buy_item") {
+      title = `${logText(nextView.locale, "ui.logs.bought", "Bought", "ซื้อ")} ${findItemLabel(cmd.itemId)}`;
+      tags.push(cmd.itemId);
+    } else if (cmd.kind === "use_item") {
+      title = `${logText(nextView.locale, "ui.logs.used", "Used", "ใช้")} ${findItemLabel(cmd.itemId)}`;
+      tags.push(cmd.itemId);
+    } else if (cmd.kind === "gift_item") {
+      title = `${logText(nextView.locale, "ui.logs.gifted", "Gifted", "มอบ")} ${findItemLabel(cmd.itemId)} → ${findNpcName(cmd.npcId)}`;
+      tags.push(cmd.itemId, cmd.npcId);
+    } else {
+      const npc = prevView.cast?.find((n) => n.id === cmd.npcId);
+      const actLabel = npc?.actions.find((a) => a.id === cmd.actionId)?.label ?? cmd.actionId;
+      title = `${actLabel} · ${findNpcName(cmd.npcId)}`;
+      tags.push(cmd.actionId, cmd.npcId);
+    }
+
+    const subtitle = !res.ok
+      ? `${logText(nextView.locale, "ui.logs.rejected", "Rejected", "ไม่สำเร็จ")}${res.reason ? `: ${res.reason}` : ""}`
+      : undefined;
+
+    eventLog.push({
+      kind: "action",
+      phase: nextView.phase,
+      tick: nextView.tick,
+      turn: nextView.turn,
+      title,
+      ...(subtitle ? { subtitle } : {}),
+      ...(nextView.lastOutcomeText ? { detail: nextView.lastOutcomeText } : {}),
+      tags,
+      deltas: res.ok ? extractTurnDeltaChips(nextView.turnDelta, nextView, prevView) : [],
+    });
+
+    if (res.ok && nextView.isGameOver && nextView.ending) {
+      logEndingReached(nextView);
+    }
+  }
 
   function cancelFocusTimer(): void {
     timerEpoch += 1;
@@ -838,7 +1048,19 @@ async function boot(): Promise<void> {
       }
       btn.addEventListener("click", () => {
         if (busy || !mode.available) return;
+        const prevFocusId = view.activeFocusId;
         const nextView = session.setActiveFocus(mode.id);
+        if (prevFocusId !== mode.id) {
+          eventLog.push({
+            kind: "focus",
+            phase: nextView.phase,
+            tick: nextView.tick,
+            turn: nextView.turn,
+            title: `${logText(nextView.locale, "ui.logs.focus_switched", "Focus", "โฟกัส")} → ${mode.label}`,
+            tags: ["focus_mode", mode.id],
+            deltas: [],
+          });
+        }
         audio.syncScene(nextView);
         render(nextView);
       });
@@ -1560,9 +1782,269 @@ async function boot(): Promise<void> {
     return wrap;
   }
 
+  function renderLogsView(view: SessionView): HTMLElement {
+    const loc = view.locale;
+    const allEntries = eventLog.getAll();
+    const showFocusFilter = Boolean(view.focusModes) || eventLog.hasKind("focus");
+    const showActionFilter =
+      view.cast !== undefined ||
+      view.shopItems.length > 0 ||
+      view.inventoryItems.length > 0 ||
+      eventLog.hasKind("action");
+
+    if (logFilter === "focus" && !showFocusFilter) logFilter = "all";
+    if (logFilter === "action" && !showActionFilter) logFilter = "all";
+
+    const filtered = eventLog.filter(logFilter);
+
+    const wrap = createEl("section", "logs-view");
+    wrap.dataset.logsView = "true";
+    wrap.setAttribute("aria-label", logText(loc, "ui.logs.heading", "Event Logs", "บันทึกเหตุการณ์"));
+
+    const header = createEl("div", "logs-header");
+    const titleGroup = createEl("div", "logs-title-group");
+    titleGroup.appendChild(
+      createEl("h1", "logs-title", logText(loc, "ui.logs.heading", "Event Logs", "บันทึกเหตุการณ์")),
+    );
+    const countPill = createEl("span", "logs-count-pill", String(allEntries.length));
+    countPill.dataset.logsCount = String(allEntries.length);
+    titleGroup.appendChild(countPill);
+    header.appendChild(titleGroup);
+
+    const controls = createEl("div", "logs-controls");
+    const copyBtn = createEl(
+      "button",
+      "mini-btn",
+      logsCopied
+        ? logText(loc, "ui.logs.copied", "Copied", "คัดลอกแล้ว")
+        : logText(loc, "ui.logs.copy", "Copy", "คัดลอก"),
+    );
+    copyBtn.type = "button";
+    copyBtn.disabled = filtered.length === 0;
+    copyBtn.dataset.action = "copy-logs";
+    copyBtn.addEventListener("click", () => {
+      const text = formatLogsPlainText(filtered, view.worldTitle, view.state.seed);
+      try {
+        void navigator.clipboard?.writeText(text);
+      } catch {
+        // Ignore restricted clipboard environments
+      }
+      logsCopied = true;
+      if (logsCopyTimerId !== null) window.clearTimeout(logsCopyTimerId);
+      logsCopyTimerId = window.setTimeout(() => {
+        logsCopyTimerId = null;
+        logsCopied = false;
+        if (activeTab === "logs") render(session.getView());
+      }, 1500);
+      render(session.getView());
+    });
+    controls.appendChild(copyBtn);
+
+    const clearBtn = createEl("button", "mini-btn", logText(loc, "ui.logs.clear", "Clear", "ล้าง"));
+    clearBtn.type = "button";
+    clearBtn.disabled = allEntries.length === 0;
+    clearBtn.dataset.action = "clear-logs";
+    clearBtn.addEventListener("click", () => {
+      eventLog.clear();
+      logsCopied = false;
+      render(session.getView());
+    });
+    controls.appendChild(clearBtn);
+    header.appendChild(controls);
+    wrap.appendChild(header);
+
+    // Filter chips
+    const filterRow = createEl("div", "logs-filters");
+    filterRow.dataset.logsFilters = "true";
+    filterRow.setAttribute("role", "group");
+    filterRow.setAttribute(
+      "aria-label",
+      logText(loc, "ui.logs.filter_label", "Filter logs", "กรองบันทึก"),
+    );
+    const filterDefs: Array<{ id: GameLogFilter; label: string }> = [
+      { id: "all", label: logText(loc, "ui.logs.filter_all", "All", "ทั้งหมด") },
+      { id: "story", label: logText(loc, "ui.logs.filter_story", "Story", "เนื้อเรื่อง") },
+    ];
+    if (showFocusFilter) {
+      filterDefs.push({
+        id: "focus",
+        label: logText(loc, "ui.logs.filter_focus", "Focus", "โฟกัส"),
+      });
+    }
+    if (showActionFilter) {
+      filterDefs.push({
+        id: "action",
+        label: logText(loc, "ui.logs.filter_action", "Actions", "คำสั่ง"),
+      });
+    }
+    filterDefs.push({
+      id: "system",
+      label: logText(loc, "ui.logs.filter_system", "System", "ระบบ"),
+    });
+
+    for (const def of filterDefs) {
+      const btn = createEl(
+        "button",
+        logFilter === def.id ? "logs-filter-btn active" : "logs-filter-btn",
+        def.label,
+      );
+      btn.type = "button";
+      btn.dataset.logFilter = def.id;
+      btn.setAttribute("aria-pressed", String(logFilter === def.id));
+      btn.addEventListener("click", () => {
+        logFilter = def.id;
+        render(session.getView());
+      });
+      filterRow.appendChild(btn);
+    }
+    wrap.appendChild(filterRow);
+
+    // Collapsible live engine state snapshot
+    const stateDrawer = createEl("details", "logs-state-drawer");
+    stateDrawer.dataset.logsState = "true";
+    stateDrawer.open = logsStateOpen;
+    stateDrawer.addEventListener("toggle", () => {
+      logsStateOpen = stateDrawer.open;
+    });
+    const stateSummary = createEl("summary", "logs-state-summary");
+    stateSummary.appendChild(
+      createEl(
+        "span",
+        "logs-state-summary-title",
+        `${logText(loc, "ui.logs.state", "State", "สถานะ")} · #${view.state.seed}`,
+      ),
+    );
+    stateSummary.appendChild(
+      createEl(
+        "span",
+        "logs-state-summary-meta",
+        `P${view.phase}·T${view.tick} · ${logText(loc, "ui.logs.flags", "Flags", "แฟล็ก")} ${view.state.flags.length}`,
+      ),
+    );
+    stateDrawer.appendChild(stateSummary);
+
+    const stateBody = createEl("div", "logs-state-body");
+    const flagsGroup = createEl("div", "logs-state-group");
+    flagsGroup.appendChild(
+      createEl("span", "logs-state-label", logText(loc, "ui.logs.flags", "Flags", "แฟล็ก")),
+    );
+    if (view.state.flags.length === 0) {
+      flagsGroup.appendChild(
+        createEl("span", "empty-note", logText(loc, "ui.logs.none", "None", "ไม่มี")),
+      );
+    } else {
+      const flagWrap = createEl("div", "logs-tag-row");
+      for (const flag of view.state.flags) {
+        flagWrap.appendChild(createEl("span", "log-tag", flag));
+      }
+      flagsGroup.appendChild(flagWrap);
+    }
+    stateBody.appendChild(flagsGroup);
+
+    if (view.axes.length > 0) {
+      const axesGroup = createEl("div", "logs-state-group");
+      axesGroup.appendChild(
+        createEl("span", "logs-state-label", logText(loc, "ui.logs.axes", "Axes", "แกน")),
+      );
+      const axisWrap = createEl("div", "logs-tag-row");
+      for (const axis of view.axes) {
+        axisWrap.appendChild(createEl("span", "log-tag", `${axis.label}: ${axis.value}`));
+      }
+      axesGroup.appendChild(axisWrap);
+      stateBody.appendChild(axesGroup);
+    }
+
+    const metaGroup = createEl("div", "logs-state-group");
+    metaGroup.appendChild(
+      createEl("span", "logs-state-label", logText(loc, "ui.logs.runtime", "Runtime", "รันไทม์")),
+    );
+    const metaRow = createEl("div", "logs-tag-row");
+    metaRow.appendChild(createEl("span", "log-tag", `turn:${view.turn}`));
+    metaRow.appendChild(
+      createEl("span", "log-tag", `visited:${Object.keys(view.state.visitedStorylets).length}`),
+    );
+    metaRow.appendChild(createEl("span", "log-tag", `chunks:${view.state.loadedChunkIds.length}`));
+    if (view.state.focusTicks !== undefined) {
+      metaRow.appendChild(createEl("span", "log-tag", `focusTicks:${view.state.focusTicks}`));
+    }
+    metaGroup.appendChild(metaRow);
+    stateBody.appendChild(metaGroup);
+
+    stateDrawer.appendChild(stateBody);
+    wrap.appendChild(stateDrawer);
+
+    // Event feed (newest first)
+    const feed = createEl("div", "logs-feed");
+    feed.dataset.logsFeed = "true";
+
+    const kindLabels: Record<GameLogKind, string> = {
+      session: logText(loc, "ui.logs.kind_session", "Session", "เซสชัน"),
+      storylet: logText(loc, "ui.logs.kind_storylet", "Storylet", "เหตุการณ์"),
+      choice: logText(loc, "ui.logs.kind_choice", "Choice", "ตัวเลือก"),
+      focus: logText(loc, "ui.logs.kind_focus", "Focus", "โฟกัส"),
+      action: logText(loc, "ui.logs.kind_action", "Action", "คำสั่ง"),
+      ending: logText(loc, "ui.logs.kind_ending", "Ending", "ตอนจบ"),
+      system: logText(loc, "ui.logs.kind_system", "System", "ระบบ"),
+    };
+
+    if (filtered.length === 0) {
+      const empty = createEl(
+        "p",
+        "logs-empty",
+        logText(loc, "ui.logs.empty", "No gameplay events recorded yet.", "ยังไม่มีบันทึกเหตุการณ์"),
+      );
+      empty.dataset.logsEmpty = "true";
+      feed.appendChild(empty);
+    } else {
+      for (const entry of [...filtered].reverse()) {
+        const card = createEl("article", `log-entry kind-${entry.kind}`);
+        card.dataset.logKind = entry.kind;
+        card.dataset.logId = String(entry.id);
+
+        const meta = createEl("div", "log-entry-meta");
+        meta.appendChild(
+          createEl("span", `log-kind-pill kind-${entry.kind}`, kindLabels[entry.kind]),
+        );
+        meta.appendChild(
+          createEl("span", "log-pos", `P${entry.phase}·T${entry.tick} · #${entry.turn}`),
+        );
+        card.appendChild(meta);
+
+        card.appendChild(createEl("h2", "log-entry-title", entry.title));
+        if (entry.subtitle) {
+          card.appendChild(createEl("p", "log-entry-sub", entry.subtitle));
+        }
+        if (entry.detail) {
+          card.appendChild(createEl("p", "log-entry-detail", entry.detail));
+        }
+
+        if (entry.deltas.length > 0) {
+          const deltas = createEl("div", "journal-deltas");
+          for (const d of entry.deltas) {
+            deltas.appendChild(createEl("span", `journal-delta-chip ${d.tone}`, d.label));
+          }
+          card.appendChild(deltas);
+        }
+
+        if (entry.tags.length > 0) {
+          const tags = createEl("div", "logs-tag-row");
+          for (const tag of entry.tags) {
+            tags.appendChild(createEl("span", "log-tag", tag));
+          }
+          card.appendChild(tags);
+        }
+
+        feed.appendChild(card);
+      }
+    }
+
+    wrap.appendChild(feed);
+    return wrap;
+  }
+
   function renderBottomNav(view: SessionView): HTMLElement {
     const hasCast = view.cast !== undefined;
-    const nav = createEl("nav", hasCast ? "bottom-nav three-tabs" : "bottom-nav");
+    const nav = createEl("nav", hasCast ? "bottom-nav four-tabs" : "bottom-nav three-tabs");
 
     const storyTab = createEl(
       "button",
@@ -1597,6 +2079,24 @@ async function boot(): Promise<void> {
       });
       nav.appendChild(castTab);
     }
+
+    const logsTab = createEl(
+      "button",
+      activeTab === "logs" && !compendiumOpen ? "nav-tab active" : "nav-tab",
+    );
+    logsTab.type = "button";
+    logsTab.dataset.tab = "logs";
+    logsTab.appendChild(createIconSvg(ICON_LOGS, "nav-icon"));
+    logsTab.appendChild(
+      createEl("span", undefined, logText(view.locale, "ui.nav_logs", "Logs", "บันทึก")),
+    );
+    logsTab.addEventListener("click", () => {
+      cancelFocusTimer();
+      activeTab = "logs";
+      compendiumOpen = false;
+      render(session.getView());
+    });
+    nav.appendChild(logsTab);
 
     const charTab = createEl(
       "button",
@@ -1731,6 +2231,8 @@ async function boot(): Promise<void> {
       viewportSlot.replaceChildren(renderCompendiumView(view));
     } else if (activeTab === "cast" && view.cast !== undefined) {
       viewportSlot.replaceChildren(renderCastView(view));
+    } else if (activeTab === "logs") {
+      viewportSlot.replaceChildren(renderLogsView(view));
     } else if (activeTab === "character") {
       viewportSlot.replaceChildren(renderCharacterView(view));
     } else {
@@ -1754,13 +2256,15 @@ async function boot(): Promise<void> {
   async function handleFocusTick(): Promise<void> {
     if (busy) return;
     cancelFocusTimer();
+    const prevView = session.getView();
     busy = true;
     errorMessage = null;
     retryHandler = null;
-    render(session.getView());
+    render(prevView);
     try {
       const res = await session.tickFocus();
       busy = false;
+      recordFocusTickEvent(prevView, res);
       if (res.ok) {
         if (!res.interrupted && res.sfxUrl) {
           audio.playSfx(res.sfxUrl);
@@ -1782,23 +2286,35 @@ async function boot(): Promise<void> {
       desiredSpeed = "pause";
       errorMessage = ui("ui.network_error", "Network error.");
       retryHandler = () => handleFocusTick();
-      render(session.getView());
+      const cur = session.getView();
+      eventLog.push({
+        kind: "system",
+        phase: cur.phase,
+        tick: cur.tick,
+        turn: cur.turn,
+        title: errorMessage,
+        tags: ["error", "focus_tick"],
+        deltas: [],
+      });
+      render(cur);
     }
   }
 
   async function handleChoice(actionId: string): Promise<void> {
     if (busy) return;
     cancelFocusTimer();
-    const matchedAction = session.getView().currentStorylet?.actions.find((a) => a.id === actionId);
+    const prevView = session.getView();
+    const matchedAction = prevView.currentStorylet?.actions.find((a) => a.id === actionId);
     audio.playSfx(matchedAction?.sfxUrl);
     busy = true;
     errorMessage = null;
     retryHandler = null;
     openGiftNpcId = null;
-    render(session.getView());
+    render(prevView);
     try {
       const nextView = await session.choose({ kind: "button", actionId });
       busy = false;
+      recordChoiceEvent(prevView, nextView, actionId);
       audio.syncScene(nextView);
       if (nextView.isGameOver) {
         desiredSpeed = "pause";
@@ -1817,19 +2333,31 @@ async function boot(): Promise<void> {
       desiredSpeed = "pause";
       errorMessage = ui("ui.network_error", "Network error.");
       retryHandler = () => handleChoice(actionId);
-      render(session.getView());
+      const cur = session.getView();
+      eventLog.push({
+        kind: "system",
+        phase: cur.phase,
+        tick: cur.tick,
+        turn: cur.turn,
+        title: errorMessage,
+        tags: ["error", "choice", actionId],
+        deltas: [],
+      });
+      render(cur);
     }
   }
 
   async function handleOffStorylet(cmd: OffStoryletCommand): Promise<void> {
     if (busy) return;
     cancelFocusTimer();
+    const prevView = session.getView();
     busy = true;
     errorMessage = null;
     retryHandler = null;
-    render(session.getView());
+    render(prevView);
     try {
       const res = await session.dispatchOffStorylet(cmd);
+      recordOffStoryletEvent(prevView, cmd, res);
       if (res.ok) {
         if (cmd.kind === "gift_item") {
           openGiftNpcId = null;
@@ -1847,12 +2375,23 @@ async function boot(): Promise<void> {
       busy = false;
       desiredSpeed = "pause";
       errorMessage = ui("ui.network_error", "Network error.");
-      render(session.getView());
+      const cur = session.getView();
+      eventLog.push({
+        kind: "system",
+        phase: cur.phase,
+        tick: cur.tick,
+        turn: cur.turn,
+        title: errorMessage,
+        tags: ["error", cmd.kind],
+        deltas: [],
+      });
+      render(cur);
     }
   }
 
   async function handleSwitchLocale(lang: string): Promise<void> {
     if (busy) return;
+    const prevLocale = session.getView().locale;
     busy = true;
     errorMessage = null;
     retryHandler = null;
@@ -1860,6 +2399,17 @@ async function boot(): Promise<void> {
     try {
       const nextView = await session.switchLocale(lang);
       busy = false;
+      if (prevLocale !== nextView.locale) {
+        eventLog.push({
+          kind: "system",
+          phase: nextView.phase,
+          tick: nextView.tick,
+          turn: nextView.turn,
+          title: `${logText(nextView.locale, "ui.logs.locale_switched", "Locale", "ภาษา")} → ${nextView.locale.toUpperCase()}`,
+          tags: ["locale", nextView.locale],
+          deltas: [],
+        });
+      }
       render(nextView);
     } catch {
       busy = false;
@@ -1886,6 +2436,9 @@ async function boot(): Promise<void> {
       storage.removeItem(saveKey);
       const nextView = await session.reset(randomSeed());
       busy = false;
+      eventLog.clear();
+      logsCopied = false;
+      recordInitialSession(nextView, true);
       audio.syncScene(nextView);
       render(nextView);
     } catch {
@@ -1896,6 +2449,7 @@ async function boot(): Promise<void> {
   }
 
   const initialView = session.getView();
+  recordInitialSession(initialView, false);
   audio.syncScene(initialView);
   render(initialView);
 }
