@@ -38,10 +38,15 @@ export const CharacterMoodRuleSchema = z.object({
 });
 export type CharacterMoodRule = z.infer<typeof CharacterMoodRuleSchema>;
 
-export const CharacterAgeStageRuleSchema = z.object({
-  stage: CharacterAgeStageSchema,
-  minPhase: z.number().int().min(1),
-});
+export const CharacterAgeStageRuleSchema = z
+  .object({
+    stage: CharacterAgeStageSchema,
+    minPhase: z.number().int().min(1).optional(),
+    minAge: z.number().int().min(0).optional(),
+  })
+  .refine((r) => r.minPhase !== undefined || r.minAge !== undefined, {
+    message: "CharacterAgeStageRule must specify minPhase or minAge.",
+  });
 export type CharacterAgeStageRule = z.infer<typeof CharacterAgeStageRuleSchema>;
 
 export const CharacterGeneratorConfigSchema = z.object({

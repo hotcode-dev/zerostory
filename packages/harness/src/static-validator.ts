@@ -116,6 +116,7 @@ export function collectPredicateRefs(predicate: Predicate): {
         visit(p.predicate);
         break;
       case "cmp_phase":
+      case "cmp_age":
       case "tick_between":
         break;
     }
@@ -182,6 +183,7 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
         npcTargets.push(e.target);
         break;
       case "advance_phase":
+      case "age_delta":
         break;
     }
   }
@@ -278,6 +280,7 @@ export function predicateRequiresItem(predicate: Predicate | undefined, item: st
     case "cmp":
     case "has_flag":
     case "cmp_phase":
+    case "cmp_age":
     case "tick_between":
     case "npc_exists":
     case "npc_affinity":

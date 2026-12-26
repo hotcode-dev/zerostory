@@ -70,7 +70,7 @@ export function resolveCharacterState(
     ? { selfNpcId: opts.npc.id, phaseOverride: effectivePhase }
     : undefined;
   const mood = resolveCharacterMood(state, config, opts, evalCtx);
-  const ageStage = resolveCharacterAgeStage(effectivePhase, config);
+  const ageStage = resolveCharacterAgeStage(state, effectivePhase, config, Boolean(opts.npc));
   return { seed, mood, ageStage };
 }
 
@@ -327,18 +327,36 @@ function resolveCharacterMood(
 }
 
 function resolveCharacterAgeStage(
+  state: GameState,
   effectivePhase: number,
   config: GlobalCharacterConfig,
+  isNpc = false,
 ): CharacterAgeStage {
   const ageStages = config.ageStages;
   if (!ageStages || ageStages.length === 0) {
     return "adult";
   }
 
-  const ordered = [...ageStages].sort((a, b) => a.minPhase - b.minPhase);
+  const useAge =
+    !isNpc && state.age !== undefined && ageStages.every((rule) => rule.minAge !== undefined);
+
+  if (useAge && state.age !== undefined) {
+    const ordered = [...ageStages].sort((a, b) => (a.minAge ?? 0) - (b.minAge ?? 0));
+    let matched: CharacterAgeStage | null = null;
+    for (const rule of ordered) {
+      if ((rule.minAge ?? 0) <= state.age) {
+        matched = rule.stage;
+      } else {
+        break;
+      }
+    }
+    return matched ?? ordered[0]?.stage ?? "adult";
+  }
+
+  const ordered = [...ageStages].sort((a, b) => (a.minPhase ?? 1) - (b.minPhase ?? 1));
   let matched: CharacterAgeStage | null = null;
   for (const rule of ordered) {
-    if (rule.minPhase <= effectivePhase) {
+    if ((rule.minPhase ?? 1) <= effectivePhase) {
       matched = rule.stage;
     } else {
       break;

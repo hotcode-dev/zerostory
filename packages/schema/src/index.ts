@@ -1,3 +1,4 @@
+export * from "./age.ts";
 export * from "./audio.ts";
 export * from "./cast.ts";
 export * from "./character.ts";

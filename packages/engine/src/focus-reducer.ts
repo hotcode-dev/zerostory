@@ -1,4 +1,5 @@
 import type { Ending, GameState, GlobalChunk, JournalEntry, Storylet } from "@zerostory/schema";
+import { clampAge, rollNaturalMortality } from "./age.ts";
 import {
   evaluateEnding,
   getFallbackEnding,
@@ -92,6 +93,11 @@ export function advanceFocusTick(
   );
 
   const clock = advanceClock(afterEffects, mode.timeCost, globalChunk.ticksPerPhase);
+  const ticksElapsed = Math.max(0, Math.trunc(mode.timeCost));
+  const nextAge =
+    globalChunk.age && afterEffects.age !== undefined
+      ? clampAge(afterEffects.age + ticksElapsed * globalChunk.age.yearsPerTick, globalChunk.age)
+      : afterEffects.age;
   const nextFocusTicks = (state.focusTicks ?? 0) + 1;
   const nextTicksSinceLastStorylet = (state.ticksSinceLastStorylet ?? 0) + 1;
 
@@ -99,6 +105,7 @@ export function advanceFocusTick(
     ...afterEffects,
     phase: clock.nextPhase,
     tick: clock.nextTick,
+    ...(nextAge !== undefined ? { age: nextAge } : {}),
     focusTicks: nextFocusTicks,
     ticksSinceLastStorylet: nextTicksSinceLastStorylet,
     activeFocusId: focusId,
@@ -108,7 +115,7 @@ export function advanceFocusTick(
   };
 
   const reconciledFocusId = reconcileActiveFocus(rawCandidate, globalChunk);
-  const candidateState: GameState = {
+  let candidateState: GameState = {
     ...rawCandidate,
     ...(reconciledFocusId !== undefined ? { activeFocusId: reconciledFocusId } : {}),
   };
@@ -131,6 +138,13 @@ export function advanceFocusTick(
   };
 
   let triggeredEnding = evaluateEnding(candidateState, globalChunk);
+  if (!triggeredEnding && ticksElapsed > 0 && candidateState.phase <= globalChunk.maxPhase) {
+    const mortalityEndingId = rollNaturalMortality(candidateState, globalChunk, ticksElapsed);
+    if (mortalityEndingId) {
+      candidateState = { ...candidateState, mortalityEndingId };
+      triggeredEnding = evaluateEnding(candidateState, globalChunk);
+    }
+  }
   if (!triggeredEnding && candidateState.phase > globalChunk.maxPhase) {
     triggeredEnding = getFallbackEnding(globalChunk);
   }

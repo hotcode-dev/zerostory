@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AgeConfigSchema } from "./age.ts";
 import { AudioConfigSchema } from "./audio.ts";
 import { SourceCastConfigSchema, StoryletTargetNpcSchema } from "./cast.ts";
 import { CharacterConfigSchema } from "./character.ts";
@@ -203,6 +204,7 @@ export const WorldSourceConfigSchema = z
     chunkStrategy: ChunkStrategySchema,
     ticksPerPhase: z.number().int().min(1),
     maxPhase: z.number().int().min(1),
+    age: AgeConfigSchema.optional(),
     chunks: z.array(SourceChunkConfigSchema).min(1),
     stats: z.array(SourceStatSchema).min(1),
     axes: z.array(BoundedSourceStatSchema).default([]),
@@ -254,6 +256,23 @@ export const WorldSourceConfigSchema = z
         path: ["characterProfiles", "mc"],
         message: 'characterProfiles key "mc" is reserved for the main character (world.character).',
       });
+    }
+    if (val.age?.mortality) {
+      const m = val.age.mortality;
+      if (!val.endings.some((e) => e.id === m.endingId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["age", "mortality", "endingId"],
+          message: `age.mortality.endingId "${m.endingId}" does not match any ending ID.`,
+        });
+      }
+      if (m.healthStatId && !val.stats.some((s) => s.id === m.healthStatId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["age", "mortality", "healthStatId"],
+          message: `age.mortality.healthStatId "${m.healthStatId}" does not match any stat ID.`,
+        });
+      }
     }
   });
 export type WorldSourceConfig = z.infer<typeof WorldSourceConfigSchema>;

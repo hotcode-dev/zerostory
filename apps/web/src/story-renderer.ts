@@ -114,7 +114,15 @@ export function renderTopLedger(view: SessionView, ctx: StoryRenderContext): HTM
   ledger.appendChild(row1);
 
   const phaseRow = createEl("div", "phase-row");
-  phaseRow.appendChild(createEl("div", "phase-pill", view.uiPhaseLabel));
+  if (view.age !== undefined) {
+    const agePrefix = ctx.logText(view.locale, "ui.age.label", "Age", "อายุ");
+    const ageUnit = ctx.logText(view.locale, "ui.age.unit", "", " ปี");
+    const agePill = createEl("div", "phase-pill", `${agePrefix} ${view.age}${ageUnit}`);
+    agePill.dataset.ageValue = String(view.age);
+    phaseRow.appendChild(agePill);
+  } else {
+    phaseRow.appendChild(createEl("div", "phase-pill", view.uiPhaseLabel));
+  }
   const arcTrack = createEl("div", "arc-track");
   const arcFill = createEl("div", "arc-fill");
   const totalTicks = Math.max(1, view.maxPhase * Math.max(1, view.ticksPerPhase));

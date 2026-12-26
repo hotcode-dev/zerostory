@@ -19,6 +19,8 @@ export interface MemorialEntry {
   finalTurn: number;
   finalFocusTicks: number;
   choiceTraceLength: number;
+  startAge?: number;
+  finalAge?: number;
 }
 
 export interface CompendiumState {
@@ -41,6 +43,8 @@ export interface CompletedRunSummary {
   finalTurn: number;
   finalFocusTicks: number;
   choiceTraceLength: number;
+  startAge?: number;
+  finalAge?: number;
   dailyDate?: string;
 }
 
@@ -73,6 +77,8 @@ export interface MemorialEntryView {
   finalPhase: number;
   finalTurn: number;
   finalFocusTicks: number;
+  startAge?: number;
+  finalAge?: number;
   persona?: ResolvedPersonaView;
 }
 
@@ -144,6 +150,10 @@ function sanitizeMemorialEntry(raw: unknown): MemorialEntry | null {
   if (!isNonNegativeInt(raw.finalFocusTicks) || !isNonNegativeInt(raw.choiceTraceLength)) {
     return null;
   }
+  const startAge =
+    raw.startAge !== undefined && isNonNegativeInt(raw.startAge) ? raw.startAge : undefined;
+  const finalAge =
+    raw.finalAge !== undefined && isNonNegativeInt(raw.finalAge) ? raw.finalAge : undefined;
 
   return {
     seed: raw.seed,
@@ -155,6 +165,8 @@ function sanitizeMemorialEntry(raw: unknown): MemorialEntry | null {
     finalTurn: raw.finalTurn,
     finalFocusTicks: raw.finalFocusTicks,
     choiceTraceLength: raw.choiceTraceLength,
+    ...(startAge !== undefined ? { startAge } : {}),
+    ...(finalAge !== undefined ? { finalAge } : {}),
   };
 }
 
@@ -246,6 +258,12 @@ export function recordCompletedRun(
     finalTurn: Math.max(1, Math.trunc(summary.finalTurn)),
     finalFocusTicks: Math.max(0, Math.trunc(summary.finalFocusTicks)),
     choiceTraceLength: Math.max(0, Math.trunc(summary.choiceTraceLength)),
+    ...(summary.startAge !== undefined
+      ? { startAge: Math.max(0, Math.trunc(summary.startAge)) }
+      : {}),
+    ...(summary.finalAge !== undefined
+      ? { finalAge: Math.max(0, Math.trunc(summary.finalAge)) }
+      : {}),
   };
 
   const memorialLog = matchesCompletionSignature(current.memorialLog[0], entry)
@@ -371,6 +389,8 @@ export function projectCompendiumView(
       finalPhase: entry.finalPhase,
       finalTurn: entry.finalTurn,
       finalFocusTicks: entry.finalFocusTicks,
+      ...(entry.startAge !== undefined ? { startAge: entry.startAge } : {}),
+      ...(entry.finalAge !== undefined ? { finalAge: entry.finalAge } : {}),
       ...(persona ? { persona } : {}),
     };
   });

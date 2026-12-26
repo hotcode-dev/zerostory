@@ -36,6 +36,9 @@ export const GameStateSchema = z.object({
   focusTicks: z.number().int().nonnegative().optional(),
   ticksSinceLastStorylet: z.number().int().nonnegative().optional(),
   activeFocusId: EntityIdSchema.optional(),
+  age: z.number().int().nonnegative().optional(),
+  startAge: z.number().int().nonnegative().optional(),
+  mortalityEndingId: EntityIdSchema.optional(),
 });
 
 export type GameState = z.infer<typeof GameStateSchema>;

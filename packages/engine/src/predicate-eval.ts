@@ -37,6 +37,12 @@ export function evaluatePredicate(
     }
     case "cmp_phase":
       return compareNumbers(ctx?.phaseOverride ?? state.phase, predicate.cmp, predicate.value);
+    case "cmp_age": {
+      if (state.age === undefined) {
+        return false;
+      }
+      return compareNumbers(state.age, predicate.cmp, predicate.value);
+    }
     case "has_flag":
       return state.flags.includes(predicate.flag);
     case "has_item":

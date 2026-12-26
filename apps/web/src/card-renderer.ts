@@ -488,8 +488,14 @@ export async function renderResultCardPng(
   // Metadata line (at y = 1864, strictly inside 1084..1868)
   ctx.fillStyle = mutedColor;
   ctx.font = `600 23px ${FONT_STACK}`;
+  const footerLead =
+    payload.age !== undefined
+      ? payload.locale.toLowerCase().startsWith("th")
+        ? `วัย ${payload.age} ปี`
+        : `Age ${payload.age}`
+      : payload.phaseLabel;
   ctx.fillText(
-    `${payload.phaseLabel}  •  ${payload.seedPrefix}${payload.seed}  •  ZEROSTORY`,
+    `${footerLead}  •  ${payload.seedPrefix}${payload.seed}  •  ZEROSTORY`,
     padX,
     CARD_HEIGHT - 56,
     contentWidth,

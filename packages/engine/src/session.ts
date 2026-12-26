@@ -17,6 +17,7 @@ import type {
   StatDisplayMode,
   Storylet,
 } from "@zerostory/schema";
+import { computeMortalityChance } from "./age.ts";
 import {
   type ActiveNpcContext,
   matchesNpcFilter,
@@ -235,6 +236,9 @@ export interface ResultCardPayload {
   phase: number;
   maxPhase: number;
   turn: number;
+  age?: number;
+  startAge?: number;
+  yearsTraveled?: number;
   bgTag: string;
   bgUrl: string;
   bgAsset?: AssetManifestEntry;
@@ -259,6 +263,10 @@ export interface SessionView {
   ticksPerPhase: number;
   maxPhase: number;
   turn: number;
+  age?: number;
+  startAge?: number;
+  yearsTraveled?: number;
+  mortalityRisk?: number;
   uiPhaseLabel: string;
   theme: ResolvedThemeTokens;
   stats: StatView[];
@@ -456,6 +464,8 @@ export class GameSession {
       finalTurn: state.turn,
       finalFocusTicks: state.focusTicks ?? 0,
       choiceTraceLength: this.choiceTraceLength,
+      ...(state.startAge !== undefined ? { startAge: state.startAge } : {}),
+      ...(state.age !== undefined ? { finalAge: state.age } : {}),
       ...(this.activeDailyDate ? { dailyDate: this.activeDailyDate } : {}),
     });
   }
@@ -1091,6 +1101,11 @@ export class GameSession {
       phase: state.phase,
       maxPhase: globalChunk.maxPhase,
       turn: state.turn,
+      ...(state.age !== undefined ? { age: state.age } : {}),
+      ...(state.startAge !== undefined ? { startAge: state.startAge } : {}),
+      ...(state.age !== undefined && state.startAge !== undefined
+        ? { yearsTraveled: Math.max(0, state.age - state.startAge) }
+        : {}),
       bgTag: ending.bgTag,
       bgUrl: this.loader.getAssetUrl(ending.bgTag),
       bgAsset: this.loader.getAssetEntry(ending.bgTag),
@@ -1599,6 +1614,14 @@ export class GameSession {
       ticksPerPhase: globalChunk.ticksPerPhase,
       maxPhase: globalChunk.maxPhase,
       turn: state.turn,
+      ...(state.age !== undefined ? { age: state.age } : {}),
+      ...(state.startAge !== undefined ? { startAge: state.startAge } : {}),
+      ...(state.age !== undefined && state.startAge !== undefined
+        ? { yearsTraveled: Math.max(0, state.age - state.startAge) }
+        : {}),
+      ...(globalChunk.age?.mortality && state.age !== undefined
+        ? { mortalityRisk: computeMortalityChance(state, globalChunk.age) }
+        : {}),
       uiPhaseLabel: this.formatPhaseLabel(state, globalChunk),
       theme,
       stats,

@@ -139,6 +139,13 @@ export function extractTurnDeltaChips(
       chips.push({ label: `★ ${milestoneId}`, tone: "accent" });
     }
 
+    if (delta.ageDelta !== undefined && delta.ageDelta !== 0) {
+      chips.push({
+        label: `Age ${delta.ageDelta > 0 ? `+${delta.ageDelta}` : String(delta.ageDelta)}`,
+        tone: delta.ageDelta > 0 ? "neg" : "pos",
+      });
+    }
+
     if (delta.phaseAdvanced) {
       chips.push({ label: `Phase → ${view.phase}`, tone: "neutral" });
     }

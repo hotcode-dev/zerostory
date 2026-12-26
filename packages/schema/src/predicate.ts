@@ -18,6 +18,12 @@ export const CmpPhasePredicateSchema = z.object({
   value: z.number().int(),
 });
 
+export const CmpAgePredicateSchema = z.object({
+  op: z.literal("cmp_age"),
+  cmp: CmpOpSchema,
+  value: z.number().int(),
+});
+
 export const HasFlagPredicateSchema = z.object({
   op: z.literal("has_flag"),
   flag: z.string().min(1),
@@ -59,6 +65,7 @@ export const NpcStatusPredicateSchema = z.object({
 export const LeafPredicateSchema = z.discriminatedUnion("op", [
   CmpPredicateSchema,
   CmpPhasePredicateSchema,
+  CmpAgePredicateSchema,
   HasFlagPredicateSchema,
   HasItemPredicateSchema,
   TickBetweenPredicateSchema,
@@ -78,6 +85,7 @@ export const PredicateSchema: z.ZodType<Predicate> = z.lazy(() =>
   z.union([
     CmpPredicateSchema,
     CmpPhasePredicateSchema,
+    CmpAgePredicateSchema,
     HasFlagPredicateSchema,
     HasItemPredicateSchema,
     TickBetweenPredicateSchema,
@@ -132,6 +140,11 @@ export const NpcDeltaEffectSchema = z.object({
   affinityDelta: z.number().finite(),
 });
 
+export const AgeDeltaEffectSchema = z.object({
+  op: z.literal("age_delta"),
+  delta: z.number().int(),
+});
+
 export const AtomicEffectSchema = z.discriminatedUnion("op", [
   StatDeltaEffectSchema,
   AxisDeltaEffectSchema,
@@ -139,6 +152,7 @@ export const AtomicEffectSchema = z.discriminatedUnion("op", [
   ClearFlagEffectSchema,
   AddMilestoneEffectSchema,
   NpcDeltaEffectSchema,
+  AgeDeltaEffectSchema,
 ]);
 export type AtomicEffect = z.infer<typeof AtomicEffectSchema>;
 
@@ -185,6 +199,7 @@ export const EffectSchema = z.discriminatedUnion("op", [
   ClearFlagEffectSchema,
   AddMilestoneEffectSchema,
   NpcDeltaEffectSchema,
+  AgeDeltaEffectSchema,
   AddItemEffectSchema,
   RemoveItemEffectSchema,
   AdvancePhaseEffectSchema,

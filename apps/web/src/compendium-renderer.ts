@@ -153,6 +153,13 @@ export function renderCompendiumView(view: SessionView, ctx: CompendiumRenderCon
       card.appendChild(createEl("div", "compendium-card-title", entry.endingTitle));
       const metaParts: string[] = [];
       if (entry.persona) metaParts.push(entry.persona.displayName);
+      if (entry.finalAge !== undefined) {
+        metaParts.push(
+          view.locale.toLowerCase().startsWith("th")
+            ? `วัย ${entry.finalAge} ปี`
+            : `Age ${entry.finalAge}`,
+        );
+      }
       if (entry.archetypeTitle) metaParts.push(entry.archetypeTitle);
       metaParts.push(`${seedPrefix}${entry.seed}`);
       card.appendChild(createEl("p", "memorial-meta", metaParts.join(" · ")));

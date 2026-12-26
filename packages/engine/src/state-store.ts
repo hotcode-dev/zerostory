@@ -14,6 +14,7 @@ import type {
   StatDisplayMode,
   WorldManifest,
 } from "@zerostory/schema";
+import { clampAge, rollInitialAge, rollNaturalMortality } from "./age.ts";
 import { rollInitialCast, spawnNpcFromTemplate } from "./cast-resolver.ts";
 import {
   UNSAFE_KEYS,
@@ -22,6 +23,7 @@ import {
   isRecord,
   isStringArray,
 } from "./json-guards.ts";
+import { evaluateEnding } from "./matcher.ts";
 import { resolveAvailableNpcTarget } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { ENGINE_SCHEMA_VERSION } from "./theme.ts";
@@ -49,6 +51,7 @@ export interface TurnDelta {
   castDeltas: Record<string, number>;
   addedMilestones: string[];
   phaseAdvanced: boolean;
+  ageDelta?: number;
 }
 
 export interface ApplyEffectsResult {
@@ -270,6 +273,15 @@ export function projectTurnDelta(
         delta.phaseAdvanced = true;
         break;
       }
+      case "age_delta": {
+        if (typeof entry.before === "number" && typeof entry.after === "number") {
+          const diff = entry.after - entry.before;
+          if (diff !== 0) {
+            delta.ageDelta = (delta.ageDelta ?? 0) + diff;
+          }
+        }
+        break;
+      }
       case "npc_spawn":
       case "npc_status":
         break;
@@ -311,6 +323,10 @@ export function createInitialState(
       })
     : null;
 
+  const rolledStartAge = globalChunk.age
+    ? rollInitialAge(normalizedSeed, globalChunk.age)
+    : undefined;
+
   return {
     schemaVersion: ENGINE_SCHEMA_VERSION,
     worldHash: globalChunk.worldHash,
@@ -340,6 +356,7 @@ export function createInitialState(
           activeFocusId: globalChunk.focusLoop.defaultFocusId,
         }
       : {}),
+    ...(rolledStartAge !== undefined ? { startAge: rolledStartAge, age: rolledStartAge } : {}),
   };
 }
 
@@ -351,6 +368,7 @@ interface MutableDraft {
   milestones: string[];
   cast?: Record<string, NpcRecord>;
   castSpawnCount?: number;
+  age?: number;
   diffLog: StateDiffEntry[];
 }
 
@@ -423,6 +441,15 @@ function applyAtomicEffectToDraft(
       }
       break;
     }
+    case "age_delta": {
+      if (draft.age !== undefined && globalChunk.age) {
+        const before = draft.age;
+        const after = clampAge(before + effect.delta, globalChunk.age);
+        draft.age = after;
+        draft.diffLog.push({ op: "age_delta", target: "age", before, after });
+      }
+      break;
+    }
   }
 }
 
@@ -490,6 +517,7 @@ export function applyOffStoryletMutation(
     milestones: [...state.milestones],
     cast: cloneCast(state.cast),
     castSpawnCount: state.castSpawnCount,
+    age: state.age,
     diffLog: [],
   };
 
@@ -569,6 +597,7 @@ export function applyOffStoryletMutation(
     loadedChunkIds: [...state.loadedChunkIds],
     ...(draft.cast !== undefined ? { cast: draft.cast } : {}),
     ...(draft.castSpawnCount !== undefined ? { castSpawnCount: draft.castSpawnCount } : {}),
+    ...(draft.age !== undefined ? { age: draft.age } : {}),
     ...(nextPhaseActionCounts !== undefined ? { phaseActionCounts: nextPhaseActionCounts } : {}),
     ...(nextRunActionCounts !== undefined ? { runActionCounts: nextRunActionCounts } : {}),
   };
@@ -601,6 +630,7 @@ export function applyEffects(
     milestones: [...state.milestones],
     cast: cloneCast(state.cast),
     castSpawnCount: state.castSpawnCount,
+    age: state.age,
     diffLog: [],
   };
 
@@ -619,6 +649,7 @@ export function applyEffects(
       case "clear_flag":
       case "add_milestone":
       case "npc_delta":
+      case "age_delta":
         applyAtomicEffectToDraft(draft, effect, state, globalChunk, statBounds, axisBounds);
         break;
       case "stat_set": {
@@ -701,7 +732,13 @@ export function applyEffects(
     });
   }
 
-  const nextState: GameState = {
+  const ticksElapsed = Math.max(0, Math.trunc(timeCost));
+  const nextAge =
+    globalChunk.age && draft.age !== undefined
+      ? clampAge(draft.age + ticksElapsed * globalChunk.age.yearsPerTick, globalChunk.age)
+      : draft.age;
+
+  let nextState: GameState = {
     ...state,
     phase: clock.nextPhase,
     tick: clock.nextTick,
@@ -715,6 +752,7 @@ export function applyEffects(
     loadedChunkIds: [...state.loadedChunkIds],
     ...(draft.cast !== undefined ? { cast: draft.cast } : {}),
     ...(draft.castSpawnCount !== undefined ? { castSpawnCount: draft.castSpawnCount } : {}),
+    ...(nextAge !== undefined ? { age: nextAge } : {}),
     ...(clock.nextPhaseActionCounts !== undefined
       ? { phaseActionCounts: clock.nextPhaseActionCounts }
       : {}),
@@ -722,6 +760,18 @@ export function applyEffects(
       ? { runActionCounts: { ...state.runActionCounts } }
       : {}),
   };
+
+  if (
+    ticksElapsed > 0 &&
+    globalChunk.age?.mortality &&
+    nextState.phase <= globalChunk.maxPhase &&
+    evaluateEnding(nextState, globalChunk) === null
+  ) {
+    const mortalityEndingId = rollNaturalMortality(nextState, globalChunk, ticksElapsed);
+    if (mortalityEndingId) {
+      nextState = { ...nextState, mortalityEndingId };
+    }
+  }
 
   return { nextState, diffLog: draft.diffLog };
 }
@@ -867,6 +917,18 @@ export function isValidGameState(value: unknown): value is GameState {
   if (
     value.activeFocusId !== undefined &&
     (typeof value.activeFocusId !== "string" || value.activeFocusId.length === 0)
+  ) {
+    return false;
+  }
+  if (value.age !== undefined && !isNonNegativeInt(value.age)) {
+    return false;
+  }
+  if (value.startAge !== undefined && !isNonNegativeInt(value.startAge)) {
+    return false;
+  }
+  if (
+    value.mortalityEndingId !== undefined &&
+    (typeof value.mortalityEndingId !== "string" || value.mortalityEndingId.length === 0)
   ) {
     return false;
   }

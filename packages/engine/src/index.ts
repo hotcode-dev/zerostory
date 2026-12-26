@@ -7,6 +7,7 @@ export type {
   ThemeTokens,
   WorldManifest,
 } from "@zerostory/schema";
+export * from "./age.ts";
 export * from "./cast-resolver.ts";
 export * from "./character-resolver.ts";
 export * from "./chunk-loader.ts";

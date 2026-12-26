@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AgeConfigSchema } from "./age.ts";
 import { CastConfigSchema, StoryletTargetNpcSchema } from "./cast.ts";
 import { GlobalCharacterConfigSchema } from "./character.ts";
 import { FocusLoopConfigSchema } from "./focus.ts";
@@ -206,6 +207,7 @@ export const GlobalChunkSchema = z.object({
   worldHash: z.string().min(1),
   ticksPerPhase: z.number().int().min(1),
   maxPhase: z.number().int().min(1),
+  age: AgeConfigSchema.optional(),
   stats: z.array(StatDefinitionSchema),
   axes: z.array(BoundedStatDefinitionSchema),
   milestones: z.array(MilestoneDefinitionSchema),

@@ -41,6 +41,15 @@ export function interpolateText(
     if (rawToken === "tick") {
       return String(state.tick);
     }
+    if (rawToken === "age") {
+      if (state.age !== undefined) return String(state.age);
+    } else if (rawToken === "startAge") {
+      if (state.startAge !== undefined) return String(state.startAge);
+    } else if (rawToken === "yearsTraveled") {
+      if (state.age !== undefined && state.startAge !== undefined) {
+        return String(Math.max(0, state.age - state.startAge));
+      }
+    }
     if (rawToken === "persona.name") {
       if (persona) return persona.displayName;
     } else if (rawToken === "persona.city") {

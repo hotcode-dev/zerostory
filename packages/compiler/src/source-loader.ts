@@ -755,6 +755,7 @@ export function loadWorldSource(
     worldHash: "000000000000",
     ticksPerPhase: world.ticksPerPhase,
     maxPhase: world.maxPhase,
+    ...(world.age ? { age: world.age } : {}),
     stats: world.stats.map((s) => ({
       id: s.id,
       labelKey: `stat.${s.id}`,

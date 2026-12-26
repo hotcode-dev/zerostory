@@ -22,7 +22,10 @@ export interface MatchStoryletResult {
 export function evaluateEnding(state: GameState, globalChunk: GlobalChunk): Ending | null {
   const sorted = [...globalChunk.endings].sort((a, b) => a.priority - b.priority);
   for (const ending of sorted) {
-    if (evaluatePredicate(ending.trigger, state)) {
+    if (
+      (state.mortalityEndingId !== undefined && ending.id === state.mortalityEndingId) ||
+      evaluatePredicate(ending.trigger, state)
+    ) {
       return ending;
     }
   }
