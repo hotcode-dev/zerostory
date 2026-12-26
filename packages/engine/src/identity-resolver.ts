@@ -79,11 +79,27 @@ export function rollPersonaIndices(
   };
 }
 
+function computeWeightPct(
+  weights: ReadonlyArray<number> | undefined,
+  index: number,
+  totalCount: number,
+): number | undefined {
+  if (totalCount <= 0) return undefined;
+  if (!weights || weights.length !== totalCount) {
+    return Math.round((100 / totalCount) * 10) / 10;
+  }
+  const sum = weights.reduce((acc, w) => acc + (w > 0 ? w : 0), 0);
+  const w = weights[clampIndex(index, weights.length)] ?? 0;
+  if (sum <= 0 || w <= 0) return undefined;
+  return Math.round((w / sum) * 100 * 10) / 10;
+}
+
 export function resolvePersonaView(
   indices: PersonaIndices,
   pool: IdentityPool,
   locale: string,
   defaultLocale: string,
+  activeFlags?: ReadonlyArray<string>,
 ): ResolvedPersonaView {
   const countryEntry = pool.countries[clampIndex(indices.countryIndex, pool.countries.length)];
   const nameList = countryEntry
@@ -96,9 +112,35 @@ export function resolvePersonaView(
   const cityList = countryEntry
     ? (pickLocalizedValue(countryEntry.cities, locale, defaultLocale) ?? [])
     : [];
-  const city = cityList[clampIndex(indices.cityIndex, cityList.length)] ?? "";
+  const clampedCityIndex = clampIndex(indices.cityIndex, cityList.length);
+  const city = cityList[clampedCityIndex] ?? "";
   const jobList = pickLocalizedValue(pool.jobs, locale, defaultLocale) ?? [];
-  const job = jobList[clampIndex(indices.jobIndex, jobList.length)] ?? "";
+
+  let effectiveJobIndex = clampIndex(indices.jobIndex, jobList.length);
+  if (activeFlags && pool.jobProfiles && pool.jobProfiles.length === jobList.length) {
+    const flagSet = new Set(activeFlags);
+    const rolledProfile = pool.jobProfiles[effectiveJobIndex];
+    if (rolledProfile?.activeFlag && !flagSet.has(rolledProfile.activeFlag)) {
+      const switchedIndex = pool.jobProfiles.findIndex(
+        (profile) => profile.activeFlag !== undefined && flagSet.has(profile.activeFlag),
+      );
+      if (switchedIndex >= 0) {
+        effectiveJobIndex = switchedIndex;
+      }
+    }
+  }
+
+  const job = jobList[effectiveJobIndex] ?? "";
+  const profile = pool.jobProfiles?.[clampIndex(effectiveJobIndex, pool.jobProfiles.length)];
+  const jobChancePct = computeWeightPct(pool.jobWeights, effectiveJobIndex, jobList.length);
+  const cityChancePct = computeWeightPct(
+    countryEntry?.cityWeights,
+    clampedCityIndex,
+    cityList.length,
+  );
+  const rarityLabel = profile?.rarityLabel
+    ? pickLocalizedValue(profile.rarityLabel, locale, defaultLocale)
+    : undefined;
 
   const subtitle = city && country ? `${city}, ${country}` : city || country;
   return {
@@ -108,5 +150,9 @@ export function resolvePersonaView(
     job,
     subtitle,
     badge: job,
+    ...(profile?.id ? { jobId: profile.id } : {}),
+    ...(jobChancePct !== undefined ? { jobChancePct } : {}),
+    ...(cityChancePct !== undefined ? { cityChancePct } : {}),
+    ...(rarityLabel ? { rarityLabel } : {}),
   };
 }

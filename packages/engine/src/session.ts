@@ -996,7 +996,7 @@ export class GameSession {
     const identityPool = this.loader.getIdentityPool();
     if (!identityPool || !state.persona) return undefined;
     const defaultLocale = this.loader.getManifest().defaultLocale;
-    return resolvePersonaView(state.persona, identityPool, locale, defaultLocale);
+    return resolvePersonaView(state.persona, identityPool, locale, defaultLocale, state.flags);
   }
 
   private resolveNpcCtx(

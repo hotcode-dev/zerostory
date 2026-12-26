@@ -71,24 +71,48 @@ export const IdentityPoolCountrySchema = z
   });
 export type IdentityPoolCountry = z.infer<typeof IdentityPoolCountrySchema>;
 
+export const IdentityJobProfileSchema = z.object({
+  id: z.string().min(1).max(64),
+  initialFlags: z.array(z.string().min(1)).optional(),
+  initialStats: z.record(z.string().min(1), z.number()).optional(),
+  initialAxes: z.record(z.string().min(1), z.number()).optional(),
+  rarityLabel: z.record(z.string().min(2), z.string().min(1).max(32)).optional(),
+  activeFlag: z.string().min(1).optional(),
+});
+export type IdentityJobProfile = z.infer<typeof IdentityJobProfileSchema>;
+
 export const IdentityPoolSchema = z
   .object({
     schemaVersion: z.literal(1),
     countries: z.array(IdentityPoolCountrySchema).min(1),
     jobs: z.record(z.string().min(2), z.array(z.string().min(1).max(24)).min(1)),
     jobWeights: z.array(z.number().positive()).min(1).optional(),
+    jobProfiles: z.array(IdentityJobProfileSchema).min(1).optional(),
   })
   .superRefine((val, ctx) => {
     checkEqualLocaleArrayLengths(val.jobs, "Pool jobs", ctx, ["jobs"]);
-    if (val.jobWeights !== undefined) {
-      const firstJobList = Object.values(val.jobs)[0];
-      if (firstJobList && val.jobWeights.length !== firstJobList.length) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["jobWeights"],
-          message: `Pool jobWeights length (${val.jobWeights.length}) must match jobs length (${firstJobList.length}).`,
-        });
-      }
+    const firstJobList = Object.values(val.jobs)[0];
+    if (
+      val.jobWeights !== undefined &&
+      firstJobList &&
+      val.jobWeights.length !== firstJobList.length
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["jobWeights"],
+        message: `Pool jobWeights length (${val.jobWeights.length}) must match jobs length (${firstJobList.length}).`,
+      });
+    }
+    if (
+      val.jobProfiles !== undefined &&
+      firstJobList &&
+      val.jobProfiles.length !== firstJobList.length
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["jobProfiles"],
+        message: `Pool jobProfiles length (${val.jobProfiles.length}) must match jobs length (${firstJobList.length}).`,
+      });
     }
   });
 export type IdentityPool = z.infer<typeof IdentityPoolSchema>;
@@ -108,4 +132,8 @@ export interface ResolvedPersonaView {
   job: string;
   subtitle: string;
   badge: string;
+  jobId?: string;
+  jobChancePct?: number;
+  cityChancePct?: number;
+  rarityLabel?: string;
 }

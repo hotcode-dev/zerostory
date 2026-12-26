@@ -315,6 +315,40 @@ export function createInitialState(
     axes[axis.id] = clamp(axis.initial, axis.min, axis.max);
   }
 
+  const flags: string[] = [];
+  if (persona && identityPool?.jobProfiles && identityPool.jobProfiles.length > 0) {
+    const idx = Math.max(
+      0,
+      Math.min(Math.trunc(persona.jobIndex), identityPool.jobProfiles.length - 1),
+    );
+    const jobProfile = identityPool.jobProfiles[idx];
+    if (jobProfile) {
+      if (jobProfile.initialFlags) {
+        for (const flag of jobProfile.initialFlags) {
+          if (!flags.includes(flag)) flags.push(flag);
+        }
+      }
+      if (jobProfile.initialStats) {
+        const statDefs = new Map(globalChunk.stats.map((s) => [s.id, s]));
+        for (const [statId, delta] of Object.entries(jobProfile.initialStats)) {
+          const def = statDefs.get(statId);
+          if (def && stats[statId] !== undefined) {
+            stats[statId] = clamp(stats[statId] + delta, def.min, def.max);
+          }
+        }
+      }
+      if (jobProfile.initialAxes) {
+        const axisDefs = new Map(globalChunk.axes.map((a) => [a.id, a]));
+        for (const [axisId, delta] of Object.entries(jobProfile.initialAxes)) {
+          const def = axisDefs.get(axisId);
+          if (def && axes[axisId] !== undefined) {
+            axes[axisId] = clamp(axes[axisId] + delta, def.min, def.max);
+          }
+        }
+      }
+    }
+  }
+
   const initialCast = globalChunk.cast
     ? rollInitialCast(normalizedSeed, globalChunk.cast, {
         identityPool,
@@ -336,7 +370,7 @@ export function createInitialState(
     stats,
     axes,
     inventory: {},
-    flags: [],
+    flags,
     visitedStorylets: {},
     milestones: [],
     loadedChunkIds: [manifest.initialChunkId],

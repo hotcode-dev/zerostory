@@ -364,6 +364,16 @@ export function validateWorldStatic(
   const producerConsumerMap: ProducerConsumerMap = { flags: {}, items: {} };
   const thinChunks: string[] = [];
 
+  if (bundle.identityPool?.jobProfiles) {
+    for (const profile of bundle.identityPool.jobProfiles) {
+      if (profile.initialFlags) {
+        for (const f of profile.initialFlags) {
+          addEntry(producerConsumerMap.flags, f, "producers", `identityPool:${profile.id}`);
+        }
+      }
+    }
+  }
+
   const manifestRes = WorldManifestSchema.safeParse(bundle.manifest);
   if (!manifestRes.success) {
     diagnostics.push({
