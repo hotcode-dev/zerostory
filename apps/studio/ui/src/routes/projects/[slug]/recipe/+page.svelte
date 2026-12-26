@@ -42,7 +42,7 @@ const CHARACTER_MOODS: CharacterMood[] = [
   "triumphant",
   "dead",
 ];
-const CHARACTER_STYLE_IDS: CharacterStyleId[] = ["open-peeps", "notionists", "dogs"];
+const CHARACTER_STYLE_IDS: CharacterStyleId[] = ["open-peeps", "notionists", "dogs", "cats"];
 const CHARACTER_AGE_STAGES: CharacterAgeStage[] = ["child", "young", "adult", "elder"];
 
 let mode = $state<EditorMode>("form");

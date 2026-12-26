@@ -71,6 +71,11 @@ export async function generateDicebearCharacters(
         with: { type: "json" },
       })) as { default: unknown };
       styleDef = mod.default;
+    } else if (gen.styleId === "cats") {
+      const mod = (await import("@dicebear/styles/cats.json", {
+        with: { type: "json" },
+      })) as { default: unknown };
+      styleDef = mod.default;
     } else {
       const mod = (await import("@dicebear/styles/notionists.json", {
         with: { type: "json" },
@@ -155,13 +160,37 @@ export async function generateDicebearCharacters(
 }
 
 function buildStyleOptions(
-  styleId: "open-peeps" | "notionists" | "dogs",
+  styleId: "open-peeps" | "notionists" | "dogs" | "cats",
   seed: string,
   mood: CharacterMood,
   ageStage: CharacterAgeStage,
 ): Record<string, unknown> {
   const isOlder = ageStage === "adult" || ageStage === "elder" || ageStage === "senior";
   const hasBeard = isOlder && (seed.charCodeAt(0) & 1) === 1;
+
+  if (styleId === "cats") {
+    const catMap: Record<
+      CharacterMood,
+      { eyesVariant: string[]; mouthVariant: string[]; toyProbability?: number }
+    > = {
+      neutral: {
+        eyesVariant: ageStage === "kitten" || ageStage === "child" ? ["wide"] : ["round"],
+        mouthVariant: ["cat"],
+      },
+      happy: {
+        eyesVariant: ageStage === "elder" || ageStage === "senior" ? ["relaxed"] : ["happy"],
+        mouthVariant: ["smile"],
+      },
+      stressed: { eyesVariant: ["sideeye"], mouthVariant: ["ooh"] },
+      distressed: { eyesVariant: ["squint"], mouthVariant: ["open"] },
+      triumphant: { eyesVariant: ["wink"], mouthVariant: ["grin"], toyProbability: 100 },
+      dead: { eyesVariant: ["sleepy"], mouthVariant: ["blep"] },
+    };
+    return {
+      ...catMap[mood],
+      collarProbability: isOlder ? 100 : 40,
+    };
+  }
 
   if (styleId === "dogs") {
     const dogMap: Record<
