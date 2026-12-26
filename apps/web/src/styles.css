@@ -2406,3 +2406,277 @@ button:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* === Life-Sim V4: Birth Reveal, Autopilot, Folding Chronicle & Cohort === */
+.birth-reveal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--zs-surface-elevated, var(--zs-surface));
+  border: 1.5px solid var(--zs-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+.birth-reveal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.birth-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--zs-accent);
+}
+.birth-seed-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--zs-surface-muted, rgba(127, 127, 127, 0.12));
+  color: var(--zs-ink-muted, var(--zs-ink));
+}
+.birth-name {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.3;
+  color: var(--zs-ink);
+}
+.birth-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+.birth-meta-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--zs-surface-muted, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--zs-border);
+}
+.birth-meta-label {
+  font-size: 0.7rem;
+  color: var(--zs-ink-muted, var(--zs-ink));
+}
+.birth-meta-val {
+  font-size: 0.92rem;
+  line-height: 1.35;
+  color: var(--zs-ink);
+}
+.birth-meta-odds {
+  font-size: 0.72rem;
+  color: var(--zs-accent);
+  font-weight: 600;
+}
+.birth-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.birth-stat-chip {
+  font-size: 0.74rem;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--zs-surface-muted, rgba(127, 127, 127, 0.1));
+  color: var(--zs-ink);
+}
+.birth-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.birth-actions-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+.autopilot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--zs-surface-muted, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--zs-border);
+  margin-bottom: 8px;
+}
+.autopilot-bar.is-active {
+  border-color: var(--zs-accent);
+}
+.autopilot-toggle {
+  flex: 1;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--zs-border);
+  background: var(--zs-surface);
+  color: var(--zs-ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.autopilot-toggle.active {
+  background: var(--zs-accent);
+  color: var(--zs-on-accent, #ffffff);
+  border-color: var(--zs-accent);
+}
+.autopilot-select {
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--zs-border);
+  background: var(--zs-surface);
+  color: var(--zs-ink);
+  font-size: 0.8rem;
+}
+.chronicle-section,
+.cohort-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--zs-border);
+}
+.chronicle-heading,
+.cohort-heading {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--zs-ink);
+}
+.chronicle-folds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chronicle-fold {
+  border-radius: 10px;
+  border: 1px solid var(--zs-border);
+  background: var(--zs-surface-muted, rgba(127, 127, 127, 0.06));
+  overflow: hidden;
+}
+.chronicle-fold.kind-era,
+.chronicle-fold.kind-milestone,
+.chronicle-fold.kind-ending {
+  border-left: 3px solid var(--zs-accent);
+}
+.chronicle-fold-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.chronicle-fold-summary::-webkit-details-marker {
+  display: none;
+}
+.chronicle-fold-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.7rem;
+}
+.chronicle-age,
+.chronicle-kind,
+.chronicle-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--zs-surface);
+  border: 1px solid var(--zs-border);
+  color: var(--zs-ink-muted, var(--zs-ink));
+}
+.chronicle-kind {
+  color: var(--zs-accent);
+  font-weight: 600;
+}
+.chronicle-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--zs-ink);
+}
+.chronicle-fold-body {
+  padding: 0 10px 8px;
+}
+.chronicle-text {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--zs-ink-muted, var(--zs-ink));
+}
+.cohort-pct-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cohort-pct-chip {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--zs-surface-muted, rgba(127, 127, 127, 0.1));
+  border: 1px solid var(--zs-border);
+  color: var(--zs-ink);
+}
+.parallel-lives-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+.parallel-life-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--zs-border);
+  background: var(--zs-surface-muted, rgba(127, 127, 127, 0.06));
+}
+.parallel-life-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.parallel-life-name {
+  font-size: 0.82rem;
+  color: var(--zs-ink);
+}
+.parallel-life-age {
+  font-size: 0.72rem;
+  color: var(--zs-accent);
+  font-weight: 600;
+}
+.parallel-life-job {
+  font-size: 0.74rem;
+  color: var(--zs-ink-muted, var(--zs-ink));
+}
+.parallel-life-ending {
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--zs-ink);
+}
+.parallel-life-arch {
+  font-size: 0.72rem;
+  color: var(--zs-ink-muted, var(--zs-ink));
+}
+.parallel-life-btn {
+  margin-top: auto;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--zs-border);
+  background: var(--zs-surface);
+  color: var(--zs-accent);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}

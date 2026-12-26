@@ -289,6 +289,7 @@ export const WorldManifestSchema = z.object({
   initialChunkId: EntityIdSchema,
   allowFreeText: z.boolean(),
   enableProseTokens: z.boolean().default(false),
+  birthReveal: z.boolean().optional(),
   defaultSceneAspect: DefaultSceneAspectSchema.default({ width: 1, height: 1 }),
   chunks: z.record(z.string(), ChunkManifestEntrySchema),
   assets: z.record(z.string(), AssetManifestEntrySchema),

@@ -38,6 +38,7 @@ export const IdentityConfigSchema = z.object({
   weighting: IdentityWeightingSchema.default("population"),
   countries: z.array(IdentityCountryCodeSchema).min(1).optional(),
   enableProseTokens: z.boolean().default(false),
+  birthReveal: z.boolean().default(false),
 });
 export type IdentityConfig = z.infer<typeof IdentityConfigSchema>;
 

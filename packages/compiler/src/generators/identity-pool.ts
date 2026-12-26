@@ -381,7 +381,11 @@ export async function generateIdentityPool(
     return fallback;
   };
 
-  const config = world.identity ?? { weighting: "population" as const, enableProseTokens: false };
+  const config = world.identity ?? {
+    weighting: "population" as const,
+    enableProseTokens: false,
+    birthReveal: false,
+  };
   const targetLocales = Array.from(new Set(world.locales));
   const selectedCodes: ReadonlyArray<IdentityCountryCode> =
     config.countries && config.countries.length > 0 ? config.countries : IDENTITY_COUNTRY_CODES;

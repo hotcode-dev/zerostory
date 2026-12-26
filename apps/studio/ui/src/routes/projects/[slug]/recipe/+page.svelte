@@ -829,6 +829,7 @@ function toggleIdentity(enabled: boolean): void {
     draft.identity = {
       weighting: "population",
       enableProseTokens: false,
+      birthReveal: false,
     };
     openSections.identityPool = true;
   } else if (!enabled) {

@@ -374,6 +374,7 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
     expect(IdentityConfigSchema.parse({})).toEqual({
       weighting: "population",
       enableProseTokens: false,
+      birthReveal: false,
     });
 
     // Locale-agnostic: ja + th without requiring "en"

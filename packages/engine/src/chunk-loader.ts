@@ -428,6 +428,13 @@ export class ChunkLoader {
     return idsToLoad;
   }
 
+  async loadAllChunks(): Promise<string[]> {
+    const manifest = this.getManifest();
+    const allIds = Object.keys(manifest.chunks);
+    await Promise.all(allIds.map((id) => this.loadChunkAndLocale(id, this.currentLocale)));
+    return allIds;
+  }
+
   private prefetchForChunk(chunkId: string): void {
     const manifest = this.manifest;
     if (!manifest) return;

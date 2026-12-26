@@ -1,5 +1,7 @@
 import {
+  type AutopilotPersonality,
   ChunkLoader,
+  type CohortPercentileSummary,
   DeterministicButtonRouter,
   type DispatchOffStoryletResponse,
   GameSession,
@@ -183,6 +185,13 @@ async function boot(): Promise<void> {
   let lastThemeSignature: string | null = null;
   let transitionBannerText: string | null = null;
   let transitionBannerTimerId: number | null = null;
+  let birthRevealPending = false;
+  let autopilotEnabled = false;
+  let autopilotPersonality: AutopilotPersonality = "balanced";
+  let autopilotTimerId: number | null = null;
+  let cohortSummary: CohortPercentileSummary | null = null;
+  let cohortLoading = false;
+  let cohortComputedSeed: number | null = null;
 
   const topLedgerSlot = createEl("div");
   const viewportSlot = createEl("div", "viewport-body");
@@ -219,14 +228,113 @@ async function boot(): Promise<void> {
 
   const focusScheduler = new FocusScheduler({
     canSchedule: () => {
-      if (activeTab !== "story" || compendiumOpen || detailNpcId !== null || busy) return false;
+      if (
+        activeTab !== "story" ||
+        compendiumOpen ||
+        detailNpcId !== null ||
+        busy ||
+        birthRevealPending
+      ) {
+        return false;
+      }
       const view = session.getView();
       return Boolean(view.focusModes && !view.isGameOver && view.currentStorylet === null);
     },
     onTick: () => handleFocusTick(),
   });
 
+  function cancelAutopilotTimer(): void {
+    if (autopilotTimerId !== null) {
+      window.clearTimeout(autopilotTimerId);
+      autopilotTimerId = null;
+    }
+  }
+
+  function scheduleAutopilot(): void {
+    cancelAutopilotTimer();
+    if (
+      !autopilotEnabled ||
+      busy ||
+      birthRevealPending ||
+      compendiumOpen ||
+      detailNpcId !== null ||
+      activeTab !== "story"
+    ) {
+      return;
+    }
+    const view = session.getView();
+    if (view.isGameOver) {
+      autopilotEnabled = false;
+      return;
+    }
+    if (view.currentStorylet) {
+      autopilotTimerId = window.setTimeout(() => {
+        autopilotTimerId = null;
+        void handleAutopilotStep();
+      }, 1500);
+    }
+  }
+
+  async function handleAutopilotStep(): Promise<void> {
+    if (!autopilotEnabled || busy || birthRevealPending) return;
+    const prevView = session.getView();
+    if (!prevView.currentStorylet || prevView.isGameOver) return;
+    focusScheduler.cancel();
+    busy = true;
+    errorMessage = null;
+    retryHandler = null;
+    openGiftNpcId = null;
+    render(prevView);
+    try {
+      const nextView = await session.chooseAutopilot(autopilotPersonality);
+      busy = false;
+      audio.syncScene(nextView);
+      trackThemeAndBadgeTransitions(nextView, true);
+      if (nextView.isGameOver) {
+        autopilotEnabled = false;
+        focusScheduler.setSpeed("pause");
+        detectNewDiscoveries(nextView);
+      } else if (nextView.focusModes && nextView.currentStorylet === null) {
+        if (focusScheduler.getSpeed() === "pause") {
+          focusScheduler.setSpeed("2s");
+        } else {
+          focusScheduler.schedule(1200);
+        }
+      } else if (nextView.currentStorylet) {
+        scheduleAutopilot();
+      }
+      render(nextView);
+    } catch {
+      busy = false;
+      autopilotEnabled = false;
+      focusScheduler.setSpeed("pause");
+      errorMessage = ui("ui.network_error", "Network error.");
+      render(session.getView());
+    }
+  }
+
+  function ensureCohortComputed(view: SessionView): void {
+    if (!view.isGameOver || cohortLoading || cohortComputedSeed === view.state.seed) return;
+    cohortLoading = true;
+    cohortComputedSeed = view.state.seed;
+    void session
+      .getCohortComparison({ sampleSize: 20, siblingCount: 4 })
+      .then((res) => {
+        if (session.getView().state.seed === view.state.seed) {
+          cohortSummary = res;
+        }
+      })
+      .catch(() => {
+        cohortSummary = null;
+      })
+      .finally(() => {
+        cohortLoading = false;
+        render(session.getView());
+      });
+  }
+
   function clearUiTimers(): void {
+    cancelAutopilotTimer();
     for (const id of [
       logsCopyTimerId,
       seedCopyTimerId,
@@ -242,8 +350,13 @@ async function boot(): Promise<void> {
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) focusScheduler.cancel();
-    else focusScheduler.schedule(0);
+    if (document.hidden) {
+      focusScheduler.cancel();
+      cancelAutopilotTimer();
+    } else {
+      focusScheduler.schedule(0);
+      scheduleAutopilot();
+    }
   });
   window.addEventListener("pagehide", () => {
     focusScheduler.cancel();
@@ -665,6 +778,7 @@ async function boot(): Promise<void> {
       onPlayAgain: () => void handleReset(),
       onStartDaily: () => void handleStartDaily(),
       onPrepareCard: (view) => {
+        ensureCohortComputed(view);
         if (!view.resultCardPayload) return;
         const source = toCardLayers(rigDeps, view.resultCardPayload.characterLayers);
         void cardShare.prepare(
@@ -676,6 +790,40 @@ async function boot(): Promise<void> {
             render(session.getView());
           },
         );
+      },
+      birthRevealPending,
+      onBirthBegin: () => {
+        birthRevealPending = false;
+        focusScheduler.schedule(0);
+        scheduleAutopilot();
+        render(session.getView());
+      },
+      onBirthReroll: () => {
+        void handleReset(randomSeed(), undefined, true);
+      },
+      autopilotEnabled,
+      autopilotPersonality,
+      onToggleAutopilot: () => {
+        autopilotEnabled = !autopilotEnabled;
+        if (autopilotEnabled) {
+          const cur = session.getView();
+          if (cur.focusModes && focusScheduler.getSpeed() === "pause") {
+            focusScheduler.setSpeed("2s");
+          }
+          scheduleAutopilot();
+        } else {
+          cancelAutopilotTimer();
+        }
+        render(session.getView());
+      },
+      onChangeAutopilotPersonality: (p) => {
+        autopilotPersonality = p;
+        render(session.getView());
+      },
+      cohortSummary,
+      cohortLoading,
+      onPlaySeed: (seed) => {
+        void handleReset(seed);
       },
     };
   }
@@ -844,8 +992,11 @@ async function boot(): Promise<void> {
         audio.syncScene(res.view);
         trackThemeAndBadgeTransitions(res.view, true);
         if (res.view.isGameOver) {
+          autopilotEnabled = false;
           focusScheduler.setSpeed("pause");
           detectNewDiscoveries(res.view);
+        } else if (res.interrupted && autopilotEnabled) {
+          scheduleAutopilot();
         } else if (!res.interrupted && focusScheduler.getSpeed() !== "pause") {
           focusScheduler.schedule(0);
         }
@@ -875,6 +1026,7 @@ async function boot(): Promise<void> {
 
   async function handleChoice(actionId: string): Promise<void> {
     if (busy) return;
+    cancelAutopilotTimer();
     focusScheduler.cancel();
     const prevView = session.getView();
     const matchedAction = prevView.currentStorylet?.actions.find((a) => a.id === actionId);
@@ -992,10 +1144,18 @@ async function boot(): Promise<void> {
     }
   }
 
-  async function handleReset(seedOverride?: number, dailyDate?: string): Promise<void> {
+  async function handleReset(
+    seedOverride?: number,
+    dailyDate?: string,
+    showBirthReveal?: boolean,
+  ): Promise<void> {
     if (busy) return;
+    autopilotEnabled = false;
     focusScheduler.setSpeed("pause");
     clearUiTimers();
+    cohortSummary = null;
+    cohortLoading = false;
+    cohortComputedSeed = null;
     busy = true;
     errorMessage = null;
     retryHandler = null;
@@ -1017,6 +1177,9 @@ async function boot(): Promise<void> {
       storage.removeItem(saveKey);
       const nextView = await session.reset(seedOverride ?? randomSeed(), { dailyDate });
       busy = false;
+      birthRevealPending = Boolean(
+        showBirthReveal !== undefined ? showBirthReveal : nextView.birthReveal && !dailyDate,
+      );
       eventLog.clear();
       logsCopied = false;
       snapshotCompendiumKnown(nextView);
@@ -1037,6 +1200,12 @@ async function boot(): Promise<void> {
   }
 
   const initialView = session.getView();
+  birthRevealPending = Boolean(
+    initialView.birthReveal &&
+      initialView.hydrationStatus !== "restored" &&
+      initialView.turn === 1 &&
+      !initialView.isGameOver,
+  );
   snapshotCompendiumKnown(initialView);
   trackThemeAndBadgeTransitions(initialView, false);
   recordInitialSession(initialView, false);

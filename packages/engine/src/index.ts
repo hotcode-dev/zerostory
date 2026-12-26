@@ -8,9 +8,12 @@ export type {
   WorldManifest,
 } from "@zerostory/schema";
 export * from "./age.ts";
+export * from "./autopilot.ts";
 export * from "./cast-resolver.ts";
 export * from "./character-resolver.ts";
+export * from "./chronicle.ts";
 export * from "./chunk-loader.ts";
+export * from "./cohort.ts";
 export * from "./command-reducer.ts";
 export * from "./compendium-store.ts";
 export * from "./daily-seed.ts";

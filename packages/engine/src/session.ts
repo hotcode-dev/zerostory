@@ -18,6 +18,7 @@ import type {
   Storylet,
 } from "@zerostory/schema";
 import { computeMortalityChance } from "./age.ts";
+import { type AutopilotPersonality, chooseAutopilotAction } from "./autopilot.ts";
 import {
   type ActiveNpcContext,
   matchesNpcFilter,
@@ -25,7 +26,9 @@ import {
   resolveNpcStrings,
 } from "./cast-resolver.ts";
 import { resolveCharacterRig, resolveCharacterState } from "./character-resolver.ts";
+import type { LifeChronicleEntry } from "./chronicle.ts";
 import { ChunkLoader, type Fetcher, createFetchFetcher } from "./chunk-loader.ts";
+import { type CohortPercentileSummary, computeCohortComparison } from "./cohort.ts";
 import {
   type OffStoryletRejectReason,
   dispatchOffStoryletCommand,
@@ -290,6 +293,8 @@ export interface SessionView {
   focusModes?: FocusModeView[];
   activeFocusId?: string;
   journal: JournalEntryView[];
+  chronicle: LifeChronicleEntry[];
+  birthReveal?: boolean;
   idleBgUrl?: string;
   idleBgAsset?: AssetManifestEntry;
   idleAudioUrl?: string;
@@ -396,6 +401,7 @@ export class GameSession {
   private lastOutcomeTextKey: string | null = null;
   private lastOutcomeNpcId: string | null = null;
   private journal: JournalEntry[] = [];
+  private chronicle: LifeChronicleEntry[] = [];
   private recordedTerminalRun = false;
   private choiceTraceLength = 0;
   private mutexChain: Promise<void> = Promise.resolve();
@@ -446,9 +452,143 @@ export class GameSession {
     }
   }
 
+  async chooseAutopilot(personality: AutopilotPersonality): Promise<SessionView> {
+    if (!this.state) {
+      throw new Error("GameSession has not been initialized");
+    }
+    if (!this.currentStorylet || this.currentEnding) {
+      return this.getView();
+    }
+    const globalChunk = this.loader.getGlobalChunk();
+    const actionId = chooseAutopilotAction(
+      this.currentStorylet,
+      this.state,
+      globalChunk,
+      personality,
+      this.choiceTraceLength,
+    );
+    if (!actionId) {
+      return this.getView();
+    }
+    return this.choose({ kind: "button", actionId });
+  }
+
+  async getCohortComparison(options?: {
+    sampleSize?: number;
+    siblingCount?: number;
+  }): Promise<CohortPercentileSummary> {
+    if (!this.state) {
+      throw new Error("GameSession has not been initialized");
+    }
+    const manifest = this.loader.getManifest();
+    const globalChunk = this.loader.getGlobalChunk();
+    const allChunkIds = await this.loader.loadAllChunks();
+    const allStorylets = this.loader.getAllLoadedStorylets(allChunkIds);
+    const ending =
+      this.currentEnding ??
+      evaluateEnding(this.state, globalChunk) ??
+      getFallbackEnding(globalChunk);
+    const locale = this.loader.getLocale();
+    return computeCohortComparison(this.state, ending, globalChunk, manifest, allStorylets, {
+      sampleSize: options?.sampleSize,
+      siblingCount: options?.siblingCount,
+      identityPool: this.loader.getIdentityPool(),
+      locale,
+      resolveText: (key) => this.loader.translate(key, this.state ?? undefined),
+    });
+  }
+
+  private resolveBadgeLabel(state: GameState, globalChunk: GlobalChunk): string | undefined {
+    const badgeStat = globalChunk.stats.find((s) => s.displayMode === "badge");
+    if (!badgeStat) return undefined;
+    const pres = resolveStatPresentation(badgeStat, state);
+    return this.loader.translate(pres.labelKey, state);
+  }
+
+  private pushChronicleEntry(entry: LifeChronicleEntry): void {
+    this.chronicle.push(entry);
+    if (this.chronicle.length > 40) {
+      this.chronicle = [this.chronicle[0] as LifeChronicleEntry, ...this.chronicle.slice(-39)];
+    }
+  }
+
+  private seedBirthChronicle(state: GameState, globalChunk: GlobalChunk): void {
+    const persona = this.resolvePersona(state, this.loader.getLocale());
+    const badge = this.resolveBadgeLabel(state, globalChunk);
+    const title = persona ? `${persona.displayName} · ${persona.job}` : `#${state.seed}`;
+    const summary = persona
+      ? [persona.subtitle, persona.rarityLabel].filter(Boolean).join(" · ")
+      : "";
+    this.pushChronicleEntry({
+      id: `birth-${state.seed}`,
+      kind: "birth",
+      turn: state.turn,
+      phase: state.phase,
+      ...(state.age !== undefined ? { age: state.age } : {}),
+      title,
+      summary,
+      ...(badge ? { badge } : {}),
+      statSnapshot: { ...state.stats },
+    });
+  }
+
+  private recordChoiceChronicle(
+    beforeState: GameState,
+    afterState: GameState,
+    storylet: Storylet,
+    outcomeTextKey: string,
+    delta: TurnDelta,
+    globalChunk: GlobalChunk,
+  ): void {
+    const persona = this.resolvePersona(afterState, this.loader.getLocale());
+    const beforeBadge = this.resolveBadgeLabel(beforeState, globalChunk);
+    const afterBadge = this.resolveBadgeLabel(afterState, globalChunk);
+    const badgeChanged = beforeBadge !== afterBadge && afterBadge !== undefined;
+    const careerChanged =
+      delta.addedFlags.some((f) => f.includes("job_")) ||
+      delta.removedFlags.some((f) => f.includes("job_"));
+    const milestoneAdded = delta.addedMilestones.length > 0;
+    const kind: LifeChronicleEntry["kind"] = badgeChanged
+      ? "era"
+      : milestoneAdded
+        ? "milestone"
+        : careerChanged
+          ? "career"
+          : "choice";
+
+    this.pushChronicleEntry({
+      id: `turn-${afterState.turn}-${storylet.id}`,
+      kind,
+      turn: afterState.turn,
+      phase: afterState.phase,
+      ...(afterState.age !== undefined ? { age: afterState.age } : {}),
+      title: this.loader.translate(storylet.titleKey, beforeState, { persona }),
+      summary: this.loader.translate(outcomeTextKey, afterState, { persona }),
+      bgTag: storylet.bgTag,
+      bgUrl: this.loader.getAssetUrl(storylet.bgTag),
+      ...(afterBadge ? { badge: afterBadge } : {}),
+      statSnapshot: { ...afterState.stats },
+    });
+  }
+
   private recordTerminalRun(state: GameState, ending: Ending, globalChunk: GlobalChunk): void {
     if (this.recordedTerminalRun) return;
     this.recordedTerminalRun = true;
+    const persona = this.resolvePersona(state, this.loader.getLocale());
+    const badge = this.resolveBadgeLabel(state, globalChunk);
+    this.pushChronicleEntry({
+      id: `ending-${ending.id}-${state.turn}`,
+      kind: "ending",
+      turn: state.turn,
+      phase: state.phase,
+      ...(state.age !== undefined ? { age: state.age } : {}),
+      title: this.loader.translate(ending.titleKey, state, { persona }),
+      summary: this.loader.translate(ending.epilogueKey, state, { persona }),
+      bgTag: ending.bgTag,
+      bgUrl: this.loader.getAssetUrl(ending.bgTag),
+      ...(badge ? { badge } : {}),
+      statSnapshot: { ...state.stats },
+    });
     if (!this.storage) return;
 
     const archetype = evaluateArchetype(state, globalChunk);
@@ -507,19 +647,27 @@ export class GameSession {
       let state: GameState;
       let status: HydrationStatus;
 
+      const identityPool = this.loader.getIdentityPool();
+      const makeFreshState = (): GameState => {
+        const persona = identityPool
+          ? rollPersonaIndices(this.defaultSeed, identityPool, manifest.defaultLocale)
+          : undefined;
+        return createInitialState(globalChunk, manifest, this.defaultSeed, persona, identityPool);
+      };
+
       if (typeof effectiveSaved === "string") {
         const result = deserializeState(effectiveSaved, globalChunk, manifest, this.defaultSeed);
-        state = result.state;
+        state = result.wasReset ? makeFreshState() : result.state;
         status = result.hydrationStatus;
       } else if (effectiveSaved !== null && effectiveSaved !== undefined) {
         if (!isValidGameState(effectiveSaved)) {
-          state = createInitialState(globalChunk, manifest, this.defaultSeed);
+          state = makeFreshState();
           status = "invalid";
         } else if (
           effectiveSaved.schemaVersion !== globalChunk.schemaVersion ||
           effectiveSaved.worldHash !== globalChunk.worldHash
         ) {
-          state = createInitialState(globalChunk, manifest, this.defaultSeed);
+          state = makeFreshState();
           status = "reset_world_changed";
         } else {
           state = {
@@ -543,23 +691,24 @@ export class GameSession {
           status = "restored";
         }
       } else {
-        state = createInitialState(globalChunk, manifest, this.defaultSeed);
+        state = makeFreshState();
         status = "fresh";
       }
 
       this.hydrationStatus = status;
       this.turnDelta = null;
       this.journal = [];
+      this.chronicle = [];
       this.recordedTerminalRun = false;
       this.choiceTraceLength = Math.max(0, state.turn - 1) + (state.focusTicks ?? 0);
 
-      const identityPool = this.loader.getIdentityPool();
       if (identityPool && !state.persona) {
         state = {
           ...state,
           persona: rollPersonaIndices(state.seed, identityPool, manifest.defaultLocale),
         };
       }
+      this.seedBirthChronicle(state, globalChunk);
 
       if (globalChunk.focusLoop) {
         const reconciled = reconcileActiveFocus(state, globalChunk);
@@ -684,8 +833,10 @@ export class GameSession {
       this.hydrationStatus = "fresh";
       this.turnDelta = null;
       this.journal = [];
+      this.chronicle = [];
       this.recordedTerminalRun = false;
       this.choiceTraceLength = 0;
+      this.seedBirthChronicle(state, globalChunk);
 
       const allLoaded = this.loader.getAllLoadedStorylets(state.loadedChunkIds);
       const rng = SeededRNG.fromState(state.rngState);
@@ -765,6 +916,14 @@ export class GameSession {
       this.lastOutcomeTextKey = routeResult.outcomeTextKey;
       this.turnDelta = projectTurnDelta(diffLog, globalChunk, afterEffects);
       this.choiceTraceLength += 1;
+      this.recordChoiceChronicle(
+        this.state,
+        afterEffects,
+        this.currentStorylet,
+        routeResult.outcomeTextKey,
+        this.turnDelta,
+        globalChunk,
+      );
 
       let triggeredEnding = evaluateEnding(afterEffects, globalChunk);
       if (!triggeredEnding && afterEffects.phase > globalChunk.maxPhase) {
@@ -1650,6 +1809,8 @@ export class GameSession {
       ...(focusInfo.focusModes ? { focusModes: focusInfo.focusModes } : {}),
       ...(focusInfo.activeFocusId ? { activeFocusId: focusInfo.activeFocusId } : {}),
       journal,
+      chronicle: [...this.chronicle],
+      ...(manifest.birthReveal ? { birthReveal: true } : {}),
       ...(focusInfo.idleBgUrl ? { idleBgUrl: focusInfo.idleBgUrl } : {}),
       ...(focusInfo.idleBgAsset ? { idleBgAsset: focusInfo.idleBgAsset } : {}),
       ...(focusInfo.idleAudioUrl ? { idleAudioUrl: focusInfo.idleAudioUrl } : {}),

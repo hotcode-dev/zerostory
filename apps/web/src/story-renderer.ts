@@ -1,4 +1,9 @@
-import { type SessionView, isDailyCompleted } from "@zerostory/engine";
+import {
+  type AutopilotPersonality,
+  type CohortPercentileSummary,
+  type SessionView,
+  isDailyCompleted,
+} from "@zerostory/engine";
 import type { WorldManifest } from "@zerostory/schema";
 import type { AudioPlayer } from "./audio-player.ts";
 import {
@@ -13,6 +18,12 @@ import {
   toCardLayers,
 } from "./dom.ts";
 import { type FocusSpeed, SPEED_DELAY_MS } from "./focus-scheduler.ts";
+import {
+  renderAutopilotBar,
+  renderBirthRevealCard,
+  renderCohortAndParallelLives,
+  renderLifeChronicleAccordion,
+} from "./life-sim-ui.ts";
 import {
   type CardShareController,
   buildSeedShareUrl,
@@ -55,6 +66,16 @@ export interface StoryRenderContext {
   onPlayAgain: () => void;
   onStartDaily: () => void;
   onPrepareCard: (view: SessionView) => void;
+  birthRevealPending: boolean;
+  onBirthBegin: () => void;
+  onBirthReroll: () => void;
+  autopilotEnabled: boolean;
+  autopilotPersonality: AutopilotPersonality;
+  onToggleAutopilot: () => void;
+  onChangeAutopilotPersonality: (p: AutopilotPersonality) => void;
+  cohortSummary: CohortPercentileSummary | null;
+  cohortLoading: boolean;
+  onPlaySeed: (seed: number) => void;
 }
 
 export function renderTopLedger(view: SessionView, ctx: StoryRenderContext): HTMLElement {
@@ -641,8 +662,30 @@ export function renderStorySheet(view: SessionView, ctx: StoryRenderContext): HT
     replayBtn.addEventListener("click", ctx.onPlayAgain);
     actions.appendChild(replayBtn);
     sheet.appendChild(actions);
+    const chronicleEl = renderLifeChronicleAccordion(view, ctx.logText);
+    if (chronicleEl) sheet.appendChild(chronicleEl);
+    sheet.appendChild(
+      renderCohortAndParallelLives(view, ctx.cohortSummary, ctx.cohortLoading, ctx.logText, {
+        onPlaySeed: ctx.onPlaySeed,
+      }),
+    );
     ctx.onPrepareCard(view);
+  } else if (ctx.birthRevealPending) {
+    sheet.appendChild(
+      renderBirthRevealCard(view, ctx.logText, {
+        onBegin: ctx.onBirthBegin,
+        onReroll: ctx.onBirthReroll,
+        onStartDaily: ctx.onStartDaily,
+        busy: ctx.busy,
+      }),
+    );
   } else if (view.currentStorylet) {
+    sheet.appendChild(
+      renderAutopilotBar(view.locale, ctx.autopilotEnabled, ctx.autopilotPersonality, ctx.logText, {
+        onToggle: ctx.onToggleAutopilot,
+        onChangePersonality: ctx.onChangeAutopilotPersonality,
+      }),
+    );
     sheet.appendChild(createEl("h1", "story-title", view.currentStorylet.title));
     sheet.appendChild(createEl("p", "story-body", view.currentStorylet.body));
     const actions = createEl("div", "actions-list");

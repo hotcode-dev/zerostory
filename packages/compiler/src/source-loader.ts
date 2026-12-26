@@ -684,6 +684,7 @@ export function loadWorldSource(
     initialChunkId: world.chunks[0]?.id ?? "",
     allowFreeText: world.allowFreeText,
     enableProseTokens: world.identity?.enableProseTokens ?? false,
+    ...(world.identity?.birthReveal ? { birthReveal: true } : {}),
     defaultSceneAspect: { width: sceneAspect.width, height: sceneAspect.height },
     chunks: chunkEntries,
     assets: mediaRes.assets,
