@@ -74,11 +74,11 @@ export function resolveCharacterState(
   return { seed, mood, ageStage };
 }
 
-export function resolveCharacterAssetPath(
+function resolveCharacterAssetEntry(
   characterState: CharacterResolvedState,
   manifest: CharacterAssetManifest,
   variantIndex?: number,
-): string | null {
+) {
   const entries = manifest.entries;
   const candidates: string[] = [];
   if (variantIndex !== undefined) {
@@ -92,9 +92,17 @@ export function resolveCharacterAssetPath(
 
   for (const key of candidates) {
     const entry = entries[key];
-    if (entry) return entry.path;
+    if (entry) return entry;
   }
   return null;
+}
+
+export function resolveCharacterAssetPath(
+  characterState: CharacterResolvedState,
+  manifest: CharacterAssetManifest,
+  variantIndex?: number,
+): string | null {
+  return resolveCharacterAssetEntry(characterState, manifest, variantIndex)?.path ?? null;
 }
 
 export function resolveCharacterRig(
@@ -106,18 +114,18 @@ export function resolveCharacterRig(
   const opts = normalizeOptions(endingCategoryOrOpts);
   if (manifest.schemaVersion !== 2) {
     const charState = resolveCharacterState(state, config, opts);
-    const path = resolveCharacterAssetPath(charState, manifest);
-    if (!path) return [];
-    const entry = Object.values(manifest.entries).find((e) => e.path === path);
+    const entry = resolveCharacterAssetEntry(charState, manifest);
+    if (!entry) return [];
     return [
       {
         slotId: "portrait",
         partId: "default",
-        path,
+        path: entry.path,
         x: 0,
         y: 0,
         z: 0,
-        pixelated: entry?.pixelated ?? false,
+        pixelated: entry.pixelated ?? false,
+        ...(entry.sha256 ? { sha256: entry.sha256 } : {}),
       },
     ];
   }
@@ -279,6 +287,7 @@ function resolveRigV2(
         y: offset[1],
         z: slot.z,
         pixelated: asset.pixelated,
+        ...(asset.sha256 ? { sha256: asset.sha256 } : {}),
       });
     }
   }

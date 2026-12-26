@@ -842,4 +842,226 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await context.close();
     }
   }, 30_000);
+
+  test("applies per-asset 12-char sha256 ?v= cache-busting on scene and v2 character rig layers", async () => {
+    if (!browser || !preview) throw new Error("Setup missing");
+    const manifest = JSON.parse(
+      readFileSync(join(LIGHTHOUSE_DIST_DIR, "manifest.json"), "utf8"),
+    ) as {
+      worldHash: string;
+      assets: Record<string, { kind: string; path: string; sha256?: string }>;
+    };
+    const charPack = JSON.parse(
+      readFileSync(join(LIGHTHOUSE_DIST_DIR, "assets/characters/pack.json"), "utf8"),
+    ) as {
+      parts: Record<string, Array<{ id: string; asset: { path: string; sha256?: string } }>>;
+    };
+
+    const expectedByPath = new Map<string, string>();
+    for (const asset of Object.values(manifest.assets)) {
+      if (asset.sha256) expectedByPath.set(asset.path, asset.sha256.slice(0, 12));
+    }
+    for (const parts of Object.values(charPack.parts)) {
+      for (const part of parts) {
+        if (part.asset.sha256) expectedByPath.set(part.asset.path, part.asset.sha256.slice(0, 12));
+      }
+    }
+
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(`${preview.url}/?lang=en&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".scene-svg");
+      await page.waitForSelector(".avatar-badge-static .character-rig img.character-layer");
+
+      const urls = await page.evaluate(() => {
+        const sceneImg = document.querySelector<HTMLImageElement>(".scene-svg");
+        const layerImgs = Array.from(
+          document.querySelectorAll<HTMLImageElement>(
+            ".avatar-badge-static .character-rig img.character-layer",
+          ),
+        );
+        return {
+          scene: sceneImg?.getAttribute("src") ?? "",
+          layers: layerImgs.map((img) => img.getAttribute("src") ?? ""),
+        };
+      });
+
+      expect(urls.scene).not.toBe("");
+      expect(urls.layers.length).toBeGreaterThanOrEqual(6);
+
+      const assertAssetVersion = (rawSrc: string) => {
+        const parsed = new URL(rawSrc, preview?.url);
+        const version = parsed.searchParams.get("v") ?? "";
+        expect(version).toMatch(/^[0-9a-f]{12}$/);
+        expect(version).not.toBe(manifest.worldHash);
+        const relPath = parsed.pathname.replace(/^\/+/, "");
+        const matchedExpected = Array.from(expectedByPath.entries()).find(([p]) =>
+          relPath.endsWith(p),
+        );
+        expect(matchedExpected).toBeDefined();
+        expect(version).toBe(matchedExpected?.[1] ?? "");
+      };
+
+      assertAssetVersion(urls.scene);
+      for (const layerSrc of urls.layers) {
+        assertAssetVersion(layerSrc);
+      }
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  test("verifies NEW! discovery badge, Copy Seed Link, Compendium progress bar, dynamic theme-color, and 360x640 Thai zero overflow across Story, Ending, and Compendium", async () => {
+    if (!browser) throw new Error("Browser missing");
+    const tmpDist = mkdtempSync(join(tmpdir(), "zs-polish-e2e-"));
+    cpSync(LIGHTHOUSE_DIST_DIR, tmpDist, { recursive: true });
+
+    const globalPath = join(tmpDist, "chunks/global.json");
+    const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as Record<string, unknown>;
+    globalChunk.theme = {
+      surface: "#F5EDD8",
+      ink: "#201A14",
+      accent: "#8A3B12",
+      secondary: "#2F5E5B",
+    };
+    globalChunk.themeRules = [
+      {
+        id: "dark_watch",
+        condition: { op: "cmp_phase", cmp: "gte", value: 2 },
+        theme: {
+          surface: "#0F172A",
+          ink: "#F8FAFC",
+          accent: "#F4A261",
+          secondary: "#5BC0BE",
+        },
+      },
+    ];
+    globalChunk.resultCard = {
+      stampRules: [
+        {
+          id: "stamp_keeper",
+          condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+          labelKey: "card.stamp.keeper",
+        },
+        {
+          id: "stamp_storm",
+          condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+          labelKey: "card.stamp.storm",
+        },
+      ],
+    };
+    writeFileSync(globalPath, JSON.stringify(globalChunk), "utf8");
+
+    const thLocPath = join(tmpDist, "locales/th/global.json");
+    const thLoc = JSON.parse(readFileSync(thLocPath, "utf8")) as Record<string, string>;
+    Object.assign(thLoc, {
+      "card.stamp.keeper": "ผู้พิทักษ์ตะเกียงแห่งประภาคารอันยาวนานไร้ที่สิ้นสุด",
+      "card.stamp.storm": "ผู้ฝ่าพายุมรสุมกลางทะเลคลั่งอย่างไม่หวั่นเกรง",
+    });
+    writeFileSync(thLocPath, JSON.stringify(thLoc), "utf8");
+
+    const polishPreview = createVirtualPreviewServer({
+      distDir: tmpDist,
+      shellDir: DIST_SHELL_DIR,
+    });
+    const context = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    const assertZeroHorizontalOverflow = async () => {
+      const metrics = await page.evaluate(() => {
+        const vp = document.querySelector<HTMLElement>(".viewport-body");
+        return {
+          docScroll: document.documentElement.scrollWidth,
+          winInner: window.innerWidth,
+          vpScroll: vp ? vp.scrollWidth : 0,
+          vpClient: vp ? vp.clientWidth : 0,
+        };
+      });
+      expect(metrics.docScroll).toBeLessThanOrEqual(metrics.winInner);
+      expect(metrics.vpScroll).toBeLessThanOrEqual(metrics.vpClient);
+    };
+
+    try {
+      await page.goto(`${polishPreview.url}/?lang=th&seed=42`, { waitUntil: "networkidle" });
+      await page.waitForSelector(".story-title");
+
+      // Phase 1: light theme + matching <meta name="theme-color"> + Story view 360x640 Thai zero overflow
+      expect(await page.locator("#app").getAttribute("data-theme-mode")).toBe("light");
+      expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe(
+        "#F5EDD8",
+      );
+      await assertZeroHorizontalOverflow();
+
+      // Play through to ending, verifying dark theme + dynamic <meta name="theme-color"> transition along the way
+      let sawDarkTheme = false;
+      for (let step = 0; step < 12; step++) {
+        if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
+        await page.locator(".action-btn[data-action-id]").first().click();
+        await page.waitForTimeout(80);
+        const mode = await page.locator("#app").getAttribute("data-theme-mode");
+        if (mode === "dark") {
+          sawDarkTheme = true;
+          expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe(
+            "#0F172A",
+          );
+        }
+      }
+      expect(sawDarkTheme).toBe(true);
+
+      // Ending screen: NEW! discovery badge, Copy ?seed= Challenge Link toggle, 1080x1920 2-stamp card, zero overflow
+      await page.locator('[data-new-discovery="ending"]').waitFor({ state: "visible" });
+      const copySeedBtn = page.locator('[data-action="copy-seed-link"]');
+      await copySeedBtn.waitFor({ state: "visible" });
+      expect(await copySeedBtn.getAttribute("data-copied")).toBe("false");
+      await copySeedBtn.click();
+      expect(await copySeedBtn.getAttribute("data-copied")).toBe("true");
+
+      const cardImg = page.locator('img[data-card-ready="true"]');
+      await cardImg.waitFor({ state: "visible", timeout: 10_000 });
+      const cardDims = await page.evaluate(async () => {
+        const img = document.querySelector<HTMLImageElement>('img[data-card-ready="true"]');
+        if (!img) return null;
+        await img.decode();
+        return { width: img.naturalWidth, height: img.naturalHeight };
+      });
+      expect(cardDims).toEqual({ width: 1080, height: 1920 });
+      await assertZeroHorizontalOverflow();
+
+      // Compendium view: progress bar rendered with non-zero unlocked width + zero overflow at 360x640 Thai
+      await page.locator('button[data-action="open-compendium"]').click();
+      await page.waitForSelector('[data-compendium-view="true"]');
+      await page.locator(".compendium-progress-track").first().waitFor({ state: "visible" });
+      const fillWidthPct = await page.evaluate(() => {
+        const fill = document.querySelector<HTMLElement>(
+          '[data-compendium-section="endings"] .compendium-progress-fill',
+        );
+        return fill ? Number.parseFloat(fill.style.width || "0") : 0;
+      });
+      expect(fillWidthPct).toBeGreaterThan(0);
+      await assertZeroHorizontalOverflow();
+
+      // Close compendium and click Play Again while seedCopyTimerId is active -> resets cleanly to light theme
+      await page.locator('button[data-action="close-compendium"]').click();
+      await page.locator('[data-action="play-again"]').click();
+      await page.waitForSelector(".story-title");
+      expect(await page.locator("#app").getAttribute("data-theme-mode")).toBe("light");
+      expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe(
+        "#F5EDD8",
+      );
+
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+      polishPreview.stop();
+      rmSync(tmpDist, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

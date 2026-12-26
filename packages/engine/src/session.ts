@@ -941,12 +941,14 @@ export class GameSession {
   }
 
   async switchLocale(lang: string): Promise<SessionView> {
-    if (!this.state) {
-      throw new Error("GameSession has not been initialized");
-    }
-    await this.loader.switchLocale(lang, this.state.loadedChunkIds);
-    this.turnDelta = null;
-    return this.getView();
+    return this.withLock(async () => {
+      if (!this.state) {
+        throw new Error("GameSession has not been initialized");
+      }
+      await this.loader.switchLocale(lang, this.state.loadedChunkIds);
+      this.turnDelta = null;
+      return this.getView();
+    });
   }
 
   getSerializedState(): string {

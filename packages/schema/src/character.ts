@@ -218,5 +218,9 @@ export const ResolvedCharacterLayerSchema = z.object({
   y: z.number().finite(),
   z: z.number().int(),
   pixelated: z.boolean(),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
 export type ResolvedCharacterLayer = z.infer<typeof ResolvedCharacterLayerSchema>;

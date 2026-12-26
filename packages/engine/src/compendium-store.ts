@@ -206,7 +206,7 @@ function matchesCompletionSignature(a: MemorialEntry | undefined, b: MemorialEnt
     a.endingId === b.endingId &&
     a.finalPhase === b.finalPhase &&
     a.finalTurn === b.finalTurn &&
-    a.choiceTraceLength === b.choiceTraceLength
+    a.finalFocusTicks === b.finalFocusTicks
   );
 }
 

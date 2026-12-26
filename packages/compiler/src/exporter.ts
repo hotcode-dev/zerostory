@@ -93,23 +93,71 @@ export function exportWorld(loaded: LoadedWorldSource, options: ExportOptions = 
     writeHeadlessPack(loaded, packDir, true);
 
     const indexHtmlPath = join(webOutDir, "index.html");
-    const desc = (loaded.world.authorNotes ?? loaded.world.title)
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 160);
-    let html = readFileSync(indexHtmlPath, "utf8")
-      .replaceAll("__OG_TITLE__", escapeHtmlAttr(loaded.world.title))
-      .replaceAll("__OG_DESCRIPTION__", escapeHtmlAttr(desc));
+    const safeTitle = escapeHtmlAttr(loaded.world.title);
+    const rawDesc = loaded.world.authorNotes?.trim()
+      ? loaded.world.authorNotes
+      : loaded.world.title;
+    const desc = rawDesc.replace(/\s+/g, " ").trim().slice(0, 160);
+    const safeDesc = escapeHtmlAttr(desc);
+    const defaultLang = escapeHtmlAttr(loaded.world.defaultLocale);
+    let html = readFileSync(indexHtmlPath, "utf8");
+    if (/<html\b[^>]*\blang="[^"]*"/i.test(html)) {
+      html = html.replace(
+        /(<html\b[^>]*\b)lang="[^"]*"/i,
+        (_, prefix: string) => `${prefix}lang="${defaultLang}"`,
+      );
+    } else {
+      html = html.replace(/<html\b/i, () => `<html lang="${defaultLang}"`);
+    }
+    html = html
+      .replaceAll("__OG_TITLE__", () => safeTitle)
+      .replaceAll("__OG_DESCRIPTION__", () => safeDesc);
+
+    if (!html.includes('name="description"')) {
+      html = html.replace(
+        "</head>",
+        () => `  <meta name="description" content="${safeDesc}" />\n</head>`,
+      );
+    }
+    if (!html.includes('property="og:type"')) {
+      html = html.replace(
+        "</head>",
+        () => '  <meta property="og:type" content="website" />\n</head>',
+      );
+    }
+    if (!html.includes('property="og:title"')) {
+      html = html.replace(
+        "</head>",
+        () => `  <meta property="og:title" content="${safeTitle}" />\n</head>`,
+      );
+    }
+    if (!html.includes('property="og:description"')) {
+      html = html.replace(
+        "</head>",
+        () => `  <meta property="og:description" content="${safeDesc}" />\n</head>`,
+      );
+    }
+    if (!html.includes('name="twitter:card"')) {
+      html = html.replace(
+        "</head>",
+        () => '  <meta name="twitter:card" content="summary" />\n</head>',
+      );
+    }
+    if (/<title>ZeroStory<\/title>/i.test(html)) {
+      html = html.replace(/<title>ZeroStory<\/title>/i, () => `<title>${safeTitle}</title>`);
+    } else if (!/<title>/i.test(html)) {
+      html = html.replace("</head>", () => `  <title>${safeTitle}</title>\n</head>`);
+    }
 
     if (html.includes('name="zerostory-pack-base"')) {
       html = html.replace(
         /<meta\s+name="zerostory-pack-base"\s+content="[^"]*"\s*\/?>/i,
-        '<meta name="zerostory-pack-base" content="./__pack__" />',
+        () => '<meta name="zerostory-pack-base" content="./__pack__" />',
       );
     } else {
       html = html.replace(
         "</head>",
-        '  <meta name="zerostory-pack-base" content="./__pack__" />\n</head>',
+        () => '  <meta name="zerostory-pack-base" content="./__pack__" />\n</head>',
       );
     }
     writeFileSync(indexHtmlPath, html, "utf8");

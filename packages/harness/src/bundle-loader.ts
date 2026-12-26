@@ -56,5 +56,29 @@ export function loadWorldBundleFromDir(distDir: string): WorldBundleData {
     }
   }
 
-  return { manifest, globalChunk, chunks, locales, identityPool, characterPack };
+  let characterPacks: Record<string, AnyCharacterAssetManifest> | undefined;
+  if (manifest.characterPacks) {
+    const loaded: Record<string, AnyCharacterAssetManifest> = {};
+    for (const [profileId, ref] of Object.entries(manifest.characterPacks)) {
+      const profilePath = join(distDir, ref.path);
+      if (existsSync(profilePath)) {
+        loaded[profileId] = JSON.parse(
+          readFileSync(profilePath, "utf8"),
+        ) as AnyCharacterAssetManifest;
+      }
+    }
+    if (Object.keys(loaded).length > 0) {
+      characterPacks = loaded;
+    }
+  }
+
+  return {
+    manifest,
+    globalChunk,
+    chunks,
+    locales,
+    identityPool,
+    characterPack,
+    ...(characterPacks ? { characterPacks } : {}),
+  };
 }

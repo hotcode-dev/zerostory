@@ -1685,4 +1685,291 @@ describe("@zerostory/engine", () => {
       rollPersonaIndices(42, weightedPool, "th"),
     );
   });
+
+  test("ChunkLoader emits per-asset 12-char sha256 ?v= tokens distinct from worldHash for image, SVG, audio, and resolveUrl", async () => {
+    const svgSha = "1234567890abcdef".repeat(4);
+    const rasterSha = "fedcba0987654321".repeat(4);
+    const audioSha = "abcdef1234567890".repeat(4);
+    const layerSha = "0011223344556677".repeat(4);
+    const worldHash = "worldhash999";
+
+    const manifest: WorldManifest = {
+      schemaVersion: 5,
+      worldHash,
+      slug: "cache-bust-world",
+      defaultLocale: "en",
+      locales: ["en"],
+      chunkStrategy: "single",
+      initialChunkId: "c1",
+      allowFreeText: false,
+      enableProseTokens: false,
+      defaultSceneAspect: { width: 1, height: 1 },
+      chunks: {
+        c1: {
+          chunkId: "c1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: [],
+        },
+      },
+      assets: {
+        scene_svg: {
+          kind: "image",
+          path: "assets/scenes/scene.svg",
+          format: "svg",
+          width: 64,
+          height: 64,
+          bytes: 64,
+          sha256: svgSha,
+        },
+        scene_webp: {
+          kind: "image",
+          path: "assets/scenes/scene.webp",
+          format: "webp",
+          width: 64,
+          height: 64,
+          bytes: 128,
+          sha256: rasterSha,
+        },
+        bgm_rain: {
+          kind: "audio",
+          path: "assets/audio/rain.wav",
+          format: "wav",
+          bytes: 256,
+          sha256: audioSha,
+          loop: true,
+        },
+      },
+    };
+    const globalChunk: GlobalChunk = {
+      schemaVersion: 5,
+      worldHash,
+      ticksPerPhase: 3,
+      maxPhase: 2,
+      stats: [{ id: "hp", labelKey: "stat.hp", initial: 50, min: 0, max: 100 }],
+      axes: [],
+      milestones: [],
+      endings: [
+        {
+          id: "end_ok",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 3 },
+          titleKey: "e.t",
+          epilogueKey: "e.e",
+          bgTag: "scene_svg",
+        },
+      ],
+      fallbackEndingId: "end_ok",
+      archetypes: [],
+      globalStorylets: [],
+    };
+    const chunk1: StoryletChunk = { chunkId: "c1", storylets: [] };
+    const files: Record<string, unknown> = {
+      "manifest.json": manifest,
+      "chunks/global.json": globalChunk,
+      "chunks/c1.json": chunk1,
+      "locales/en/global.json": {},
+      "locales/en/c1.json": {},
+    };
+    const requestedUrls: string[] = [];
+    const fetcher: Fetcher = async (rawUrl) => {
+      requestedUrls.push(rawUrl);
+      const clean = rawUrl.replace(/^\.\//, "").split("?")[0] ?? "";
+      if (clean === "assets/scenes/scene.svg") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+          text: async () => "<svg viewBox='0 0 64 64'></svg>",
+        };
+      }
+      const data = files[clean];
+      if (!data) {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => {
+            throw new Error("404");
+          },
+          text: async () => "404",
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => data,
+        text: async () => JSON.stringify(data),
+      };
+    };
+
+    const loader = new ChunkLoader({ fetcher, baseUrl: ".", retryDelaysMs: [] });
+    await loader.init("en");
+
+    // Image, raster, and audio assets use their own 12-char sha256 prefix, distinct from worldHash
+    const svgUrl = loader.getAssetUrl("scene_svg");
+    const webpUrl = loader.getAssetUrl("scene_webp");
+    const audioUrl = loader.getAssetUrl("bgm_rain");
+    expect(svgUrl).toBe(`./assets/scenes/scene.svg?v=${svgSha.slice(0, 12)}`);
+    expect(webpUrl).toBe(`./assets/scenes/scene.webp?v=${rasterSha.slice(0, 12)}`);
+    expect(audioUrl).toBe(`./assets/audio/rain.wav?v=${audioSha.slice(0, 12)}`);
+    expect(svgUrl).not.toContain(worldHash);
+    expect(webpUrl).not.toContain(worldHash);
+    expect(audioUrl).not.toContain(worldHash);
+
+    // getAssetSvg fetches with the asset's 12-char sha256 ?v= token
+    const svgText = await loader.getAssetSvg("scene_svg");
+    expect(svgText).toContain("<svg");
+    expect(requestedUrls).toContain(`./assets/scenes/scene.svg?v=${svgSha.slice(0, 12)}`);
+
+    // resolveUrl uses explicit versionToken when given and falls back to manifest.worldHash otherwise
+    const layerUrl = loader.resolveUrl("assets/characters/body.png", layerSha.slice(0, 12));
+    expect(layerUrl).toBe(`./assets/characters/body.png?v=${layerSha.slice(0, 12)}`);
+    expect(layerUrl).not.toContain(worldHash);
+    expect(loader.resolveUrl("assets/characters/body.png")).toBe(
+      `./assets/characters/body.png?v=${worldHash}`,
+    );
+  });
+
+  test("resolveCharacterRig propagates per-asset sha256 on v1 and v2 layers (including v2 variants)", () => {
+    const manifest = JSON.parse(
+      readFileSync(join(FIXTURE_DIR, "manifest.json"), "utf8"),
+    ) as WorldManifest;
+    const globalChunk = JSON.parse(
+      readFileSync(join(FIXTURE_DIR, "chunks/global.json"), "utf8"),
+    ) as GlobalChunk;
+    const state = createInitialState(globalChunk, manifest, 42);
+
+    const shaV1Young = "1".repeat(64);
+    const shaV1Default = "2".repeat(64);
+    const v1Pack = {
+      entries: {
+        young: {
+          path: "assets/characters/young.svg",
+          format: "svg" as const,
+          width: 128,
+          height: 128,
+          pixelated: false,
+          bytes: 100,
+          sha256: shaV1Young,
+        },
+        default: {
+          path: "assets/characters/default.svg",
+          format: "svg" as const,
+          width: 128,
+          height: 128,
+          pixelated: false,
+          bytes: 100,
+          sha256: shaV1Default,
+        },
+      },
+    };
+    const v1Layers = resolveCharacterRig(
+      state,
+      {
+        defaultMood: "neutral",
+        moodRules: [],
+        ageStages: [{ stage: "young", minPhase: 1 }],
+      },
+      v1Pack,
+    );
+    expect(v1Layers).toHaveLength(1);
+    expect(v1Layers[0]?.path).toBe("assets/characters/young.svg");
+    expect(v1Layers[0]?.sha256).toBe(shaV1Young);
+
+    const shaBody = "3".repeat(64);
+    const shaEyesBase = "4".repeat(64);
+    const shaEyesStressed = "5".repeat(64);
+    const shaOverlay = "6".repeat(64);
+    const rigAsset = (path: string, sha256: string) => ({
+      path,
+      format: "png" as const,
+      width: 64,
+      height: 64,
+      pixelated: true,
+      bytes: 64,
+      sha256,
+    });
+    const v2Pack = {
+      schemaVersion: 2 as const,
+      canvas: { width: 64, height: 64 },
+      pixelated: true,
+      slots: [
+        { id: "body", z: 10, optional: false, stack: false },
+        { id: "eyes", z: 20, optional: false, stack: false },
+        { id: "fx", z: 30, optional: true, stack: true },
+      ],
+      parts: {
+        body: [{ id: "base", asset: rigAsset("body/base.png", shaBody) }],
+        eyes: [
+          {
+            id: "normal",
+            asset: rigAsset("eyes/normal.png", shaEyesBase),
+            variants: { stressed: rigAsset("eyes/stressed.png", shaEyesStressed) },
+          },
+        ],
+        fx: [{ id: "sweat", asset: rigAsset("fx/sweat.png", shaOverlay) }],
+      },
+    };
+    const v2Layers = resolveCharacterRig(
+      state,
+      {
+        defaultMood: "neutral",
+        moodRules: [],
+        rules: [
+          {
+            slot: "eyes",
+            variant: "stressed",
+            priority: 10,
+            condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+          },
+          {
+            slot: "fx",
+            part: "sweat",
+            priority: 5,
+            condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+          },
+        ],
+      },
+      v2Pack,
+    );
+    expect(v2Layers.map((l) => ({ slot: l.slotId, sha256: l.sha256 }))).toEqual([
+      { slot: "body", sha256: shaBody },
+      { slot: "eyes", sha256: shaEyesStressed },
+      { slot: "fx", sha256: shaOverlay },
+    ]);
+  });
+
+  test("recordCompletedRun deduplicates terminal reload even when choiceTraceLength differs", () => {
+    const memStore = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memStore.set(k, v);
+      },
+    };
+    recordCompletedRun(storage, "dedup-world", {
+      seed: 42,
+      endedAt: 1000,
+      endingId: "end_ok",
+      earnedMilestoneIds: [],
+      topMilestoneIds: [],
+      finalPhase: 2,
+      finalTurn: 4,
+      finalFocusTicks: 1,
+      choiceTraceLength: 7, // included 3 off-storylet commands
+    });
+    recordCompletedRun(storage, "dedup-world", {
+      seed: 42,
+      endedAt: 1005,
+      endingId: "end_ok",
+      earnedMilestoneIds: [],
+      topMilestoneIds: [],
+      finalPhase: 2,
+      finalTurn: 4,
+      finalFocusTicks: 1,
+      choiceTraceLength: 4, // reconstructed on reload without off-storylet count
+    });
+    const comp = loadCompendium(storage, "dedup-world");
+    expect(comp.memorialLog).toHaveLength(1);
+  });
 });

@@ -149,8 +149,31 @@ async function loadImageFromUrl(
   const objectUrl = URL.createObjectURL(blob);
   const img = new Image();
   img.src = objectUrl;
-  await img.decode();
-  return { img, objectUrl };
+  try {
+    await img.decode();
+    return { img, objectUrl };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
 
 async function drawCharacterSlot(
@@ -162,11 +185,34 @@ async function drawCharacterSlot(
   const layers = Array.isArray(source) ? source : [source];
   if (layers.length === 0) return;
 
-  const loaded = await Promise.all(layers.map((layer) => loadImageFromUrl(layer.url)));
+  const settled = await Promise.allSettled(layers.map((layer) => loadImageFromUrl(layer.url)));
+  const loaded: Array<{ img: HTMLImageElement; objectUrl: string }> = [];
+  let firstError: unknown = null;
+  for (const res of settled) {
+    if (res.status === "fulfilled") {
+      loaded.push(res.value);
+    } else if (firstError === null) {
+      firstError = res.reason;
+    }
+  }
   try {
+    if (firstError !== null) {
+      throw firstError;
+    }
     const cx = CHARACTER_X + CHARACTER_SIZE / 2;
     const cy = CHARACTER_Y + CHARACTER_SIZE / 2;
     const r = CHARACTER_SIZE / 2;
+
+    // Soft elevated shadow ring behind circular portrait badge
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.36)";
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+    ctx.fillStyle = surfaceColor;
+    ctx.fill();
+    ctx.restore();
 
     ctx.save();
     ctx.beginPath();
@@ -191,8 +237,8 @@ async function drawCharacterSlot(
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.lineWidth = 4;
+    ctx.arc(cx, cy, r + 2, 0, Math.PI * 2);
+    ctx.lineWidth = 5;
     ctx.strokeStyle = borderColor;
     ctx.stroke();
     ctx.restore();
@@ -230,6 +276,16 @@ export async function renderResultCardPng(
     console.error("[zerostory]", { assetKind: "card-scene", bgTag: payload.bgTag, err });
   }
 
+  // Subtle bottom stage vignette for clean horizon blend into card band
+  const stageFade = ctx.createLinearGradient(0, SCENE_STAGE_HEIGHT - 96, 0, SCENE_STAGE_HEIGHT);
+  stageFade.addColorStop(0, "rgba(0, 0, 0, 0)");
+  stageFade.addColorStop(
+    1,
+    payload.theme.isDark ? "rgba(5, 10, 22, 0.52)" : "rgba(24, 18, 12, 0.24)",
+  );
+  ctx.fillStyle = stageFade;
+  ctx.fillRect(0, SCENE_STAGE_HEIGHT - 96, CARD_WIDTH, 96);
+
   // Bottom solid typography band (840px: y = 1080..1920)
   ctx.fillStyle = surfaceColor;
   ctx.fillRect(0, SCENE_STAGE_HEIGHT, CARD_WIDTH, CARD_HEIGHT - SCENE_STAGE_HEIGHT);
@@ -256,13 +312,14 @@ export async function renderResultCardPng(
   // Badge + World Title row (y = 1094..1130, clear of horizon avatar at x = 848)
   const badgeText = payload.endingCategoryLabel.toUpperCase();
   ctx.font = `700 22px ${FONT_STACK}`;
-  const badgeWidth = Math.min(topRowMaxWidth, ctx.measureText(badgeText).width + 32);
-  const badgeY = SCENE_STAGE_HEIGHT + 14;
+  const badgeWidth = Math.min(topRowMaxWidth, ctx.measureText(badgeText).width + 36);
+  const badgeY = SCENE_STAGE_HEIGHT + 16;
   const badgeFill = payload.endingCategory === "death" ? "#C23B2B" : secondaryHighlight;
   ctx.fillStyle = badgeFill;
-  ctx.fillRect(padX, badgeY, badgeWidth, 36);
+  drawRoundedRect(ctx, padX, badgeY, badgeWidth, 38, 19);
+  ctx.fill();
   ctx.fillStyle = selectReadableTextColor(badgeFill);
-  ctx.fillText(badgeText, padX + 16, badgeY + 25, badgeWidth - 32);
+  ctx.fillText(badgeText, padX + 18, badgeY + 26, badgeWidth - 36);
 
   const worldTitleX = padX + badgeWidth + 18;
   const remainingTopWidth = 820 - worldTitleX;
@@ -271,38 +328,56 @@ export async function renderResultCardPng(
     ctx.font = `700 24px ${FONT_STACK}`;
     const titlePreview =
       wrapText(ctx, payload.worldTitle.toUpperCase(), remainingTopWidth, payload.locale)[0] ?? "";
-    ctx.fillText(titlePreview, worldTitleX, badgeY + 26, remainingTopWidth);
+    ctx.fillText(titlePreview, worldTitleX, badgeY + 27, remainingTopWidth);
   }
 
-  // Optional Result Card stamps row at y = 1136 (max 2 stamps, clear of avatar at x = 848)
+  // Optional Result Card stamps row at y = 1142 (max 2 stamps, clear of avatar at x = 848)
   const stamps = payload.stamps.slice(0, 2);
-  let nextBlockY = SCENE_STAGE_HEIGHT + 72;
+  let nextBlockY = SCENE_STAGE_HEIGHT + 76;
   if (stamps.length > 0) {
-    const stampY = 1136;
+    const stampY = 1142;
+    const stampGap = 12;
+    const totalStampBudget = 820 - padX;
     let stampX = padX;
     ctx.font = `700 20px ${FONT_STACK}`;
-    for (const stamp of stamps) {
-      const availW = 820 - stampX;
-      if (availW < 96) break;
-      const rawW = ctx.measureText(stamp).width + 26;
-      const pillW = Math.min(availW, rawW);
+    const rawWidths = stamps.map((s) => ctx.measureText(s).width + 30);
+    const pillWidths: number[] =
+      stamps.length === 2
+        ? (() => {
+            const availBoth = totalStampBudget - stampGap;
+            const w0 = rawWidths[0] ?? 0;
+            const w1 = rawWidths[1] ?? 0;
+            if (w0 + w1 <= availBoth) return [w0, w1];
+            const half = Math.floor(availBoth / 2);
+            return [
+              Math.min(w0, Math.max(half, availBoth - Math.min(w1, half))),
+              Math.min(w1, Math.max(half, availBoth - Math.min(w0, half))),
+            ];
+          })()
+        : [Math.min(totalStampBudget, rawWidths[0] ?? 0)];
+    for (let i = 0; i < stamps.length; i++) {
+      const stamp = stamps[i];
+      const pillW = pillWidths[i] ?? 0;
+      if (!stamp || pillW < 60) break;
       ctx.fillStyle = payload.theme.statsBoxFill;
-      ctx.fillRect(stampX, stampY, pillW, 34);
+      drawRoundedRect(ctx, stampX, stampY, pillW, 36, 18);
+      ctx.fill();
       ctx.strokeStyle = payload.theme.rule;
       ctx.lineWidth = 2;
-      ctx.strokeRect(stampX, stampY, pillW, 34);
+      drawRoundedRect(ctx, stampX, stampY, pillW, 36, 18);
+      ctx.stroke();
       ctx.fillStyle = accentColor;
-      ctx.fillText(stamp, stampX + 13, stampY + 24, pillW - 26);
-      stampX += pillW + 12;
+      ctx.fillText(stamp, stampX + 15, stampY + 25, pillW - 30);
+      stampX += pillW + stampGap;
     }
-    nextBlockY = stampY + 52;
+    nextBlockY = stampY + 54;
   }
 
   // Persona header row
-  let cursorY = nextBlockY + 56;
+  let cursorY = nextBlockY + 54;
   if (payload.persona) {
     const idMaxW = characterSource ? topRowMaxWidth : contentWidth;
-    const baseY = nextBlockY + 24;
+    const baseY = nextBlockY + 26;
     let idX = padX;
     ctx.fillStyle = fgColor;
     ctx.font = `700 28px ${FONT_STACK}`;
@@ -319,12 +394,12 @@ export async function renderResultCardPng(
         wrapText(ctx, `· ${payload.persona.subtitle}`, subBudget, payload.locale)[0] ?? "";
       if (subText) ctx.fillText(subText, idX, baseY, subBudget);
     }
-    cursorY = baseY + 66;
+    cursorY = baseY + 64;
   }
 
   // Ending Title
   ctx.fillStyle = fgColor;
-  ctx.font = `800 56px ${FONT_STACK}`;
+  ctx.font = `800 54px ${FONT_STACK}`;
   const titleLines = wrapText(ctx, payload.endingTitle, contentWidth, payload.locale).slice(0, 2);
   for (const line of titleLines) {
     ctx.fillText(line, padX, cursorY);
@@ -338,21 +413,21 @@ export async function renderResultCardPng(
   if (archLine) {
     cursorY += 6;
     ctx.fillText(archLine, padX, cursorY);
-    cursorY += 50;
+    cursorY += 48;
   }
 
   // Milestones (3 slots max, cleanly inside 1084..1860)
-  const footerY = CARD_HEIGHT - 248;
-  const milestonesCeiling = footerY - 28;
+  const footerY = CARD_HEIGHT - 252;
+  const milestonesCeiling = footerY - 26;
   if (payload.topMilestones.length > 0 && cursorY + 40 < milestonesCeiling) {
-    cursorY += 12;
+    cursorY += 10;
     ctx.fillStyle = secondaryHighlight;
     ctx.font = `700 24px ${FONT_STACK}`;
     ctx.fillText(payload.milestonesHeading, padX, cursorY);
     cursorY += 40;
 
     ctx.fillStyle = mutedColor;
-    ctx.font = `400 28px ${FONT_STACK}`;
+    ctx.font = `500 27px ${FONT_STACK}`;
     const wrapped: string[] = [];
     for (const m of payload.topMilestones.slice(0, 3)) {
       wrapped.push(...wrapText(ctx, `• ${m}`, contentWidth, payload.locale).slice(0, 2));
@@ -366,29 +441,46 @@ export async function renderResultCardPng(
   // Stats Footer Box (displayMode-filtered: bar & value stats only)
   if (payload.stats.length > 0) {
     ctx.fillStyle = payload.theme.statsBoxFill;
-    ctx.fillRect(padX, footerY, contentWidth, 144);
+    drawRoundedRect(ctx, padX, footerY, contentWidth, 148, 18);
+    ctx.fill();
+    ctx.strokeStyle = payload.theme.rule;
+    ctx.lineWidth = 2;
+    drawRoundedRect(ctx, padX, footerY, contentWidth, 148, 18);
+    ctx.stroke();
+
     const statCount = Math.max(1, payload.stats.length);
     const colW = contentWidth / statCount;
     payload.stats.forEach((stat, index) => {
-      const x = padX + index * colW + 24;
-      const labelMaxW = Math.max(40, colW - 32);
+      if (index > 0) {
+        ctx.strokeStyle = payload.theme.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padX + index * colW, footerY + 26);
+        ctx.lineTo(padX + index * colW, footerY + 122);
+        ctx.stroke();
+      }
+      const x = padX + index * colW + 22;
+      const labelMaxW = Math.max(40, colW - 36);
       ctx.fillStyle = mutedColor;
-      ctx.font = `600 24px ${FONT_STACK}`;
+      ctx.font = `600 22px ${FONT_STACK}`;
       ctx.fillText(stat.label, x, footerY + 48, labelMaxW);
       ctx.fillStyle = fgColor;
-      ctx.font = `800 44px ${FONT_STACK}`;
-      const valueText = stat.max !== undefined ? `${stat.value}/${stat.max}` : String(stat.value);
+      ctx.font = `800 40px ${FONT_STACK}`;
+      const valueText =
+        stat.max !== undefined
+          ? `${stat.value}/${stat.max}`
+          : stat.value.toLocaleString(payload.locale);
       ctx.fillText(valueText, x, footerY + 108, labelMaxW);
     });
   }
 
-  // Metadata line (at y = 1860, strictly inside 1084..1860)
+  // Metadata line (at y = 1864, strictly inside 1084..1868)
   ctx.fillStyle = mutedColor;
-  ctx.font = `600 24px ${FONT_STACK}`;
+  ctx.font = `600 23px ${FONT_STACK}`;
   ctx.fillText(
     `${payload.phaseLabel}  •  ${payload.seedPrefix}${payload.seed}  •  ZEROSTORY`,
     padX,
-    CARD_HEIGHT - 60,
+    CARD_HEIGHT - 56,
     contentWidth,
   );
 

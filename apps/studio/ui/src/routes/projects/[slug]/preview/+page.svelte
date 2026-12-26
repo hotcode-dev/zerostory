@@ -6,8 +6,10 @@ import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import { evaluatePredicate, hexContrastRatio, resolveThemeTokens } from "@zerostory/engine";
 import type {
   AnyCharacterAssetManifest,
+  GameState,
   HarnessDiagnostic,
   WorldManifest,
   WorldSourceConfig,
@@ -17,7 +19,7 @@ const slug = $derived(page.params.slug ?? "");
 const project = $derived(workspace.findProject(slug));
 
 type ViewportId = "mobile" | "compact" | "desktop";
-type InspectorTab = "rig" | "scenes" | "world";
+type InspectorTab = "rig" | "focus" | "scenes" | "world";
 
 const VIEWPORTS: Record<
   ViewportId,
@@ -69,7 +71,122 @@ const availableLocales = $derived(manifest?.locales ?? ["en"]);
 const hasRig = $derived(
   Boolean((characterPack || Object.keys(characterPacks).length > 0) && world && urls),
 );
+const hasFocusLoop = $derived(Boolean(world?.focusLoop && world.focusLoop.modes.length > 0));
 const unboundedStats = $derived((world?.stats ?? []).filter((s) => s.max === undefined));
+
+// Interactive Focus Loop Sandbox State (Studio Inspector)
+let simStats = $state<Record<string, number>>({});
+let simAxes = $state<Record<string, number>>({});
+let simPhase = $state(1);
+let simTick = $state(0);
+let simStepCount = $state(0);
+let simFocusId = $state("");
+let simLog = $state<Array<{ tick: number; mode: string; text: string; deltas: string[] }>>([]);
+let initializedSimSlug = "";
+
+function resetFocusSim(): void {
+  if (!world) return;
+  const nextStats: Record<string, number> = {};
+  for (const s of world.stats) nextStats[s.id] = s.initial;
+  const nextAxes: Record<string, number> = {};
+  for (const a of world.axes) nextAxes[a.id] = a.initial;
+  simStats = nextStats;
+  simAxes = nextAxes;
+  simPhase = 1;
+  simTick = 0;
+  simStepCount = 0;
+  simFocusId = world.focusLoop?.defaultFocusId ?? world.focusLoop?.modes[0]?.id ?? "";
+  simLog = [];
+}
+
+$effect(() => {
+  if (world && slug && (initializedSimSlug !== slug || Object.keys(simStats).length === 0)) {
+    initializedSimSlug = slug;
+    resetFocusSim();
+  }
+});
+
+const mockSimState = $derived.by(
+  (): GameState => ({
+    schemaVersion: 5,
+    worldHash: manifest?.worldHash ?? "preview",
+    seed: 42,
+    phase: simPhase,
+    tick: simTick,
+    turn: simStepCount,
+    stats: simStats,
+    axes: simAxes,
+    inventory: {},
+    flags: [],
+    milestones: [],
+    visitedStorylets: {},
+    loadedChunkIds: [],
+    rngState: 42,
+  }),
+);
+
+const activeSimTheme = $derived.by(() => {
+  if (!world) return resolveThemeTokens();
+  for (const rule of world.themeRules ?? []) {
+    if (evaluatePredicate(rule.condition, mockSimState)) {
+      return resolveThemeTokens(rule.theme);
+    }
+  }
+  return resolveThemeTokens(world.theme);
+});
+
+const simThemeInkRatio = $derived(hexContrastRatio(activeSimTheme.ink, activeSimTheme.surface));
+
+const availableSimFocusModes = $derived.by(() => {
+  const modes = world?.focusLoop?.modes ?? [];
+  return modes.map((m) => ({
+    mode: m,
+    available: !m.condition || evaluatePredicate(m.condition, mockSimState),
+  }));
+});
+
+function stepFocusSim(): void {
+  if (!world?.focusLoop) return;
+  const entry =
+    availableSimFocusModes.find((e) => e.mode.id === simFocusId && e.available) ??
+    availableSimFocusModes.find((e) => e.available);
+  if (!entry) return;
+  const { mode } = entry;
+  simFocusId = mode.id;
+  const nextStats = { ...simStats };
+  const nextAxes = { ...simAxes };
+  const deltas: string[] = [];
+  for (const eff of mode.effects) {
+    if (eff.op === "stat_delta") {
+      const def = world.stats.find((s) => s.id === eff.stat);
+      const cur = nextStats[eff.stat] ?? def?.initial ?? 0;
+      let val = cur + eff.delta;
+      if (def) {
+        val = Math.max(def.min, def.max !== undefined ? Math.min(def.max, val) : val);
+      }
+      nextStats[eff.stat] = val;
+      deltas.push(`${def?.label ?? eff.stat} ${eff.delta > 0 ? `+${eff.delta}` : eff.delta}`);
+    } else if (eff.op === "axis_delta") {
+      const def = world.axes.find((a) => a.id === eff.axis);
+      const cur = nextAxes[eff.axis] ?? def?.initial ?? 0;
+      const val = def ? Math.max(def.min, Math.min(def.max, cur + eff.delta)) : cur + eff.delta;
+      nextAxes[eff.axis] = val;
+      deltas.push(`${def?.label ?? eff.axis} ${eff.delta > 0 ? `+${eff.delta}` : eff.delta}`);
+    }
+  }
+  const tpp = Math.max(1, world.ticksPerPhase);
+  const totalTick = simTick + mode.timeCost;
+  simPhase = Math.min(world.maxPhase, simPhase + Math.floor(totalTick / tpp));
+  simTick = totalTick % tpp;
+  simStepCount += 1;
+  simStats = nextStats;
+  simAxes = nextAxes;
+  const logLine =
+    mode.logTexts.length > 0
+      ? (mode.logTexts[(simStepCount - 1) % mode.logTexts.length] ?? mode.label)
+      : mode.label;
+  simLog = [{ tick: simStepCount, mode: mode.label, text: logLine, deltas }, ...simLog].slice(0, 8);
+}
 
 // Compute frame chrome dimensions so Fit mode keeps the full device visible
 const framePadX = $derived(isDesktop ? 4 : 24);
@@ -109,9 +226,11 @@ $effect(() => {
 $effect(() => {
   // Keep active inspector tab valid as data loads
   if (activeTab === "rig" && !hasRig) {
-    activeTab = sceneEntries.length > 0 ? "scenes" : "world";
+    activeTab = hasFocusLoop ? "focus" : sceneEntries.length > 0 ? "scenes" : "world";
+  } else if (activeTab === "focus" && !hasFocusLoop) {
+    activeTab = hasRig ? "rig" : sceneEntries.length > 0 ? "scenes" : "world";
   } else if (activeTab === "scenes" && sceneEntries.length === 0) {
-    activeTab = hasRig ? "rig" : "world";
+    activeTab = hasRig ? "rig" : hasFocusLoop ? "focus" : "world";
   }
 });
 
@@ -451,6 +570,19 @@ $effect(() => {
                 <span>Rig</span>
               </button>
             {/if}
+            {#if hasFocusLoop}
+              <button
+                type="button"
+                role="tab"
+                class="inspector-tab"
+                class:active={activeTab === "focus"}
+                aria-selected={activeTab === "focus"}
+                onclick={() => (activeTab = "focus")}
+              >
+                <Icon name="play" size={13} />
+                <span>Focus</span>
+              </button>
+            {/if}
             {#if sceneEntries.length > 0}
               <button
                 type="button"
@@ -488,6 +620,98 @@ $effect(() => {
                   packBaseUrl="{urls.previewUrl}__pack__"
                   cacheBust={manifest?.worldHash ?? reloadKey}
                 />
+              </div>
+            {:else if activeTab === "focus" && hasFocusLoop && world?.focusLoop}
+              <div class="inspector-section focus-sandbox">
+                <div class="inspector-section-head">
+                  <span class="meta-heading">Focus Loop Stepper</span>
+                  <div class="focus-sandbox-actions">
+                    <button type="button" class="btn btn-primary btn-sm" onclick={stepFocusSim}>
+                      Step Tick
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick={resetFocusSim}>
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  class="focus-theme-banner"
+                  style="background: {activeSimTheme.surface}; color: {activeSimTheme.ink}; border-color: {activeSimTheme.rule};"
+                >
+                  <span class="mono">
+                    {activeSimTheme.isDark ? "Dark" : "Light"} · P{simPhase}·T{simTick}
+                  </span>
+                  <span class="mono tabular">
+                    Ink {simThemeInkRatio.toFixed(2)}:1 {simThemeInkRatio >= 4.5 ? "AA" : "Warn"}
+                  </span>
+                </div>
+
+                <div class="meta-group">
+                  <span class="meta-heading">Mock Stats (Adjust Era / Thresholds)</span>
+                  <div class="sim-stat-grid">
+                    {#each world.stats as st}
+                      <label class="sim-stat-field">
+                        <span class="sim-stat-label">{st.label}</span>
+                        <input
+                          class="input input-num mono tabular"
+                          type="number"
+                          min={st.min}
+                          max={st.max}
+                          value={simStats[st.id] ?? st.initial}
+                          oninput={(e) => {
+                            const raw = (e.currentTarget as HTMLInputElement).value.trim();
+                            if (raw === "") return;
+                            const next = Number(raw);
+                            if (Number.isFinite(next)) simStats = { ...simStats, [st.id]: next };
+                          }}
+                        />
+                      </label>
+                    {/each}
+                  </div>
+                </div>
+
+                <div class="meta-group">
+                  <span class="meta-heading">Focus Modes ({availableSimFocusModes.filter((m) => m.available).length}/{availableSimFocusModes.length} active)</span>
+                  <div class="sim-modes-list">
+                    {#each availableSimFocusModes as item}
+                      <button
+                        type="button"
+                        class="sim-mode-btn"
+                        class:active={simFocusId === item.mode.id}
+                        disabled={!item.available}
+                        onclick={() => (simFocusId = item.mode.id)}
+                      >
+                        <span>{item.mode.label}</span>
+                        <span class="mono">{item.available ? `${Math.round((item.mode.interruptChance ?? world.focusLoop.defaultInterruptChance) * 100)}%` : "Locked"}</span>
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+
+                {#if simLog.length > 0}
+                  <div class="meta-group">
+                    <span class="meta-heading">Simulated Journal</span>
+                    <ul class="sim-log-list">
+                      {#each simLog as entry}
+                        <li class="sim-log-item">
+                          <div class="sim-log-head">
+                            <strong>{entry.mode}</strong>
+                            <span class="mono tabular">#{entry.tick}</span>
+                          </div>
+                          <p>{entry.text}</p>
+                          {#if entry.deltas.length > 0}
+                            <div class="chip-wrap">
+                              {#each entry.deltas as d}
+                                <span class="badge mono">{d}</span>
+                              {/each}
+                            </div>
+                          {/if}
+                        </li>
+                      {/each}
+                    </ul>
+                  </div>
+                {/if}
               </div>
             {:else if activeTab === "scenes"}
               <div class="inspector-section">
@@ -1188,6 +1412,96 @@ $effect(() => {
     max-height: 70vh;
     display: block;
     border-radius: 6px;
+  }
+
+  .focus-sandbox {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .focus-sandbox-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .focus-theme-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .sim-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sim-stat-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .sim-stat-label {
+    font-size: 11px;
+    color: var(--ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sim-modes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sim-mode-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+  .sim-mode-btn.active {
+    border-color: var(--accent);
+    background: var(--bg-recessed);
+  }
+  .sim-mode-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .sim-log-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0;
+    margin: 0;
+  }
+  .sim-log-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    font-size: 12px;
+  }
+  .sim-log-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--ink-muted);
   }
 
   @media (max-width: 1100px) {

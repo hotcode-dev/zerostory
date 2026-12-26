@@ -176,14 +176,21 @@ export class ChunkLoader {
     this.sleep = options.sleep ?? defaultSleep;
   }
 
-  private buildUrl(relativePath: string, withVersion = true): string {
+  private buildUrl(relativePath: string, versionToken: string | boolean = true): string {
     const cleanPath = relativePath.replace(/^\/+/, "");
     const base = this.baseUrl === "" ? cleanPath : `${this.baseUrl}/${cleanPath}`;
-    if (!withVersion || !this.manifest) {
+    if (versionToken === false) {
+      return base;
+    }
+    const token =
+      typeof versionToken === "string" && versionToken.length > 0
+        ? versionToken
+        : this.manifest?.worldHash;
+    if (!token) {
       return base;
     }
     const separator = base.includes("?") ? "&" : "?";
-    return `${base}${separator}v=${encodeURIComponent(this.manifest.worldHash)}`;
+    return `${base}${separator}v=${encodeURIComponent(token)}`;
   }
 
   private async fetchJsonWithRetry(url: string): Promise<unknown> {
@@ -515,7 +522,8 @@ export class ChunkLoader {
     if (!asset || asset.kind !== "image" || asset.format !== "svg") {
       throw new Error(`Asset "${bgTag}" is not a declared SVG image asset.`);
     }
-    const svgText = await this.fetchTextWithRetry(this.buildUrl(asset.path));
+    const version = asset.sha256 ? asset.sha256.slice(0, 12) : true;
+    const svgText = await this.fetchTextWithRetry(this.buildUrl(asset.path, version));
     this.svgCache.set(bgTag, svgText);
     return svgText;
   }
@@ -532,8 +540,8 @@ export class ChunkLoader {
     return undefined;
   }
 
-  resolveUrl(relativePath: string): string {
-    return this.buildUrl(relativePath);
+  resolveUrl(relativePath: string, versionToken?: string): string {
+    return this.buildUrl(relativePath, versionToken ?? true);
   }
 
   getAssetUrl(bgTag: string): string {
@@ -542,7 +550,8 @@ export class ChunkLoader {
     if (!asset) {
       return "";
     }
-    return this.buildUrl(asset.path);
+    const version = asset.sha256 ? asset.sha256.slice(0, 12) : true;
+    return this.buildUrl(asset.path, version);
   }
 
   getManifest(): WorldManifest {

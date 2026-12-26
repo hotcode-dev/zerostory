@@ -124,6 +124,126 @@ describe("exporter & preview-server", () => {
     expect(html).toContain("Short summary for OG tags.");
   });
 
+  test("--with-web injects localized html lang, title, description, OG, and twitter:card with HTML escaping", () => {
+    const worldDir = makeTemp();
+    mkdirSync(join(worldDir, "storylets/c1"), { recursive: true });
+    mkdirSync(join(worldDir, "assets/scenes"), { recursive: true });
+    writeFileSync(
+      join(worldDir, "world.json"),
+      JSON.stringify({
+        sourceSchemaVersion: 3,
+        slug: "og-escape-world",
+        title: `Bangkok <"Night"> & 'Rain' $& $' $$`,
+        authorNotes: `  Line1\n  <script>"bad"</script> & 'quotes' $& $$  `,
+        defaultLocale: "th",
+        locales: ["th"],
+        ticksPerPhase: 3,
+        maxPhase: 1,
+        chunkStrategy: "single",
+        chunks: [{ id: "c1" }],
+        stats: [{ id: "hp", label: "HP", initial: 50, min: 0, max: 100 }],
+        axes: [{ id: "grit", label: "Grit", initial: 0, min: -10, max: 10 }],
+        endings: [
+          {
+            id: "e1",
+            title: "End",
+            epilogue: "Done",
+            priority: 1,
+            category: "rescue",
+            bgTag: "room",
+            condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+          },
+        ],
+        fallbackEndingId: "e1",
+        archetypes: [{ id: "a1", title: "A1", priority: 1 }],
+      }),
+    );
+    writeFileSync(
+      join(worldDir, "storylets/c1/s1.json"),
+      JSON.stringify({
+        id: "s1",
+        title: "Start",
+        body: "You begin.",
+        bgTag: "room",
+        actions: [
+          {
+            id: "go",
+            label: "Go",
+            outcomeText: "Went.",
+            timeCost: 1,
+            effects: [{ op: "stat_delta", stat: "hp", delta: -1 }],
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(worldDir, "assets/scenes/room.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" fill="#123"/></svg>',
+    );
+
+    const shellDir = makeTemp("zs-shell-og-");
+    writeFileSync(
+      join(shellDir, "index.html"),
+      [
+        "<!doctype html>",
+        '<html lang="en">',
+        "  <head>",
+        '    <meta name="zerostory-pack-base" content="." />',
+        '    <meta name="description" content="__OG_DESCRIPTION__" />',
+        '    <meta property="og:type" content="website" />',
+        '    <meta property="og:title" content="__OG_TITLE__" />',
+        '    <meta property="og:description" content="__OG_DESCRIPTION__" />',
+        '    <meta name="twitter:card" content="summary" />',
+        "    <title>__OG_TITLE__</title>",
+        "  </head>",
+        "  <body>ok</body>",
+        "</html>",
+      ].join("\n"),
+    );
+    writeFileSync(join(shellDir, "app.js"), "console.log('shell');");
+
+    const loaded = loadWorldSource(worldDir);
+    const res = exportWorld(loaded, { withWebShell: true, shellDir });
+    const html = readFileSync(join(res.webOutDir ?? "", "index.html"), "utf8");
+
+    const expectedTitle = "Bangkok &lt;&quot;Night&quot;&gt; &amp; &#39;Rain&#39; $&amp; $&#39; $$";
+    const expectedDesc =
+      "Line1 &lt;script&gt;&quot;bad&quot;&lt;/script&gt; &amp; &#39;quotes&#39; $&amp; $$";
+
+    expect(html).toContain('<html lang="th">');
+    expect(html).toContain(`<title>${expectedTitle}</title>`);
+    expect(html).toContain(`<meta name="description" content="${expectedDesc}" />`);
+    expect(html).toContain(`<meta property="og:title" content="${expectedTitle}" />`);
+    expect(html).toContain(`<meta property="og:description" content="${expectedDesc}" />`);
+    expect(html).toContain('<meta property="og:type" content="website" />');
+    expect(html).toContain('<meta name="twitter:card" content="summary" />');
+    expect(html).not.toContain("__OG_TITLE__");
+    expect(html).not.toContain("__OG_DESCRIPTION__");
+
+    // Also verify fallback injection on minimal shell without lang or OG tags
+    const minShellDir = makeTemp("zs-shell-min-");
+    writeFileSync(
+      join(minShellDir, "index.html"),
+      "<html><head><title>ZeroStory</title></head><body>ok</body></html>",
+    );
+    writeFileSync(join(minShellDir, "app.js"), "console.log('shell');");
+    const minOut = makeTemp("zs-web-min-");
+    const resMin = exportWorld(loaded, {
+      withWebShell: true,
+      shellDir: minShellDir,
+      webOutDir: minOut,
+      force: true,
+    });
+    const minHtml = readFileSync(join(resMin.webOutDir ?? "", "index.html"), "utf8");
+    expect(minHtml).toContain('<html lang="th">');
+    expect(minHtml).toContain(`<title>${expectedTitle}</title>`);
+    expect(minHtml).toContain(`<meta name="description" content="${expectedDesc}" />`);
+    expect(minHtml).toContain(`<meta property="og:title" content="${expectedTitle}" />`);
+    expect(minHtml).toContain(`<meta property="og:description" content="${expectedDesc}" />`);
+    expect(minHtml).toContain('<meta property="og:type" content="website" />');
+    expect(minHtml).toContain('<meta name="twitter:card" content="summary" />');
+  });
+
   test("createVirtualPreviewServer serves /__pack__/, injects pack-base, sets nosniff, and blocks traversal", async () => {
     const worldDir = makeTemp();
     makeValidWorld(worldDir);

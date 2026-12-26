@@ -8,6 +8,7 @@ import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import { hexContrastRatio, resolveThemeTokens, validateThemeContrast } from "@zerostory/engine";
 import {
   type AnyCharacterAssetManifest,
   type AnyCharacterPackManifest,
@@ -74,6 +75,38 @@ let sseConnected = $state(false);
 
 let newLocale = $state("");
 let newChunkId = $state("");
+function formatContrastBadge(
+  fg: string,
+  bg: string,
+  required: number,
+): {
+  ratioText: string;
+  pass: boolean;
+} {
+  const ratio = hexContrastRatio(fg, bg);
+  return {
+    ratioText: `${ratio.toFixed(2)}:1`,
+    pass: ratio >= required,
+  };
+}
+
+function summarizeThemeWcag(theme: {
+  surface: string;
+  ink: string;
+  accent: string;
+  secondary: string;
+}) {
+  const resolved = resolveThemeTokens(theme);
+  const violations = validateThemeContrast(resolved);
+  return {
+    resolved,
+    passAll: violations.length === 0,
+    ink: formatContrastBadge(resolved.ink, resolved.surface, 4.5),
+    accent: formatContrastBadge(resolved.accent, resolved.surface, 3.0),
+    secondary: formatContrastBadge(resolved.secondary, resolved.surface, 3.0),
+  };
+}
+
 const DEFAULT_THEME_DRAFT = {
   surface: "#F6F1E7",
   ink: "#1B1712",
@@ -1618,6 +1651,78 @@ $effect(() => {
                 </div>
               {/each}
             </div>
+            {@const baseWcag = summarizeThemeWcag(draft.theme)}
+            <div
+              class="wcag-card"
+              style="background: {baseWcag.resolved.surface}; color: {baseWcag.resolved.ink}; border-color: {baseWcag.resolved.rule};"
+            >
+              <div class="wcag-card-head">
+                <strong>Base Theme ({baseWcag.resolved.isDark ? "Dark" : "Light"})</strong>
+                <span class="wcag-pill" class:pass={baseWcag.passAll} class:fail={!baseWcag.passAll}>
+                  {baseWcag.passAll ? "WCAG AA Pass" : "WCAG Contrast Warning"}
+                </span>
+              </div>
+              <div class="wcag-metrics mono tabular">
+                <span class="wcag-metric" class:fail={!baseWcag.ink.pass}>
+                  Ink {baseWcag.ink.ratioText} {baseWcag.ink.pass ? "AA" : "<4.5"}
+                </span>
+                <span class="wcag-metric" class:fail={!baseWcag.accent.pass} style="color: {baseWcag.resolved.accent};">
+                  Accent {baseWcag.accent.ratioText} {baseWcag.accent.pass ? "AA" : "<3.0"}
+                </span>
+                <span class="wcag-metric" class:fail={!baseWcag.secondary.pass} style="color: {baseWcag.resolved.secondary};">
+                  Secondary {baseWcag.secondary.ratioText} {baseWcag.secondary.pass ? "AA" : "<3.0"}
+                </span>
+              </div>
+            </div>
+          {/if}
+          {#if draft.themeRules && draft.themeRules.length > 0}
+            <div class="theme-rules-wcag">
+              <div class="sub-section-header">
+                <span class="field-label">Dynamic Theme Rules ({draft.themeRules.length})</span>
+              </div>
+              {#each draft.themeRules as rule, rIdx}
+                {@const ruleWcag = summarizeThemeWcag(rule.theme)}
+                <div
+                  class="wcag-card compact"
+                  style="background: {ruleWcag.resolved.surface}; color: {ruleWcag.resolved.ink}; border-color: {ruleWcag.resolved.rule};"
+                >
+                  <div class="wcag-card-head">
+                    <span class="mono">{rule.id} · {ruleWcag.resolved.isDark ? "Dark" : "Light"}</span>
+                    <span class="wcag-pill" class:pass={ruleWcag.passAll} class:fail={!ruleWcag.passAll}>
+                      {ruleWcag.passAll ? "AA Pass" : "Check Contrast"}
+                    </span>
+                  </div>
+                  <div class="wcag-swatches-inline">
+                    {#each (["surface", "ink", "accent", "secondary"] as const) as tok}
+                      <label class="rule-swatch-mini">
+                        <input
+                          type="color"
+                          aria-label="Rule {rIdx + 1} {tok}"
+                          value={rule.theme[tok]}
+                          oninput={(e) => {
+                            if (draft?.themeRules?.[rIdx]) {
+                              draft.themeRules[rIdx].theme[tok] = (e.currentTarget as HTMLInputElement).value.toUpperCase();
+                            }
+                          }}
+                        />
+                        <span class="mono">{tok}</span>
+                      </label>
+                    {/each}
+                  </div>
+                  <div class="wcag-metrics mono tabular">
+                    <span class="wcag-metric" class:fail={!ruleWcag.ink.pass}>
+                      Ink {ruleWcag.ink.ratioText}
+                    </span>
+                    <span class="wcag-metric" class:fail={!ruleWcag.accent.pass} style="color: {ruleWcag.resolved.accent};">
+                      Accent {ruleWcag.accent.ratioText}
+                    </span>
+                    <span class="wcag-metric" class:fail={!ruleWcag.secondary.pass} style="color: {ruleWcag.resolved.secondary};">
+                      Sec {ruleWcag.secondary.ratioText}
+                    </span>
+                  </div>
+                </div>
+              {/each}
+            </div>
           {/if}
         </div>
 
@@ -3032,6 +3137,77 @@ $effect(() => {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+  }
+
+  .wcag-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+  }
+  .wcag-card.compact {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .wcag-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wcag-pill {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .wcag-pill.pass {
+    background: #15803d;
+    color: #ffffff;
+  }
+  .wcag-pill.fail {
+    background: #b91c1c;
+    color: #ffffff;
+  }
+  .wcag-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .wcag-metric.fail {
+    text-decoration: underline wavy #dc2626;
+  }
+  .theme-rules-wcag {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .wcag-swatches-inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .rule-swatch-mini {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .rule-swatch-mini input[type="color"] {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    background: transparent;
   }
 
   @media (max-width: 960px) {

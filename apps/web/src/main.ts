@@ -309,6 +309,8 @@ async function boot(): Promise<void> {
   let renderedCardFile: File | null = null;
   let renderedCardUrl: string | null = null;
   let renderedCardKey: string | null = null;
+  let inFlightCardKey: string | null = null;
+  let cardRenderEpoch = 0;
   let characterFailed = false;
 
   // Live gameplay & engine event log state
@@ -317,6 +319,17 @@ async function boot(): Promise<void> {
   let logsStateOpen = false;
   let logsCopied = false;
   let logsCopyTimerId: number | null = null;
+  let seedLinkCopied = false;
+  let seedCopyTimerId: number | null = null;
+
+  // World-agnostic discovery & era-transition cues
+  const knownEndingIds = new Set<string>();
+  const knownArchetypeIds = new Set<string>();
+  const newlyDiscoveredEndings = new Set<string>();
+  const newlyDiscoveredArchetypes = new Set<string>();
+  let lastBadgeStatLabels = new Map<string, string>();
+  let transitionBannerText: string | null = null;
+  let transitionBannerTimerId: number | null = null;
 
   // Focus Auto-Tick scheduler state
   let desiredSpeed: FocusSpeed = "pause";
@@ -335,6 +348,7 @@ async function boot(): Promise<void> {
   storyZoneEl.appendChild(storyMediaZoneEl);
   storyZoneEl.appendChild(storySheetZoneEl);
   let lastMediaStageKey: string | null = null;
+  let lastRenderedScreenKey: string | null = null;
 
   root.replaceChildren(topLedgerSlot, viewportSlot, bottomNavSlot, modalSlot);
 
@@ -571,6 +585,21 @@ async function boot(): Promise<void> {
     }, delay);
   }
 
+  function clearUiTimers(): void {
+    if (logsCopyTimerId !== null) {
+      window.clearTimeout(logsCopyTimerId);
+      logsCopyTimerId = null;
+    }
+    if (seedCopyTimerId !== null) {
+      window.clearTimeout(seedCopyTimerId);
+      seedCopyTimerId = null;
+    }
+    if (transitionBannerTimerId !== null) {
+      window.clearTimeout(transitionBannerTimerId);
+      transitionBannerTimerId = null;
+    }
+  }
+
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       cancelFocusTimer();
@@ -580,7 +609,60 @@ async function boot(): Promise<void> {
   });
   window.addEventListener("pagehide", () => {
     cancelFocusTimer();
+    clearUiTimers();
   });
+
+  function snapshotCompendiumKnown(view: SessionView): void {
+    for (const e of view.compendium.endings.entries) {
+      if (e.unlocked && e.displayId) knownEndingIds.add(e.displayId);
+    }
+    for (const a of view.compendium.archetypes.entries) {
+      if (a.unlocked && a.displayId) knownArchetypeIds.add(a.displayId);
+    }
+  }
+
+  function detectNewDiscoveries(view: SessionView): void {
+    for (const e of view.compendium.endings.entries) {
+      if (e.unlocked && e.displayId && !knownEndingIds.has(e.displayId)) {
+        newlyDiscoveredEndings.add(e.displayId);
+        knownEndingIds.add(e.displayId);
+      }
+    }
+    for (const a of view.compendium.archetypes.entries) {
+      if (a.unlocked && a.displayId && !knownArchetypeIds.has(a.displayId)) {
+        newlyDiscoveredArchetypes.add(a.displayId);
+        knownArchetypeIds.add(a.displayId);
+      }
+    }
+  }
+
+  function trackBadgeTransitions(view: SessionView, announce: boolean): void {
+    const nextMap = new Map<string, string>();
+    for (const stat of view.stats) {
+      if (stat.displayMode === "badge") {
+        nextMap.set(stat.id, stat.label);
+        const prev = lastBadgeStatLabels.get(stat.id);
+        if (announce && prev !== undefined && prev !== stat.label) {
+          transitionBannerText = stat.label;
+          if (transitionBannerTimerId !== null) window.clearTimeout(transitionBannerTimerId);
+          transitionBannerTimerId = window.setTimeout(() => {
+            transitionBannerTimerId = null;
+            transitionBannerText = null;
+            lastMediaStageKey = null;
+            if (activeTab === "story" && !compendiumOpen) render(session.getView());
+          }, 2600);
+        }
+      }
+    }
+    lastBadgeStatLabels = nextMap;
+  }
+
+  function buildSeedShareUrl(view: SessionView): string {
+    const url = new URL(window.location.href);
+    url.searchParams.set("seed", String(view.state.seed));
+    url.searchParams.set("lang", view.locale);
+    return url.toString();
+  }
 
   function applyThemeTokens(view: SessionView): void {
     const t = view.theme;
@@ -600,6 +682,10 @@ async function boot(): Promise<void> {
     root.style.setProperty("--teal-ink", t.secondary);
     root.style.setProperty("--bg", t.cardSurface);
     root.style.setProperty("--stats-box-fill", t.statsBoxFill);
+    const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeMeta && themeMeta.content !== t.surface) {
+      themeMeta.content = t.surface;
+    }
   }
 
   function toCardLayers(
@@ -616,7 +702,7 @@ async function boot(): Promise<void> {
       canvas?.height ??
       (isMc && characterPack?.schemaVersion === 2 ? characterPack.canvas.height : undefined);
     return layers.map((layer) => ({
-      url: `${packBase}/${layer.path.replace(/^\/+/, "")}?v=${encodeURIComponent(manifest.worldHash)}`,
+      url: loader.resolveUrl(layer.path, layer.sha256?.slice(0, 12)),
       pixelated: layer.pixelated,
       x: layer.x,
       y: layer.y,
@@ -665,6 +751,8 @@ async function boot(): Promise<void> {
   }
 
   function clearCardCache(): void {
+    cardRenderEpoch += 1;
+    inFlightCardKey = null;
     renderedCardFile = null;
     renderedCardKey = null;
     if (renderedCardUrl) {
@@ -677,16 +765,24 @@ async function boot(): Promise<void> {
     const payload = view.resultCardPayload;
     if (!payload) return;
     const key = `${payload.endingId}:${payload.locale}:${payload.seed}`;
-    if (renderedCardKey === key && renderedCardFile) return;
+    if ((renderedCardKey === key && renderedCardFile) || inFlightCardKey === key) return;
+    const myEpoch = ++cardRenderEpoch;
+    inFlightCardKey = key;
     try {
       const characterSource = toCardLayers(payload.characterLayers);
       const file = await renderResultCardPng(payload, characterSource);
-      clearCardCache();
+      if (myEpoch !== cardRenderEpoch) return;
+      if (renderedCardUrl) {
+        URL.revokeObjectURL(renderedCardUrl);
+      }
       renderedCardFile = file;
       renderedCardKey = key;
       renderedCardUrl = URL.createObjectURL(file);
+      inFlightCardKey = null;
       render(session.getView());
     } catch {
+      if (myEpoch !== cardRenderEpoch) return;
+      inFlightCardKey = null;
       errorMessage = ui("ui.card_error", "Failed to render result card.");
       render(session.getView());
     }
@@ -771,7 +867,7 @@ async function boot(): Promise<void> {
       cell.setAttribute("aria-expanded", String(activeStatTipId === stat.id));
       const toggle = () => {
         activeStatTipId = activeStatTipId === stat.id ? null : stat.id;
-        render(view);
+        render(session.getView());
       };
       cell.addEventListener("click", toggle);
       cell.addEventListener("keydown", (e) => {
@@ -848,7 +944,7 @@ async function boot(): Promise<void> {
       tipBar.appendChild(createEl("span", "stat-desc-text", activeTipStat.description));
       tipBar.addEventListener("click", () => {
         activeStatTipId = null;
-        render(view);
+        render(session.getView());
       });
       ledger.appendChild(tipBar);
     }
@@ -872,7 +968,16 @@ async function boot(): Promise<void> {
         ? `${bgAsset.width}/${bgAsset.height}:${Boolean(bgAsset.pixelated)}`
         : `${manifest.defaultSceneAspect.width}/${manifest.defaultSceneAspect.height}`;
     const caption = view.persona?.subtitle || view.worldTitle;
-    return [bgUrl, aspect, mcKey, npcKey, caption, ui("ui.character_btn"), view.locale].join("||");
+    return [
+      bgUrl,
+      aspect,
+      mcKey,
+      npcKey,
+      caption,
+      ui("ui.character_btn"),
+      view.locale,
+      transitionBannerText ?? "",
+    ].join("||");
   }
 
   function updateStoryMediaStage(view: SessionView): void {
@@ -916,6 +1021,13 @@ async function boot(): Promise<void> {
     });
     stageTop.appendChild(charBtn);
     stage.appendChild(stageTop);
+
+    if (transitionBannerText) {
+      const banner = createEl("div", "era-transition-banner", transitionBannerText);
+      banner.dataset.eraTransition = "true";
+      banner.setAttribute("role", "status");
+      stage.appendChild(banner);
+    }
 
     const hasMcPortrait = Boolean(
       characterPack && view.characterLayers && view.characterLayers.length > 0 && !characterFailed,
@@ -1035,7 +1147,10 @@ async function boot(): Promise<void> {
     bar.dataset.focusBar = "true";
 
     const modesRow = createEl("div", "focus-modes-row");
-    for (const mode of view.focusModes ?? []) {
+    const sortedModes = [...(view.focusModes ?? [])].sort(
+      (a, b) => Number(b.available) - Number(a.available),
+    );
+    for (const mode of sortedModes) {
       const btn = createEl("button", mode.active ? "focus-pill active" : "focus-pill");
       btn.type = "button";
       btn.disabled = busy || !mode.available;
@@ -1086,13 +1201,23 @@ async function boot(): Promise<void> {
       { id: "2s", label: ui("ui.focus.fast", "2s") },
     ];
     for (const sp of speeds) {
+      const isTicking =
+        desiredSpeed === sp.id && sp.id !== "pause" && activeTimerId !== null && !busy;
       const btn = createEl(
         "button",
-        desiredSpeed === sp.id ? "speed-btn active" : "speed-btn",
+        desiredSpeed === sp.id
+          ? isTicking
+            ? "speed-btn active is-ticking"
+            : "speed-btn active"
+          : "speed-btn",
         sp.label,
       );
       btn.type = "button";
       btn.dataset.focusSpeed = sp.id;
+      if (isTicking && sp.id !== "pause") {
+        btn.dataset.ticking = "true";
+        btn.style.setProperty("--focus-duration", `${SPEED_DELAY_MS[sp.id]}ms`);
+      }
       btn.setAttribute("aria-pressed", String(desiredSpeed === sp.id));
       btn.addEventListener("click", () => {
         desiredSpeed = sp.id;
@@ -1164,11 +1289,35 @@ async function boot(): Promise<void> {
       sheet.appendChild(createEl("p", "outcome-note", view.lastOutcomeText));
 
     if (view.isGameOver && view.ending && view.resultCardPayload) {
-      sheet.appendChild(
+      const badgeRow = createEl("div", "ending-badge-row");
+      badgeRow.appendChild(
         createEl("span", `ending-badge ${view.ending.category}`, view.ending.categoryLabel),
       );
+      if (newlyDiscoveredEndings.has(view.ending.id)) {
+        const newPill = createEl(
+          "span",
+          "new-discovery-badge",
+          logText(view.locale, "ui.discovery.new", "NEW!", "ใหม่!"),
+        );
+        newPill.dataset.newDiscovery = "ending";
+        badgeRow.appendChild(newPill);
+      }
+      sheet.appendChild(badgeRow);
       sheet.appendChild(createEl("h1", "story-title", view.ending.title));
-      sheet.appendChild(createEl("p", "archetype-line", view.resultCardPayload.archetypeTitle));
+      const archLine = createEl("p", "archetype-line", view.resultCardPayload.archetypeTitle);
+      if (
+        view.resultCardPayload.archetypeId &&
+        newlyDiscoveredArchetypes.has(view.resultCardPayload.archetypeId)
+      ) {
+        const archNew = createEl(
+          "span",
+          "new-discovery-badge inline",
+          logText(view.locale, "ui.discovery.new", "NEW!", "ใหม่!"),
+        );
+        archNew.dataset.newDiscovery = "archetype";
+        archLine.appendChild(archNew);
+      }
+      sheet.appendChild(archLine);
       sheet.appendChild(createEl("p", "story-body", view.ending.epilogue));
       if (view.resultCardPayload.topMilestones.length > 0) {
         const list = createEl("ul", "milestones-list");
@@ -1192,6 +1341,46 @@ async function boot(): Promise<void> {
         if (renderedCardFile) shareResultCard(renderedCardFile);
       });
       actions.appendChild(shareBtn);
+
+      const copySeedBtn = createEl(
+        "button",
+        "action-btn secondary",
+        seedLinkCopied
+          ? logText(
+              view.locale,
+              "ui.seed.linkCopied",
+              `Copied #${view.state.seed} link!`,
+              `คัดลอกลิงก์ #${view.state.seed} แล้ว!`,
+            )
+          : logText(
+              view.locale,
+              "ui.seed.copyLink",
+              `Copy #${view.state.seed} Challenge Link`,
+              `คัดลอกลิงก์ท้าดวล #${view.state.seed}`,
+            ),
+      );
+      copySeedBtn.type = "button";
+      copySeedBtn.dataset.action = "copy-seed-link";
+      copySeedBtn.dataset.copied = String(seedLinkCopied);
+      copySeedBtn.addEventListener("click", () => {
+        const shareUrl = buildSeedShareUrl(view);
+        try {
+          void navigator.clipboard?.writeText(shareUrl)?.catch(() => {
+            // Ignore restricted clipboard environments
+          });
+        } catch {
+          // Ignore restricted clipboard environments
+        }
+        seedLinkCopied = true;
+        if (seedCopyTimerId !== null) window.clearTimeout(seedCopyTimerId);
+        seedCopyTimerId = window.setTimeout(() => {
+          seedCopyTimerId = null;
+          seedLinkCopied = false;
+          render(session.getView());
+        }, 1800);
+        render(session.getView());
+      });
+      actions.appendChild(copySeedBtn);
 
       const compBtn = createEl(
         "button",
@@ -1429,6 +1618,15 @@ async function boot(): Promise<void> {
     titleRow.appendChild(count);
     box.appendChild(titleRow);
 
+    if (section.totalCount > 0) {
+      const track = createEl("div", "compendium-progress-track");
+      const fill = createEl("div", "compendium-progress-fill");
+      const pct = Math.max(0, Math.min(100, (section.unlockedCount / section.totalCount) * 100));
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+      box.appendChild(track);
+    }
+
     const list = createEl("div", "compendium-list");
     for (const entry of section.entries) {
       list.appendChild(renderCompendiumEntryCard(entry));
@@ -1472,8 +1670,8 @@ async function boot(): Promise<void> {
     closeBtn.dataset.action = "close-compendium";
     closeBtn.addEventListener("click", () => {
       compendiumOpen = false;
-      render(session.getView());
       scheduleFocusTick(0);
+      render(session.getView());
     });
     head.appendChild(closeBtn);
     wrap.appendChild(head);
@@ -1775,8 +1973,8 @@ async function boot(): Promise<void> {
     backBtn.addEventListener("click", () => {
       activeTab = "story";
       compendiumOpen = false;
-      render(session.getView());
       scheduleFocusTick(0);
+      render(session.getView());
     });
     wrap.appendChild(backBtn);
     return wrap;
@@ -1825,7 +2023,9 @@ async function boot(): Promise<void> {
     copyBtn.addEventListener("click", () => {
       const text = formatLogsPlainText(filtered, view.worldTitle, view.state.seed);
       try {
-        void navigator.clipboard?.writeText(text);
+        void navigator.clipboard?.writeText(text)?.catch(() => {
+          // Ignore restricted clipboard environments
+        });
       } catch {
         // Ignore restricted clipboard environments
       }
@@ -1846,6 +2046,10 @@ async function boot(): Promise<void> {
     clearBtn.dataset.action = "clear-logs";
     clearBtn.addEventListener("click", () => {
       eventLog.clear();
+      if (logsCopyTimerId !== null) {
+        window.clearTimeout(logsCopyTimerId);
+        logsCopyTimerId = null;
+      }
       logsCopied = false;
       render(session.getView());
     });
@@ -2057,8 +2261,8 @@ async function boot(): Promise<void> {
     storyTab.addEventListener("click", () => {
       activeTab = "story";
       compendiumOpen = false;
-      render(session.getView());
       scheduleFocusTick(0);
+      render(session.getView());
     });
     nav.appendChild(storyTab);
 
@@ -2126,8 +2330,8 @@ async function boot(): Promise<void> {
     backdrop.addEventListener("click", (ev) => {
       if (ev.target === backdrop) {
         detailNpcId = null;
-        render(session.getView());
         scheduleFocusTick(0);
+        render(session.getView());
       }
     });
 
@@ -2141,8 +2345,8 @@ async function boot(): Promise<void> {
     closeBtn.setAttribute("aria-label", ui("ui.close", "Close"));
     closeBtn.addEventListener("click", () => {
       detailNpcId = null;
-      render(session.getView());
       scheduleFocusTick(0);
+      render(session.getView());
     });
     modal.appendChild(closeBtn);
 
@@ -2243,6 +2447,16 @@ async function boot(): Promise<void> {
       updateStorySheet(view);
     }
 
+    const nextScreenKey = compendiumOpen
+      ? "compendium"
+      : activeTab !== "story"
+        ? `tab:${activeTab}`
+        : `story:${view.ending?.id ?? view.currentStorylet?.id ?? "focus"}`;
+    if (lastRenderedScreenKey !== null && nextScreenKey !== lastRenderedScreenKey) {
+      viewportSlot.scrollTop = 0;
+    }
+    lastRenderedScreenKey = nextScreenKey;
+
     bottomNavSlot.replaceChildren(renderBottomNav(view));
 
     const detailModal = renderNpcDetailModal(view);
@@ -2270,13 +2484,15 @@ async function boot(): Promise<void> {
           audio.playSfx(res.sfxUrl);
         }
         audio.syncScene(res.view);
+        trackBadgeTransitions(res.view, true);
         if (res.view.isGameOver) {
           desiredSpeed = "pause";
+          detectNewDiscoveries(res.view);
         }
-        render(res.view);
         if (!res.interrupted && !res.view.isGameOver && desiredSpeed !== "pause") {
           scheduleFocusTick(0);
         }
+        render(res.view);
       } else {
         desiredSpeed = "pause";
         render(res.view);
@@ -2316,10 +2532,11 @@ async function boot(): Promise<void> {
       busy = false;
       recordChoiceEvent(prevView, nextView, actionId);
       audio.syncScene(nextView);
+      trackBadgeTransitions(nextView, true);
       if (nextView.isGameOver) {
         desiredSpeed = "pause";
+        detectNewDiscoveries(nextView);
       }
-      render(nextView);
       if (
         nextView.focusModes &&
         !nextView.isGameOver &&
@@ -2328,6 +2545,7 @@ async function boot(): Promise<void> {
       ) {
         scheduleFocusTick(CHOOSE_RESUME_GRACE_MS);
       }
+      render(nextView);
     } catch {
       busy = false;
       desiredSpeed = "pause";
@@ -2359,6 +2577,7 @@ async function boot(): Promise<void> {
       const res = await session.dispatchOffStorylet(cmd);
       recordOffStoryletEvent(prevView, cmd, res);
       if (res.ok) {
+        trackBadgeTransitions(res.view, true);
         if (cmd.kind === "gift_item") {
           openGiftNpcId = null;
         }
@@ -2366,6 +2585,7 @@ async function boot(): Promise<void> {
           desiredSpeed = "pause";
           activeTab = "story";
           compendiumOpen = false;
+          detectNewDiscoveries(res.view);
           audio.syncScene(res.view);
         }
       }
@@ -2421,15 +2641,21 @@ async function boot(): Promise<void> {
   async function handleReset(): Promise<void> {
     if (busy) return;
     cancelFocusTimer();
+    clearUiTimers();
     desiredSpeed = "pause";
     busy = true;
     errorMessage = null;
     retryHandler = null;
     activeTab = "story";
     compendiumOpen = false;
+    activeStatTipId = null;
     openGiftNpcId = null;
     detailNpcId = null;
     lastMediaStageKey = null;
+    seedLinkCopied = false;
+    transitionBannerText = null;
+    newlyDiscoveredEndings.clear();
+    newlyDiscoveredArchetypes.clear();
     clearCardCache();
     audio.reset();
     try {
@@ -2438,6 +2664,8 @@ async function boot(): Promise<void> {
       busy = false;
       eventLog.clear();
       logsCopied = false;
+      snapshotCompendiumKnown(nextView);
+      trackBadgeTransitions(nextView, false);
       recordInitialSession(nextView, true);
       audio.syncScene(nextView);
       render(nextView);
@@ -2449,6 +2677,8 @@ async function boot(): Promise<void> {
   }
 
   const initialView = session.getView();
+  snapshotCompendiumKnown(initialView);
+  trackBadgeTransitions(initialView, false);
   recordInitialSession(initialView, false);
   audio.syncScene(initialView);
   render(initialView);
