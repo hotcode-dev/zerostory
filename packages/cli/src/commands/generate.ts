@@ -1,5 +1,6 @@
 import {
   generateDicebearCharacters,
+  generateElevenLabsAudio,
   generateIdentityPool,
   generateSfxAssets,
   loadWorldSource,
@@ -87,6 +88,37 @@ export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> 
         worldDir,
         diagnostics: [],
         data: { outPath: res.outPath, countryCount: res.pool.countries.length },
+        json,
+      });
+    }
+
+    const providerRaw = getFlagString(flags, "provider") ?? "synth";
+    if (providerRaw !== "synth" && providerRaw !== "elevenlabs") {
+      throw new Error(
+        `Unknown audio --provider "${providerRaw}". Expected "synth" or "elevenlabs".`,
+      );
+    }
+
+    if (providerRaw === "elevenlabs") {
+      const onlyRaw = getFlagString(flags, "only");
+      const only = onlyRaw
+        ? onlyRaw
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+      const res = await generateElevenLabsAudio(worldDir, loaded.world, {
+        promptsPath: getFlagString(flags, "prompts"),
+        skipExisting: getFlagBool(flags, "skip-existing"),
+        dryRun: getFlagBool(flags, "dry-run"),
+        ...(only ? { only } : {}),
+        onStatus: json ? undefined : (msg) => process.stderr.write(`${msg}\n`),
+      });
+      return emitEnvelope({
+        command: "generate sfx",
+        worldDir,
+        diagnostics: [],
+        data: res,
         json,
       });
     }

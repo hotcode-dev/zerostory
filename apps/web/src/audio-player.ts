@@ -36,11 +36,16 @@ export function createAudioPlayer(storage: SimpleStorage): AudioPlayer {
   let pausedByVisibility = false;
   let gestureBound = false;
   const activeTimers = new Set<number>();
+  const fadingOut = new Set<HTMLAudioElement>();
   const activeSfx = new Set<HTMLAudioElement>();
 
   function clearTimers(): void {
     for (const id of activeTimers) window.clearInterval(id);
     activeTimers.clear();
+    for (const el of fadingOut) {
+      el.pause();
+    }
+    fadingOut.clear();
   }
 
   function unbindGesture(): void {
@@ -64,6 +69,7 @@ export function createAudioPlayer(storage: SimpleStorage): AudioPlayer {
   }
 
   function fadeOutAndStop(el: HTMLAudioElement): void {
+    fadingOut.add(el);
     const startVol = (() => {
       try {
         return el.volume;
@@ -78,6 +84,7 @@ export function createAudioPlayer(storage: SimpleStorage): AudioPlayer {
       if (progress >= 1) {
         window.clearInterval(timer);
         activeTimers.delete(timer);
+        fadingOut.delete(el);
         el.pause();
         try {
           el.currentTime = 0;
@@ -125,9 +132,13 @@ export function createAudioPlayer(storage: SimpleStorage): AudioPlayer {
     if (playPromise && typeof playPromise.then === "function") {
       playPromise
         .then(() => {
+          if (muted || activeBgmEl !== el) {
+            el.pause();
+            return;
+          }
           pendingBgm = null;
           unbindGesture();
-          if (!muted && activeBgmEl === el) fadeIn(el);
+          fadeIn(el);
         })
         .catch(() => {
           // Autoplay blocked before first gesture; queue silently without console errors
@@ -231,6 +242,7 @@ export function createAudioPlayer(storage: SimpleStorage): AudioPlayer {
     muted = !muted;
     storage.setItem(MUTE_KEY, muted ? "1" : "0");
     if (muted) {
+      clearTimers();
       if (activeBgmEl) activeBgmEl.pause();
       stopAllSfx();
       pausedByVisibility = false;

@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportWorld } from "../src/exporter.ts";
+import { probeImageBuffer } from "../src/media/image-probe.ts";
 import { createVirtualPreviewServer } from "../src/preview-server.ts";
 import { loadWorldSource } from "../src/source-loader.ts";
 
@@ -216,7 +217,8 @@ describe("exporter & preview-server", () => {
     expect(html).toContain(`<meta property="og:title" content="${expectedTitle}" />`);
     expect(html).toContain(`<meta property="og:description" content="${expectedDesc}" />`);
     expect(html).toContain('<meta property="og:type" content="website" />');
-    expect(html).toContain('<meta name="twitter:card" content="summary" />');
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image" />');
+    expect(html).toContain('<meta property="og:image" content="./og-image.png" />');
     expect(html).not.toContain("__OG_TITLE__");
     expect(html).not.toContain("__OG_DESCRIPTION__");
 
@@ -241,7 +243,25 @@ describe("exporter & preview-server", () => {
     expect(minHtml).toContain(`<meta property="og:title" content="${expectedTitle}" />`);
     expect(minHtml).toContain(`<meta property="og:description" content="${expectedDesc}" />`);
     expect(minHtml).toContain('<meta property="og:type" content="website" />');
-    expect(minHtml).toContain('<meta name="twitter:card" content="summary" />');
+    expect(minHtml).toContain('<meta property="og:image" content="./og-image.png" />');
+    expect(minHtml).toContain('<meta name="twitter:card" content="summary_large_image" />');
+    expect(minHtml).toContain('<link rel="manifest" href="./manifest.webmanifest" />');
+
+    const ogPngPath = join(resMin.webOutDir ?? "", "og-image.png");
+    expect(existsSync(ogPngPath)).toBe(true);
+    const probed = probeImageBuffer(readFileSync(ogPngPath), "png");
+    expect(probed.width).toBe(1200);
+    expect(probed.height).toBe(630);
+
+    const manifestPath = join(resMin.webOutDir ?? "", "manifest.webmanifest");
+    expect(existsSync(manifestPath)).toBe(true);
+    const pwa = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      display: string;
+      lang: string;
+      name: string;
+    };
+    expect(pwa.display).toBe("standalone");
+    expect(pwa.lang).toBe("th");
   });
 
   test("createVirtualPreviewServer serves /__pack__/, injects pack-base, sets nosniff, and blocks traversal", async () => {

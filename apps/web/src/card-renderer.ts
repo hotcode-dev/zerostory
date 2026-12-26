@@ -309,7 +309,7 @@ export async function renderResultCardPng(
   const contentWidth = CARD_WIDTH - padX * 2;
   const topRowMaxWidth = 820 - padX;
 
-  // Badge + World Title row (y = 1094..1130, clear of horizon avatar at x = 848)
+  // Badge + optional Daily pill + World Title row (y = 1094..1130, clear of horizon avatar at x = 848)
   const badgeText = payload.endingCategoryLabel.toUpperCase();
   ctx.font = `700 22px ${FONT_STACK}`;
   const badgeWidth = Math.min(topRowMaxWidth, ctx.measureText(badgeText).width + 36);
@@ -321,56 +321,67 @@ export async function renderResultCardPng(
   ctx.fillStyle = selectReadableTextColor(badgeFill);
   ctx.fillText(badgeText, padX + 18, badgeY + 26, badgeWidth - 36);
 
-  const worldTitleX = padX + badgeWidth + 18;
-  const remainingTopWidth = 820 - worldTitleX;
-  if (remainingTopWidth > 120) {
+  let nextTopX = padX + badgeWidth + 14;
+  if (payload.dailyDate) {
+    const dailyText = `${(payload.dailyBadgeLabel ?? "DAILY").toUpperCase()} ${payload.dailyDate}`;
+    ctx.font = `700 19px ${FONT_STACK}`;
+    const dailyMaxW = Math.max(0, 820 - nextTopX);
+    const dailyWidth = Math.min(dailyMaxW, ctx.measureText(dailyText).width + 28);
+    if (dailyWidth >= 100) {
+      ctx.fillStyle = accentColor;
+      drawRoundedRect(ctx, nextTopX, badgeY, dailyWidth, 38, 19);
+      ctx.fill();
+      ctx.fillStyle = selectReadableTextColor(accentColor);
+      ctx.fillText(dailyText, nextTopX + 14, badgeY + 25, dailyWidth - 28);
+      nextTopX += dailyWidth + 14;
+    }
+  }
+
+  const remainingTopWidth = 820 - nextTopX;
+  if (remainingTopWidth > 110) {
     ctx.fillStyle = secondaryHighlight;
     ctx.font = `700 24px ${FONT_STACK}`;
     const titlePreview =
       wrapText(ctx, payload.worldTitle.toUpperCase(), remainingTopWidth, payload.locale)[0] ?? "";
-    ctx.fillText(titlePreview, worldTitleX, badgeY + 27, remainingTopWidth);
+    ctx.fillText(titlePreview, nextTopX, badgeY + 27, remainingTopWidth);
   }
 
-  // Optional Result Card stamps row at y = 1142 (max 2 stamps, clear of avatar at x = 848)
-  const stamps = payload.stamps.slice(0, 2);
+  // Optional Result Card stamps row at y = 1140 (up to 3 stamps, strictly clear of avatar at x = 848)
+  const stamps = payload.stamps.slice(0, 3);
   let nextBlockY = SCENE_STAGE_HEIGHT + 76;
   if (stamps.length > 0) {
-    const stampY = 1142;
-    const stampGap = 12;
-    const totalStampBudget = 820 - padX;
+    const stampY = 1140;
+    const stampH = 42;
+    const stampGap = 10;
+    const maxStampRightX = 820;
+    const totalStampBudget = maxStampRightX - padX;
     let stampX = padX;
-    ctx.font = `700 20px ${FONT_STACK}`;
-    const rawWidths = stamps.map((s) => ctx.measureText(s).width + 30);
-    const pillWidths: number[] =
-      stamps.length === 2
-        ? (() => {
-            const availBoth = totalStampBudget - stampGap;
-            const w0 = rawWidths[0] ?? 0;
-            const w1 = rawWidths[1] ?? 0;
-            if (w0 + w1 <= availBoth) return [w0, w1];
-            const half = Math.floor(availBoth / 2);
-            return [
-              Math.min(w0, Math.max(half, availBoth - Math.min(w1, half))),
-              Math.min(w1, Math.max(half, availBoth - Math.min(w0, half))),
-            ];
-          })()
-        : [Math.min(totalStampBudget, rawWidths[0] ?? 0)];
+    const stampFontPx = stamps.length >= 3 ? 18 : 20;
+    ctx.font = `700 ${stampFontPx}px ${FONT_STACK}`;
+    const rawWidths = stamps.map((s) => ctx.measureText(s).width + 26);
+    const availBudget = totalStampBudget - stampGap * (stamps.length - 1);
+    const rawSum = rawWidths.reduce((acc, w) => acc + w, 0);
+    const pillWidths =
+      rawSum <= availBudget
+        ? rawWidths
+        : rawWidths.map((w) => Math.floor((w / Math.max(1, rawSum)) * availBudget));
     for (let i = 0; i < stamps.length; i++) {
       const stamp = stamps[i];
-      const pillW = pillWidths[i] ?? 0;
+      const remaining = maxStampRightX - stampX;
+      const pillW = Math.min(remaining, pillWidths[i] ?? 0);
       if (!stamp || pillW < 60) break;
       ctx.fillStyle = payload.theme.statsBoxFill;
-      drawRoundedRect(ctx, stampX, stampY, pillW, 36, 18);
+      drawRoundedRect(ctx, stampX, stampY, pillW, stampH, 21);
       ctx.fill();
       ctx.strokeStyle = payload.theme.rule;
       ctx.lineWidth = 2;
-      drawRoundedRect(ctx, stampX, stampY, pillW, 36, 18);
+      drawRoundedRect(ctx, stampX, stampY, pillW, stampH, 21);
       ctx.stroke();
       ctx.fillStyle = accentColor;
-      ctx.fillText(stamp, stampX + 15, stampY + 25, pillW - 30);
+      ctx.fillText(stamp, stampX + 13, stampY + 28, pillW - 26);
       stampX += pillW + stampGap;
     }
-    nextBlockY = stampY + 54;
+    nextBlockY = stampY + 58;
   }
 
   // Persona header row

@@ -1,7 +1,31 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { assertSafeCleanTarget } from "./fs-security.ts";
+import { resolveThemeTokens } from "@zerostory/engine";
+import { assertSafeCleanTarget, confinePath } from "./fs-security.ts";
+import { probeImageBuffer } from "./media/image-probe.ts";
+import { generateOgImagePng } from "./og-image.ts";
 import type { LoadedWorldSource } from "./source-loader.ts";
+
+function sliceGraphemes(input: string, maxGraphemes: number): string {
+  const intlObj = Intl as unknown as {
+    Segmenter?: new (
+      locale?: string,
+      options?: { granularity: "grapheme" },
+    ) => { segment(text: string): Iterable<{ segment: string }> };
+  };
+  if (typeof intlObj.Segmenter === "function") {
+    const seg = new intlObj.Segmenter(undefined, { granularity: "grapheme" });
+    let out = "";
+    let count = 0;
+    for (const part of seg.segment(input)) {
+      if (count >= maxGraphemes) break;
+      out += part.segment;
+      count++;
+    }
+    return out;
+  }
+  return Array.from(input).slice(0, maxGraphemes).join("");
+}
 
 function escapeHtmlAttr(value: string): string {
   return value
@@ -38,7 +62,7 @@ export function writeHeadlessPack(
 
   let count = 0;
   const writeJson = (rel: string, value: unknown) => {
-    const abs = join(safeOut, rel);
+    const abs = confinePath(safeOut, rel, rel);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, `${JSON.stringify(value, null, 2)}\n`, "utf8");
     count++;
@@ -55,7 +79,7 @@ export function writeHeadlessPack(
     }
   }
   for (const [relPath, buf] of loaded.assetFiles.entries()) {
-    const abs = join(safeOut, relPath);
+    const abs = confinePath(safeOut, relPath, relPath);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, buf);
     count++;
@@ -92,14 +116,55 @@ export function exportWorld(loaded: LoadedWorldSource, options: ExportOptions = 
     const packDir = join(webOutDir, "__pack__");
     writeHeadlessPack(loaded, packDir, true);
 
+    const resolvedTheme = resolveThemeTokens(loaded.world.theme);
+
+    // Emit static 1200x630 og-image.png (optional world cover asset or generated fallback)
+    let ogImageBuf: Buffer | null = null;
+    for (const candidate of ["assets/og-image.png", "assets/cover.png"]) {
+      const candidatePath = join(loaded.worldDir, candidate);
+      if (existsSync(candidatePath)) {
+        const safePath = confinePath(loaded.worldDir, candidate, candidate);
+        const buf = readFileSync(safePath);
+        probeImageBuffer(buf, "png", { maxBytes: 4 * 1024 * 1024 });
+        ogImageBuf = buf;
+        break;
+      }
+    }
+    if (!ogImageBuf) {
+      ogImageBuf = generateOgImagePng({
+        slug: loaded.world.slug,
+        title: loaded.world.title,
+        theme: loaded.world.theme,
+      });
+    }
+    writeFileSync(join(webOutDir, "og-image.png"), ogImageBuf);
+
     const indexHtmlPath = join(webOutDir, "index.html");
     const safeTitle = escapeHtmlAttr(loaded.world.title);
     const rawDesc = loaded.world.authorNotes?.trim()
       ? loaded.world.authorNotes
       : loaded.world.title;
-    const desc = rawDesc.replace(/\s+/g, " ").trim().slice(0, 160);
+    const desc = sliceGraphemes(rawDesc.replace(/\s+/g, " ").trim(), 160);
     const safeDesc = escapeHtmlAttr(desc);
     const defaultLang = escapeHtmlAttr(loaded.world.defaultLocale);
+
+    // Emit standalone PWA web manifest
+    const webManifest = {
+      name: loaded.world.title,
+      short_name: sliceGraphemes(loaded.world.title, 24),
+      description: desc,
+      start_url: "./",
+      display: "standalone",
+      background_color: resolvedTheme.surface,
+      theme_color: resolvedTheme.surface,
+      lang: loaded.world.defaultLocale,
+    };
+    writeFileSync(
+      join(webOutDir, "manifest.webmanifest"),
+      `${JSON.stringify(webManifest, null, 2)}\n`,
+      "utf8",
+    );
+
     let html = readFileSync(indexHtmlPath, "utf8");
     if (/<html\b[^>]*\blang="[^"]*"/i.test(html)) {
       html = html.replace(
@@ -109,10 +174,28 @@ export function exportWorld(loaded: LoadedWorldSource, options: ExportOptions = 
     } else {
       html = html.replace(/<html\b/i, () => `<html lang="${defaultLang}"`);
     }
-    html = html
-      .replaceAll("__OG_TITLE__", () => safeTitle)
-      .replaceAll("__OG_DESCRIPTION__", () => safeDesc);
+    html = html.replace(/__OG_TITLE__|__OG_DESCRIPTION__/g, (token) =>
+      token === "__OG_TITLE__" ? safeTitle : safeDesc,
+    );
 
+    if (html.includes('name="theme-color"')) {
+      html = html.replace(
+        /<meta\s+name="theme-color"\s+content="[^"]*"\s*\/?>/i,
+        () => `<meta name="theme-color" content="${escapeHtmlAttr(resolvedTheme.surface)}" />`,
+      );
+    } else {
+      html = html.replace(
+        "</head>",
+        () =>
+          `  <meta name="theme-color" content="${escapeHtmlAttr(resolvedTheme.surface)}" />\n</head>`,
+      );
+    }
+    if (!html.includes('rel="manifest"')) {
+      html = html.replace(
+        "</head>",
+        () => '  <link rel="manifest" href="./manifest.webmanifest" />\n</head>',
+      );
+    }
     if (!html.includes('name="description"')) {
       html = html.replace(
         "</head>",
@@ -137,10 +220,28 @@ export function exportWorld(loaded: LoadedWorldSource, options: ExportOptions = 
         () => `  <meta property="og:description" content="${safeDesc}" />\n</head>`,
       );
     }
-    if (!html.includes('name="twitter:card"')) {
+    if (!html.includes('property="og:image"')) {
       html = html.replace(
         "</head>",
-        () => '  <meta name="twitter:card" content="summary" />\n</head>',
+        () =>
+          '  <meta property="og:image" content="./og-image.png" />\n  <meta property="og:image:width" content="1200" />\n  <meta property="og:image:height" content="630" />\n</head>',
+      );
+    }
+    if (html.includes('name="twitter:card"')) {
+      html = html.replace(
+        /<meta\s+name="twitter:card"\s+content="[^"]*"\s*\/?>/i,
+        () => '<meta name="twitter:card" content="summary_large_image" />',
+      );
+    } else {
+      html = html.replace(
+        "</head>",
+        () => '  <meta name="twitter:card" content="summary_large_image" />\n</head>',
+      );
+    }
+    if (!html.includes('name="twitter:image"')) {
+      html = html.replace(
+        "</head>",
+        () => '  <meta name="twitter:image" content="./og-image.png" />\n</head>',
       );
     }
     if (/<title>ZeroStory<\/title>/i.test(html)) {

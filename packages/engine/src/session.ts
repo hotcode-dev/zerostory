@@ -37,6 +37,7 @@ import {
   projectCompendiumView,
   recordCompletedRun,
 } from "./compendium-store.ts";
+import { isIsoDateString } from "./daily-seed.ts";
 import {
   type FocusTickRejectReason,
   advanceFocusTick,
@@ -217,6 +218,8 @@ export interface JournalEntryView {
 export interface ResultCardPayload {
   seed: number;
   seedPrefix: string;
+  dailyDate?: string;
+  dailyBadgeLabel?: string;
   worldTitle: string;
   endingId: string;
   endingCategory: Ending["category"];
@@ -283,6 +286,7 @@ export interface SessionView {
   idleBgAsset?: AssetManifestEntry;
   idleAudioUrl?: string;
   idleAudioAsset?: AudioAssetManifestEntry;
+  dailyDate?: string;
   compendium: CompendiumView;
 }
 
@@ -306,6 +310,7 @@ export interface GameSessionOptions {
   loader: ChunkLoader;
   router?: ActionRouter;
   seed?: number;
+  dailyDate?: string;
   preferredLocale?: string;
   storage?: StateStorage;
   now?: number | (() => number);
@@ -316,6 +321,7 @@ export interface CreateGameSessionOptions {
   fetcher?: Fetcher;
   router?: ActionRouter;
   seed?: number;
+  dailyDate?: string;
   preferredLocale?: string;
   savedState?: GameState | string | null;
   storage?: StateStorage;
@@ -356,6 +362,7 @@ export async function createGameSession(
     loader,
     router: options.router,
     seed: options.seed,
+    dailyDate: options.dailyDate,
     preferredLocale: options.preferredLocale,
     storage: options.storage,
     now: options.now,
@@ -373,6 +380,7 @@ export class GameSession {
   private readonly nowOption?: number | (() => number);
 
   private state: GameState | null = null;
+  private activeDailyDate?: string;
   private hydrationStatus: HydrationStatus = "fresh";
   private turnDelta: TurnDelta | null = null;
   private currentStorylet: Storylet | null = null;
@@ -388,6 +396,7 @@ export class GameSession {
     this.loader = options.loader;
     this.router = options.router ?? new DeterministicButtonRouter();
     this.defaultSeed = options.seed ?? 1;
+    this.activeDailyDate = isIsoDateString(options.dailyDate) ? options.dailyDate : undefined;
     this.preferredLocale = options.preferredLocale;
     this.storage = options.storage;
     this.nowOption = options.now;
@@ -447,6 +456,7 @@ export class GameSession {
       finalTurn: state.turn,
       finalFocusTicks: state.focusTicks ?? 0,
       choiceTraceLength: this.choiceTraceLength,
+      ...(this.activeDailyDate ? { dailyDate: this.activeDailyDate } : {}),
     });
   }
 
@@ -646,11 +656,12 @@ export class GameSession {
     });
   }
 
-  async reset(seed?: number): Promise<SessionView> {
+  async reset(seed?: number, options?: { dailyDate?: string }): Promise<SessionView> {
     return this.withLock(async () => {
       const manifest = this.loader.getManifest();
       const globalChunk = this.loader.getGlobalChunk();
       const runSeed = seed ?? this.defaultSeed;
+      this.activeDailyDate = isIsoDateString(options?.dailyDate) ? options.dailyDate : undefined;
       const identityPool = this.loader.getIdentityPool();
       const persona = identityPool
         ? rollPersonaIndices(runSeed, identityPool, manifest.defaultLocale)
@@ -1023,7 +1034,7 @@ export class GameSession {
     for (const rule of rules) {
       if (evaluatePredicate(rule.condition, state)) {
         stamps.push(this.loader.translate(rule.labelKey, state, persona));
-        if (stamps.length >= 2) break;
+        if (stamps.length >= 3) break;
       }
     }
     return stamps;
@@ -1055,6 +1066,12 @@ export class GameSession {
     return {
       seed: state.seed,
       seedPrefix: this.loader.tryTranslate("ui.card.seedPrefix", state) ?? "#",
+      ...(this.activeDailyDate
+        ? {
+            dailyDate: this.activeDailyDate,
+            dailyBadgeLabel: this.loader.tryTranslate("ui.daily.badge", state) ?? "Daily",
+          }
+        : {}),
       worldTitle: this.loader.translate("ui.world_title", state, persona),
       endingId: ending.id,
       endingCategory: ending.category,
@@ -1614,6 +1631,7 @@ export class GameSession {
       ...(focusInfo.idleBgAsset ? { idleBgAsset: focusInfo.idleBgAsset } : {}),
       ...(focusInfo.idleAudioUrl ? { idleAudioUrl: focusInfo.idleAudioUrl } : {}),
       ...(focusInfo.idleAudioAsset ? { idleAudioAsset: focusInfo.idleAudioAsset } : {}),
+      ...(this.activeDailyDate ? { dailyDate: this.activeDailyDate } : {}),
       compendium,
     };
   }

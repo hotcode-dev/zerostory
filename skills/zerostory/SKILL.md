@@ -67,7 +67,7 @@ my-world/
 8. **Build** the headless World Pack (`dist/`):
    ```sh
    zerostory build [worldDir] --json
-   zerostory build [worldDir] --with-web --json   # Emits both dist/ and dist-web/__pack__/
+   zerostory build [worldDir] --with-web --json   # Emits dist/, dist-web/__pack__/, 1200x630 og-image.png, and manifest.webmanifest
    ```
 9. **Preview or open Studio**:
    ```sh
@@ -85,7 +85,11 @@ my-world/
   - Use `{ "op": "stat_set", "stat": "<id>", "value": <n> }` on interactive storylet actions (never in `AtomicEffect`) for era jumps or absolute resets.
 - **WCAG-Verified Light/Dark Themes & Result Card Stamps (`world.json` → `theme`, `themeRules[]`, `resultCard`):**
   - Replace positional `palette` with optional `theme: { surface, ink, accent, secondary }` (all `#RRGGBB`) and first-match-wins `themeRules: [{ id, condition, theme }]`. Static validation enforces WCAG AA (`ink` on `surface`/`cardSurface` >= 4.5:1; `accent`/`secondary` on `surface` >= 3.0:1).
-  - Add optional `resultCard.stampRules: [{ id, condition, label }]` (compiled to `card.stamp.<ruleId>`, rendering up to 2 matching stamps on the `1080x1920` PNG card).
+  - Add optional `resultCard.stampRules: [{ id, condition, label }]` (compiled to `card.stamp.<ruleId>`, rendering up to 3 matching stamps on the `1080x1920` PNG card).
+- **Daily Deterministic Challenge & Viral Sharing:**
+  - `@zerostory/engine` exports `deriveDailySeed(slug, YYYY-MM-DD)`, `getDailyDateString()`, and `isDailyCompleted()`, persisting compact `lastDailyDate` in `CompendiumState`.
+  - Pass `?daily=1` to launch today's deterministic Daily Challenge; localize with optional `uiLabels` (`ui.daily.play`, `ui.daily.badge`, `ui.daily.completed`, `ui.compendium.newBadge`, `ui.share.copyCaption`, `ui.share.captionCopied`).
+  - `zerostory build --with-web` auto-generates a `1200x630` `og-image.png` (or uses an optional `assets/og-image.png` / `assets/cover.png` cover) plus a standalone PWA `manifest.webmanifest`.
 - **Milestones & Compendium Metadata (`world.json` → `milestones[]`, `endings[]`, `archetypes[]`):**
   - Declare milestones with `{ id, label, priority?, era?, rare?, secret?, hint? }` and emit bare `milestoneId` in `{ "op": "add_milestone", "milestoneId": "<id>" }` (validated by `UNKNOWN_MILESTONE_ID`).
   - Optional `hint` strings compile symmetrically to `ending.<id>.hint`, `arch.<id>.hint`, and `m.<id>.hint`. Locked `secret: true` entries count in the Compendium denominator and mask text + ARIA as `???`.
@@ -111,13 +115,16 @@ my-world/
 - Set `"pixelated": true` in `media` or character packs/entries for crisp pixel art (`image-rendering: pixelated`).
 - **Audio (`audioTag` & `sfxTag`):** Supply `.mp3`, `.ogg`, or `.wav` assets under `assets/audio/<tag>.<ext>`. Set `audioTag` on storylets/endings/focus modes for BGM and `sfxTag` on actions/storylets/endings/focus modes for one-shot SFX.
 - SVGs are strictly sanitized (no `<script>`, `<foreignObject>`, event handlers, `<!DOCTYPE>`, external URLs, or inline `style`). Raster images are header-probed for bounds.
-- Optional deterministic generators:
+- Optional deterministic & production generators:
   ```sh
   zerostory generate characters [worldDir] --json
   zerostory generate identity [worldDir] --json
   zerostory generate sfx [worldDir] --json
   zerostory generate sfx [worldDir] --preset storm --tag storm_bg --json
+  zerostory generate sfx [worldDir] --provider elevenlabs --skip-existing --dry-run --json
+  zerostory generate sfx [worldDir] --provider elevenlabs --skip-existing --only sfx_choice --json
   ```
+  `--provider elevenlabs` reads `ELEVENLABS_API_KEY` from the environment, checks remaining credits via `GET /v1/user/subscription` (aborting below 1,000 credits), reads `data/audio-prompts.json` (or `--prompts <path>`), normalizes MP3 loudness when `ffmpeg` is installed, and verifies `< 2 MB` per track.
 - Install this skill into an agent harness anytime:
   ```sh
   zerostory skills install --harness all --json

@@ -139,7 +139,7 @@ button:focus-visible {
 .persona-chip {
   font-size: 0.88rem;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.48;
   color: var(--ink);
   letter-spacing: -0.01em;
   overflow: hidden;
@@ -152,7 +152,7 @@ button:focus-visible {
   font-family: var(--font-serif);
   font-size: 0.96rem;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.45;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -161,16 +161,17 @@ button:focus-visible {
 }
 
 .role-pill {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   font-size: 0.7rem;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--accent-ink);
   background: var(--paper-elevated);
   border: 1px solid var(--rule-strong);
   border-radius: 999px;
   padding: 2px 8px;
   white-space: nowrap;
-  max-width: 112px;
+  max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -305,11 +306,16 @@ button:focus-visible {
   transition: background-color 0.15s ease;
 }
 
-.stat-cell.has-desc:hover,
 .stat-cell.has-desc:focus-visible,
 .stat-cell.has-desc.is-tip-open {
   background: var(--paper-sunk);
   outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stat-cell.has-desc:hover {
+    background: var(--paper-sunk);
+  }
 }
 
 .stat-cell.has-desc .stat-label {
@@ -354,7 +360,7 @@ button:focus-visible {
   justify-content: space-between;
   gap: 4px;
   font-size: 0.73rem;
-  line-height: 1.2;
+  line-height: 1.48;
 }
 
 .stat-label {
@@ -409,6 +415,18 @@ button:focus-visible {
   line-height: 1;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  animation: statDeltaFloat 240ms var(--ease-out) both;
+}
+
+@keyframes statDeltaFloat {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .stat-delta.pos {
@@ -556,17 +574,19 @@ button:focus-visible {
 
 .era-transition-banner {
   position: absolute;
-  bottom: 12px;
-  left: 12px;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 3;
-  max-width: calc(100% - 82px);
-  padding: 5px 12px;
+  max-width: calc(100% - 24px);
+  padding: 5px 14px;
   border-radius: 999px;
-  background: rgba(12, 16, 26, 0.84);
+  background: rgba(12, 16, 26, 0.86);
   color: #f8fafc;
   border: 1px solid rgba(255, 255, 255, 0.28);
   font-size: 0.78rem;
   font-weight: 700;
+  line-height: 1.45;
   letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -577,11 +597,11 @@ button:focus-visible {
 @keyframes eraBannerIn {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.96);
+    transform: translate(-50%, -6px) scale(0.96);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate(-50%, 0) scale(1);
   }
 }
 
@@ -634,24 +654,19 @@ button:focus-visible {
   display: block;
 }
 
-.avatar-img.pixelated,
-.character-layer.pixelated {
-  image-rendering: pixelated;
+.scene-stage.is-era-shifting .scene-svg {
+  animation: eraShiftPulse 340ms var(--ease-out) both;
 }
 
-.character-rig {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-
-.character-layer {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
+@keyframes eraShiftPulse {
+  0% {
+    opacity: 0.72;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* ── Story Narrative & Choice Sheet ────────────────────────────────────────── */
@@ -874,6 +889,32 @@ button:focus-visible {
   text-transform: uppercase;
   background: var(--accent);
   color: var(--paper-elevated);
+  animation: discoveryPop 240ms var(--ease-out) both;
+}
+
+@keyframes discoveryPop {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.daily-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: var(--accent);
+  color: var(--paper-elevated);
+  white-space: nowrap;
 }
 
 .new-discovery-badge.inline {
@@ -1264,7 +1305,7 @@ button:focus-visible {
   gap: 2px;
   padding: 5px 4px;
   font-size: 0.7rem;
-  line-height: 1.2;
+  line-height: 1.42;
 }
 
 .bottom-nav.four-tabs .nav-icon {
@@ -1272,9 +1313,11 @@ button:focus-visible {
   height: 16px;
 }
 
-.nav-tab:hover {
-  background: var(--paper-sunk);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .nav-tab:hover {
+    background: var(--paper-sunk);
+    color: var(--ink);
+  }
 }
 
 .nav-tab.active {
@@ -1288,95 +1331,6 @@ button:focus-visible {
   width: 17px;
   height: 17px;
   flex: 0 0 auto;
-}
-
-/* ── Character Generator Modal ─────────────────────────────────────────────── */
-
-.char-gen-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  background: rgba(20, 17, 14, 0.72);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
-.char-gen-modal {
-  width: 100%;
-  max-width: 340px;
-  background: var(--paper-elevated);
-  color: var(--ink);
-  border: 1px solid var(--rule-strong);
-  border-radius: 14px;
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.38);
-}
-
-.char-gen-title {
-  font-family: var(--font-serif);
-  font-size: 1.08rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.char-gen-preview {
-  width: 120px;
-  height: 120px;
-  border-radius: 50%;
-  border: 2px solid var(--accent-ink);
-  background: var(--bg);
-  overflow: hidden;
-}
-
-.char-gen-seed {
-  font-size: 0.78rem;
-  color: var(--ink-subtle);
-  font-variant-numeric: tabular-nums;
-}
-
-.char-gen-moods {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-}
-
-.char-gen-chip {
-  min-height: 36px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--rule-strong);
-  background: var(--paper);
-  color: var(--ink-muted);
-  font-family: inherit;
-  font-size: 0.76rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.char-gen-chip.active {
-  background: var(--ink);
-  color: var(--paper-elevated);
-  border-color: var(--ink);
-}
-
-.char-gen-actions {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.char-gen-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
 }
 
 .loading-text {
@@ -1490,8 +1444,10 @@ button:focus-visible {
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.stage-npc-wrap:hover {
-  transform: scale(1.04);
+@media (hover: hover) and (pointer: fine) {
+  .stage-npc-wrap:hover {
+    transform: scale(1.04);
+  }
 }
 
 .stage-npc-wrap.stage-npc-solo {
@@ -1530,9 +1486,11 @@ button:focus-visible {
   transition: transform 0.14s ease, border-color 0.14s ease;
 }
 
-.npc-portrait-btn:hover {
-  transform: scale(1.05);
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .npc-portrait-btn:hover {
+    transform: scale(1.05);
+    border-color: var(--accent);
+  }
 }
 
 .npc-detail-backdrop {
@@ -2134,9 +2092,11 @@ button:focus-visible {
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-.logs-filter-btn:hover {
-  color: var(--ink);
-  background: var(--paper-sunk);
+@media (hover: hover) and (pointer: fine) {
+  .logs-filter-btn:hover {
+    color: var(--ink);
+    background: var(--paper-sunk);
+  }
 }
 
 .logs-filter-btn.active {
@@ -2398,11 +2358,23 @@ button:focus-visible {
   border-style: dashed;
 }
 
+.compendium-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compendium-card.is-new-discovery {
+  border-color: var(--accent);
+}
+
 .compendium-card-title {
   font-size: 0.85rem;
   font-weight: 700;
   color: var(--ink);
   overflow-wrap: break-word;
+  min-width: 0;
 }
 
 .compendium-hint {

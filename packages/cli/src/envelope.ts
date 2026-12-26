@@ -60,6 +60,8 @@ export function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
         "update-lock",
         "all-locales",
         "allow-partial",
+        "skip-existing",
+        "dry-run",
       ].includes(key)
     ) {
       flags[key] = next;

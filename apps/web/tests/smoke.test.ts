@@ -1015,8 +1015,14 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       }
       expect(sawDarkTheme).toBe(true);
 
-      // Ending screen: NEW! discovery badge, Copy ?seed= Challenge Link toggle, 1080x1920 2-stamp card, zero overflow
+      // Ending screen: NEW! discovery badge, Copy Share Text + Copy ?seed= Challenge Link toggles, 1080x1920 card, zero overflow
       await page.locator('[data-new-discovery="ending"]').waitFor({ state: "visible" });
+      const copyShareBtn = page.locator('[data-action="copy-share-text"]');
+      await copyShareBtn.waitFor({ state: "visible" });
+      expect(await copyShareBtn.getAttribute("data-copied")).toBe("false");
+      await copyShareBtn.click();
+      expect(await copyShareBtn.getAttribute("data-copied")).toBe("true");
+
       const copySeedBtn = page.locator('[data-action="copy-seed-link"]');
       await copySeedBtn.waitFor({ state: "visible" });
       expect(await copySeedBtn.getAttribute("data-copied")).toBe("false");
@@ -1034,9 +1040,10 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       expect(cardDims).toEqual({ width: 1080, height: 1920 });
       await assertZeroHorizontalOverflow();
 
-      // Compendium view: progress bar rendered with non-zero unlocked width + zero overflow at 360x640 Thai
+      // Compendium view: progress bar + NEW! badge rendered with non-zero unlocked width + zero overflow at 360x640 Thai
       await page.locator('button[data-action="open-compendium"]').click();
       await page.waitForSelector('[data-compendium-view="true"]');
+      await page.locator('[data-new-discovery="compendium"]').first().waitFor({ state: "visible" });
       await page.locator(".compendium-progress-track").first().waitFor({ state: "visible" });
       const fillWidthPct = await page.evaluate(() => {
         const fill = document.querySelector<HTMLElement>(
@@ -1055,6 +1062,25 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe(
         "#F5EDD8",
       );
+
+      // Launch ?daily=1 deterministic challenge mode and verify Daily badge + completion tracking
+      await page.goto(`${polishPreview.url}/?daily=1&lang=th`, { waitUntil: "networkidle" });
+      if ((await page.locator('[data-action="seed-confirm"]').count()) > 0) {
+        await page.locator('[data-action="seed-confirm"]').click();
+      }
+      await page.locator("[data-daily-badge]").first().waitFor({ state: "visible" });
+      const dailyDate = await page.locator("#app").getAttribute("data-daily-date");
+      expect(dailyDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      for (let step = 0; step < 12; step++) {
+        if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
+        await page.locator(".action-btn[data-action-id]").first().click();
+        await page.waitForTimeout(60);
+      }
+      await page.locator('[data-action="play-again"]').waitFor({ state: "visible" });
+      await page.locator('button[data-tab="character"]').click();
+      const dailyBtn = page.locator('button[data-action="start-daily"]');
+      await dailyBtn.waitFor({ state: "visible" });
+      expect(await dailyBtn.getAttribute("data-daily-completed")).toBe("true");
 
       expect(consoleErrors).toEqual([]);
       expect(pageErrors).toEqual([]);

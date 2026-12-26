@@ -1,5 +1,6 @@
 import type { Ending, GlobalChunk, ResolvedPersonaView } from "@zerostory/schema";
 import type { ChunkLoader } from "./chunk-loader.ts";
+import { isIsoDateString } from "./daily-seed.ts";
 import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
 import { UNSAFE_KEYS, isNonNegativeInt, isPositiveInt, isRecord } from "./json-guards.ts";
 import type { StateStorage } from "./state-store.ts";
@@ -26,6 +27,7 @@ export interface CompendiumState {
   unlockedArchetypes: string[];
   unlockedMilestones: string[];
   memorialLog: MemorialEntry[];
+  lastDailyDate?: string;
 }
 
 export interface CompletedRunSummary {
@@ -39,6 +41,7 @@ export interface CompletedRunSummary {
   finalTurn: number;
   finalFocusTicks: number;
   choiceTraceLength: number;
+  dailyDate?: string;
 }
 
 export interface CompendiumEntryView {
@@ -78,6 +81,14 @@ export interface CompendiumView {
   archetypes: CompendiumSectionView;
   milestones: CompendiumSectionView;
   memorialLog: MemorialEntryView[];
+  lastDailyDate?: string;
+}
+
+export function isDailyCompleted(
+  compendium: Pick<CompendiumState, "lastDailyDate"> | Pick<CompendiumView, "lastDailyDate">,
+  dateStr: string,
+): boolean {
+  return isIsoDateString(dateStr) && compendium.lastDailyDate === dateStr;
 }
 
 export function getCompendiumKey(slug: string): string {
@@ -167,6 +178,7 @@ export function sanitizeCompendiumState(raw: unknown): CompendiumState {
     unlockedArchetypes: sanitizeIdList(raw.unlockedArchetypes, MAX_COMPENDIUM_UNLOCKS),
     unlockedMilestones: sanitizeIdList(raw.unlockedMilestones, MAX_COMPENDIUM_UNLOCKS),
     memorialLog,
+    ...(isIsoDateString(raw.lastDailyDate) ? { lastDailyDate: raw.lastDailyDate } : {}),
   };
 }
 
@@ -240,12 +252,19 @@ export function recordCompletedRun(
     ? current.memorialLog
     : [entry, ...current.memorialLog].slice(0, MAX_MEMORIAL_LOG_ENTRIES);
 
+  const nextDailyDate =
+    isIsoDateString(summary.dailyDate) &&
+    (!current.lastDailyDate || summary.dailyDate >= current.lastDailyDate)
+      ? summary.dailyDate
+      : current.lastDailyDate;
+
   const next: CompendiumState = {
     v: COMPENDIUM_VERSION,
     unlockedEndings,
     unlockedArchetypes,
     unlockedMilestones,
     memorialLog,
+    ...(nextDailyDate ? { lastDailyDate: nextDailyDate } : {}),
   };
 
   if (storage) {
@@ -373,5 +392,6 @@ export function projectCompendiumView(
       entries: milestoneEntries,
     },
     memorialLog,
+    ...(compendium.lastDailyDate ? { lastDailyDate: compendium.lastDailyDate } : {}),
   };
 }
