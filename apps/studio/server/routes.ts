@@ -752,7 +752,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "World operation already in progress." }, 409);
       }
-      let runs = 250;
+      let runs = 5000;
       let seed = 1;
       try {
         const payload = (await req.json().catch(() => ({}))) as { runs?: number; seed?: number };

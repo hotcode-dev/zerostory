@@ -117,7 +117,7 @@ export const studioApi = {
     }),
   validate: (slug: string) =>
     apiJson<CliEnvelope>(`/api/projects/${encodeURIComponent(slug)}/validate`, { method: "POST" }),
-  simulate: (slug: string, runs = 250, seed = 1) =>
+  simulate: (slug: string, runs = 5000, seed = 1) =>
     apiJson<CliEnvelope>(`/api/projects/${encodeURIComponent(slug)}/simulate`, {
       method: "POST",
       body: JSON.stringify({ runs, seed }),

@@ -276,7 +276,7 @@ async function runOp(kind: "validate" | "simulate" | "build"): Promise<void> {
       kind === "validate"
         ? await studioApi.validate(slug)
         : kind === "simulate"
-          ? await studioApi.simulate(slug, 250, 1)
+          ? await studioApi.simulate(slug, 5000, 1)
           : await studioApi.build(slug, false);
     diagnostics = res.diagnostics;
     statusOk = res.ok;
@@ -851,7 +851,7 @@ $effect(() => {
       {runningOp === "validate" ? "Validating..." : "Validate"}
     </button>
     <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("simulate")}>
-      {runningOp === "simulate" ? "Simulating..." : "Simulate (250)"}
+      {runningOp === "simulate" ? "Simulating..." : "Simulate (5000)"}
     </button>
     <button type="button" class="btn" disabled={Boolean(runningOp)} onclick={() => runOp("build")}>
       {runningOp === "build" ? "Building..." : "Build"}

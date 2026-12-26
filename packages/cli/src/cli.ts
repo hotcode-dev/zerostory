@@ -21,7 +21,7 @@ Usage:
   zerostory schema <world|storylet|locale|identity|manifest|diagnostics|all> [--json]
   zerostory validate [worldDir] [--only static,dedup,i18n,media] [--chunk <id>] [--storylet <id>] [--locale <lang>] [--limit 50|--all] [--strict] [--json]
   zerostory i18n diff [worldDir] [--locale <lang>] [--update-lock] [--all-locales] [--allow-partial] [--json]
-  zerostory simulate [worldDir] [--runs 250] [--seed 1] [--report] [--include-traces] [--max-traces 3] [--limit 50|--all] [--json]
+  zerostory simulate [worldDir] [--runs 5000] [--seed 1] [--report] [--include-traces] [--max-traces 3] [--limit 50|--all] [--json]
   zerostory replay [worldDir] --seed <n> [--strategy random|greedy|reckless|cautious|explorer] [--choices <id,id,...>] [--json]
   zerostory inspect [worldDir] --id <id> [--kind <kind>] [--json]
   zerostory generate <characters|identity|sfx> [worldDir] [--preset <name> --tag <id> --seed <str>] [--json]

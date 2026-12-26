@@ -35,7 +35,7 @@ async function runSimulate(): Promise<void> {
   simulating = true;
   errorMsg = "";
   try {
-    const res = await studioApi.simulate(slug, 250, 1);
+    const res = await studioApi.simulate(slug, 5000, 1);
     diagnostics = res.diagnostics;
     await workspace.refreshProjects();
     if (!res.ok) {
@@ -62,7 +62,7 @@ $effect(() => {
 >
   {#snippet actions()}
     <button type="button" class="btn" disabled={simulating} onclick={runSimulate}>
-      {simulating ? "Simulating..." : "Run Simulate (250)"}
+      {simulating ? "Simulating..." : "Run Simulate (5000)"}
     </button>
     <button type="button" class="btn" onclick={() => reloadKey++}>
       <Icon name="refresh" size={14} />
@@ -87,7 +87,7 @@ $effect(() => {
       <Icon name="coverage" size={30} />
       <h2>No coverage report generated yet</h2>
       <p>Run a simulation to generate <code class="mono">report.html</code> and <code class="mono">report.json</code>.</p>
-      <button type="button" class="btn btn-primary" disabled={simulating} onclick={runSimulate}>Run Simulate (250)</button>
+      <button type="button" class="btn btn-primary" disabled={simulating} onclick={runSimulate}>Run Simulate (5000)</button>
       <code class="mono cli-cmd">zerostory simulate "{project?.dir ?? slug}" --runs 1000 --report --json</code>
     </section>
   {:else if reportUrl}

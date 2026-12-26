@@ -24,7 +24,7 @@ async function runAction(slug: string, kind: "validate" | "simulate" | "build"):
       kind === "validate"
         ? await studioApi.validate(slug)
         : kind === "simulate"
-          ? await studioApi.simulate(slug, 250, 1)
+          ? await studioApi.simulate(slug, 5000, 1)
           : await studioApi.build(slug, false);
     feedbackOk = res.ok;
     feedback = `${slug} ${kind}: ${res.ok ? "OK" : "FAILED"} (${res.summary.errorCount} err, ${res.summary.warningCount} warn)`;

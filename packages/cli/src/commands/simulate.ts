@@ -22,7 +22,7 @@ export async function runSimulate(argv: ReadonlyArray<string>): Promise<number> 
   const { positionals, flags } = parseArgs(argv);
   const json = getFlagBool(flags, "json");
   const worldDir = resolveWorldDir(positionals[0]);
-  const runs = getFlagInt(flags, "runs", 250);
+  const runs = getFlagInt(flags, "runs", 5000);
   const seed = getFlagInt(flags, "seed", 1);
   const writeReport = getFlagBool(flags, "report");
   const includeTraces = getFlagBool(flags, "include-traces");

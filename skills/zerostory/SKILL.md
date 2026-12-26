@@ -59,11 +59,11 @@ my-world/
    Never run `--update-lock` without `--locale <lang>` or `--all-locales`.
 7. **Simulate & replay** for balance, ending/archetype/milestone/focus coverage:
    ```sh
-   zerostory simulate [worldDir] --runs 250 --json
-   zerostory simulate [worldDir] --runs 1000 --report --include-traces --json
+   zerostory simulate [worldDir] --json
+   zerostory simulate [worldDir] --runs 5000 --report --include-traces --json
    zerostory replay [worldDir] --seed 1 --strategy greedy --json
    ```
-   Use `--runs 250` for fast inner-loop checks and `--runs 1000` for release gates. Follow any `bridgeBrief` items to connect unreachable endings or dead ends.
+   Defaults to `--runs 5000` (pass `--runs 250` for fast inner-loop checks). Follow any `bridgeBrief` items to connect unreachable endings or dead ends.
 8. **Build** the headless World Pack (`dist/`):
    ```sh
    zerostory build [worldDir] --json
