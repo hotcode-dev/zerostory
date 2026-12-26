@@ -643,6 +643,35 @@ function setWinRateBand(index: 0 | 1, raw: string): void {
   draft.qa.winRateBand = next;
 }
 
+function parseCsvList(raw: string): string[] | undefined {
+  const list = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length > 0 ? list : undefined;
+}
+
+function addCoherenceRule(): void {
+  if (!draft?.qa) return;
+  const existing = draft.qa.coherenceRules ?? [];
+  const nextId = `coherence_rule_${existing.length + 1}`;
+  draft.qa.coherenceRules = [
+    ...existing,
+    {
+      id: nextId,
+      bgTagPrefixes: [],
+      allowedChunks: [],
+      severity: "error",
+    },
+  ];
+}
+
+function removeCoherenceRule(index: number): void {
+  if (!draft?.qa?.coherenceRules) return;
+  const next = draft.qa.coherenceRules.filter((_, i) => i !== index);
+  draft.qa.coherenceRules = next.length > 0 ? next : undefined;
+}
+
 function toggleMedia(enabled: boolean): void {
   if (!draft) return;
   if (enabled && !draft.media) {
@@ -1886,6 +1915,149 @@ $effect(() => {
             </select>
           </label>
         </div>
+
+        <div class="form-stack" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle, #2a2f3a);">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+            <div>
+              <span class="field-label">Coherence Guardrails</span>
+              <span class="field-hint">Enforce era/chunk asset prefixes and global stat/flag guards in Validate.</span>
+            </div>
+            <button type="button" class="btn btn-sm" onclick={addCoherenceRule}>
+              <Icon name="plus" size={13} /> Add Rule
+            </button>
+          </div>
+          {#if draft.qa.coherenceRules && draft.qa.coherenceRules.length > 0}
+            {#each draft.qa.coherenceRules as rule, rIdx (rIdx)}
+              <div class="subcard" style="padding: 10px 12px; border: 1px solid var(--border-subtle, #2a2f3a); border-radius: 8px; display: flex; flex-direction: column; gap: 8px;">
+                <div class="field-grid-3">
+                  <label class="field">
+                    <span class="field-label">Rule ID</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      value={rule.id}
+                      oninput={(e) => {
+                        rule.id = (e.currentTarget as HTMLInputElement).value;
+                      }}
+                    />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Severity</span>
+                    <select
+                      class="select mono"
+                      value={rule.severity ?? "error"}
+                      onchange={(e) => {
+                        rule.severity = (e.currentTarget as HTMLSelectElement).value as "error" | "warning";
+                      }}
+                    >
+                      <option value="error">error</option>
+                      <option value="warning">warning</option>
+                    </select>
+                  </label>
+                  <div style="display: flex; align-items: flex-end; justify-content: flex-end;">
+                    <button type="button" class="btn btn-sm btn-ghost" onclick={() => removeCoherenceRule(rIdx)}>
+                      Remove
+                    </button>
+                  </div>
+                </div>
+                <div class="field-grid-3">
+                  <label class="field">
+                    <span class="field-label">bgTag Prefixes (CSV)</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="bg_1688_, bg_past_"
+                      value={(rule.bgTagPrefixes ?? []).join(", ")}
+                      oninput={(e) => {
+                        rule.bgTagPrefixes = parseCsvList((e.currentTarget as HTMLInputElement).value);
+                      }}
+                    />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">audioTag Prefixes (CSV)</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="bgm_1688_"
+                      value={(rule.audioTagPrefixes ?? []).join(", ")}
+                      oninput={(e) => {
+                        rule.audioTagPrefixes = parseCsvList((e.currentTarget as HTMLInputElement).value);
+                      }}
+                    />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Allowed Chunks (CSV)</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="01_past_ayutthaya"
+                      value={(rule.allowedChunks ?? []).join(", ")}
+                      oninput={(e) => {
+                        rule.allowedChunks = parseCsvList((e.currentTarget as HTMLInputElement).value);
+                      }}
+                    />
+                  </label>
+                </div>
+                <div class="field-grid-3">
+                  <label class="field">
+                    <span class="field-label">Global Require Stat</span>
+                    <select
+                      class="select mono"
+                      value={rule.requireStatEquals?.stat ?? ""}
+                      onchange={(e) => {
+                        const statId = (e.currentTarget as HTMLSelectElement).value;
+                        if (!statId) {
+                          rule.requireStatEquals = undefined;
+                        } else {
+                          rule.requireStatEquals = {
+                            stat: statId,
+                            value: rule.requireStatEquals?.value ?? 1,
+                          };
+                        }
+                      }}
+                    >
+                      <option value="">None</option>
+                      {#each draft.stats as st}
+                        <option value={st.id}>{st.id}</option>
+                      {/each}
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Stat Value</span>
+                    <input
+                      class="input mono"
+                      type="number"
+                      disabled={!rule.requireStatEquals}
+                      value={rule.requireStatEquals?.value ?? ""}
+                      oninput={(e) => {
+                        if (!rule.requireStatEquals) return;
+                        const num = Number.parseFloat((e.currentTarget as HTMLInputElement).value);
+                        if (Number.isFinite(num)) {
+                          rule.requireStatEquals = { ...rule.requireStatEquals, value: num };
+                        }
+                      }}
+                    />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Require Flag (optional)</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="flag_job_rider"
+                      value={rule.requireFlag ?? ""}
+                      oninput={(e) => {
+                        const val = (e.currentTarget as HTMLInputElement).value.trim();
+                        rule.requireFlag = val || undefined;
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            {/each}
+          {:else}
+            <p class="empty-note">No coherence rules configured.</p>
+          {/if}
+        </div>
       {:else}
         <p class="empty-note">Using default harness QA thresholds.</p>
       {/if}
@@ -2364,6 +2536,9 @@ $effect(() => {
         {#if draft?.identity}
           <span class="badge badge-success">On</span>
           <span class="badge mono">{draft.identity.weighting ?? "population"}</span>
+          {#if draft.identity.birthReveal}
+            <span class="badge mono">birth reveal</span>
+          {/if}
           <span class="badge mono">
             {draft.identity.countries?.length ? `${draft.identity.countries.length} countries` : "all countries"}
           </span>
@@ -2409,6 +2584,18 @@ $effect(() => {
             />
             <span>Enable prose tokens</span>
             <span class="field-hint"><code>{"{{persona.name}}"}</code></span>
+          </label>
+          <label class="toggle-row">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.identity.birthReveal)}
+              onchange={(e) => {
+                if (!draft?.identity) return;
+                draft.identity.birthReveal = (e.currentTarget as HTMLInputElement).checked;
+              }}
+            />
+            <span>Show Birth Reveal card before Turn 1</span>
+            <span class="field-hint">Displays rolled origin, job odds &amp; Reroll Life button</span>
           </label>
           <div class="field">
             <span class="field-label">

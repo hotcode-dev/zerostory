@@ -404,7 +404,10 @@ function collectSafeZipEntries(
 function runValidationForWorld(worldDir: string) {
   const loaded = loadWorldSource(worldDir, { skipMedia: false });
   const diagnostics: HarnessDiagnostic[] = [...loaded.diagnostics];
-  const staticRes = validateWorldStatic(loaded.bundle, { provenance: loaded.provenance });
+  const staticRes = validateWorldStatic(loaded.bundle, {
+    provenance: loaded.provenance,
+    coherenceRules: loaded.world.qa?.coherenceRules,
+  });
   diagnostics.push(...staticRes.diagnostics);
 
   const allStorylets = [
