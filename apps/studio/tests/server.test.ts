@@ -274,6 +274,39 @@ describe("@zerostory/studio v2 server", () => {
       expect(smartSimBody.data?.strategies).toEqual(["smart_human"]);
       expect(smartSimBody.data?.strategyBreakdown?.smart_human?.runs).toBe(30);
 
+      // GET /api/projects/:slug/storylets returns full storylet atlas with locales, refs, and report visits
+      const storyletsRes = await fetch(`${srv.url}/api/projects/lighthouse-test/storylets`, {
+        headers: { Cookie: cookie },
+      });
+      expect(storyletsRes.status).toBe(200);
+      const storyletsBody = (await storyletsRes.json()) as {
+        defaultLocale: string;
+        locales: string[];
+        chunks: Array<{ id: string; storyletCount: number }>;
+        reportSummary: { totalRuns: number; maxStoryletVisits: number } | null;
+        storylets: Array<{
+          id: string;
+          chunkId: string;
+          file: string;
+          title: string;
+          translations: Record<string, { title?: string; body?: string }>;
+          actions: Array<{ id: string; label: string }>;
+          visits: number | null;
+          rawJson: string | null;
+        }>;
+      };
+      expect(storyletsBody.defaultLocale).toBe("en");
+      expect(storyletsBody.locales).toContain("th");
+      expect(storyletsBody.storylets.length).toBeGreaterThanOrEqual(12);
+      expect(storyletsBody.reportSummary?.totalRuns).toBe(30);
+      const arrival = storyletsBody.storylets.find((s) => s.id === "s01_arrival");
+      expect(arrival).toBeDefined();
+      expect(arrival?.chunkId).toBe("chunk_day1");
+      expect(arrival?.file).toBe("storylets/chunk_day1/s01_arrival.json");
+      expect(arrival?.translations.th?.title).toBeTruthy();
+      expect(arrival?.visits).toBeGreaterThanOrEqual(0);
+      expect(arrival?.rawJson).toContain('"s01_arrival"');
+
       // Export pack zip
       const zipRes = await fetch(`${srv.url}/api/projects/lighthouse-test/export?target=pack`, {
         headers: { Cookie: cookie },
@@ -412,6 +445,18 @@ describe("@zerostory/studio v2 server", () => {
         diagnostics: Array<{ code: string; severity: string; message: string }>;
       };
       expect(worldJson.diagnostics.some((d) => d.code === "STORYLET_PARSE_ERROR")).toBe(true);
+
+      // GET /storylets still returns 200 with valid storylets + parse error diagnostic
+      const brokenStoryletsRes = await fetch(`${srv.url}/api/projects/lighthouse-test/storylets`, {
+        headers: { Cookie: cookie },
+      });
+      expect(brokenStoryletsRes.status).toBe(200);
+      const brokenStorylets = (await brokenStoryletsRes.json()) as {
+        storylets: Array<{ id: string }>;
+        diagnostics: Array<{ code: string }>;
+      };
+      expect(brokenStorylets.storylets.length).toBeGreaterThan(0);
+      expect(brokenStorylets.diagnostics.some((d) => d.code === "STORYLET_PARSE_ERROR")).toBe(true);
 
       for (const action of ["validate", "build", "simulate"] as const) {
         const res = await fetch(`${srv.url}/api/projects/lighthouse-test/${action}`, {

@@ -10,7 +10,11 @@ import {
   writeFileAtomic,
 } from "@zerostory/compiler";
 import {
+  type CoverageReportData,
+  type ProducerConsumerMap,
   buildCoverageReportData,
+  collectEffectRefs,
+  collectPredicateRefs,
   duplicateMatchesToDiagnostics,
   findDuplicates,
   generateCoverageReportHtml,
@@ -23,9 +27,12 @@ import {
   AnyCharacterPackManifestSchema,
   type BotStrategy,
   BotStrategySchema,
+  type Effect,
   type HarnessDiagnostic,
+  type Predicate,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
+  type StoryletTargetNpc,
   WorldSourceConfigSchema,
 } from "@zerostory/schema";
 import { zipSync } from "fflate";
@@ -61,6 +68,7 @@ export interface DiscoveredWorld {
   hasDist: boolean;
   hasReport: boolean;
   worldHash?: string;
+  storyletCount?: number;
 }
 
 export interface StudioContext {
@@ -204,17 +212,24 @@ function computeStaleness(worldDir: string): {
   stale: boolean;
   hasDist: boolean;
   worldHash?: string;
+  storyletCount?: number;
 } {
   const manifestPath = join(worldDir, "dist/manifest.json");
   const hasDist = existsSync(manifestPath);
   try {
     const loaded = loadWorldSource(worldDir, { skipMedia: false });
-    if (!hasDist) return { stale: true, hasDist: false, worldHash: loaded.worldHash };
+    const storyletCount =
+      loaded.bundle.globalChunk.globalStorylets.length +
+      Object.values(loaded.bundle.chunks).reduce((sum, c) => sum + c.storylets.length, 0);
+    if (!hasDist) {
+      return { stale: true, hasDist: false, worldHash: loaded.worldHash, storyletCount };
+    }
     const built = JSON.parse(readFileSync(manifestPath, "utf8")) as { worldHash?: string };
     return {
       stale: built.worldHash !== loaded.worldHash,
       hasDist: true,
       worldHash: loaded.worldHash,
+      storyletCount,
     };
   } catch {
     return { stale: true, hasDist };
@@ -314,6 +329,7 @@ export function discoverWorlds(rootDir: string): DiscoveredWorld[] {
       hasDist: staleInfo.hasDist,
       hasReport: existsSync(join(entry.dir, "report.html")),
       ...(staleInfo.worldHash ? { worldHash: staleInfo.worldHash } : {}),
+      ...(staleInfo.storyletCount !== undefined ? { storyletCount: staleInfo.storyletCount } : {}),
     };
   });
 }
@@ -443,6 +459,282 @@ function runValidationForWorld(worldDir: string) {
   diagnostics.push(...i18nRes.diagnostics);
 
   return { loaded, staticRes, diagnostics };
+}
+
+function readOptionalReportSummary(worldDir: string): {
+  reportSummary: { totalRuns: number; maxStoryletVisits: number } | null;
+  storyletVisits: Record<string, number> | null;
+} {
+  const reportJsonPath = join(worldDir, "report.json");
+  if (!existsSync(reportJsonPath)) {
+    return { reportSummary: null, storyletVisits: null };
+  }
+  try {
+    const safeReportPath = confinePath(worldDir, "report.json", "report.json");
+    const parsed = JSON.parse(readFileSync(safeReportPath, "utf8")) as Partial<CoverageReportData>;
+    if (
+      typeof parsed.totalRuns === "number" &&
+      parsed.storyletVisits &&
+      typeof parsed.storyletVisits === "object"
+    ) {
+      const visits = parsed.storyletVisits;
+      const maxStoryletVisits = Math.max(0, ...Object.values(visits));
+      return {
+        reportSummary: {
+          totalRuns: parsed.totalRuns,
+          maxStoryletVisits,
+        },
+        storyletVisits: visits,
+      };
+    }
+  } catch {
+    // Ignore malformed report.json
+  }
+  return { reportSummary: null, storyletVisits: null };
+}
+
+function buildStoryletsPayload(world: DiscoveredWorld) {
+  const { loaded, staticRes, diagnostics } = runValidationSafe(world.dir);
+  const { reportSummary, storyletVisits } = readOptionalReportSummary(world.dir);
+
+  if (!loaded) {
+    return {
+      worldDir: world.dir,
+      defaultLocale: "en",
+      locales: ["en"],
+      chunkStrategy: "single",
+      ticksPerPhase: 1,
+      maxPhase: 1,
+      chunks: [],
+      stats: [],
+      axes: [],
+      items: [],
+      milestones: [],
+      producerConsumerMap: { flags: {}, items: {} } as ProducerConsumerMap,
+      reportSummary,
+      storylets: [],
+      diagnostics,
+    };
+  }
+
+  const w = loaded.world;
+  const defaultLocale = w.defaultLocale;
+  const allLocales = w.locales;
+  const bundleLocales = loaded.bundle.locales;
+
+  const orderedStorylets = [
+    ...loaded.bundle.globalChunk.globalStorylets,
+    ...w.chunks.flatMap((ch) => loaded.bundle.chunks[ch.id]?.storylets ?? []),
+  ];
+
+  const diagCountsByStorylet = new Map<string, { errors: number; warnings: number }>();
+  const bumpDiag = (id: string, severity: "error" | "warning") => {
+    const cur = diagCountsByStorylet.get(id) ?? { errors: 0, warnings: 0 };
+    if (severity === "error") cur.errors++;
+    else cur.warnings++;
+    diagCountsByStorylet.set(id, cur);
+  };
+  for (const d of diagnostics) {
+    if (d.storyletId) {
+      bumpDiag(d.storyletId, d.severity);
+    } else if (d.file?.startsWith("storylets/")) {
+      const fileStem = basename(d.file, ".json");
+      if (fileStem) bumpDiag(fileStem, d.severity);
+    }
+  }
+
+  const getLocaleText = (lang: string, chunkId: string, key: string): string | undefined => {
+    const langMap = bundleLocales[lang];
+    if (!langMap) return undefined;
+    const locChunk = chunkId === "global" ? langMap.global : langMap[chunkId];
+    return locChunk?.[key];
+  };
+
+  const storylets = orderedStorylets.map((s) => {
+    const prov = loaded.provenance.get(`storylet:${s.id}`);
+    const relFile = prov?.file ?? `storylets/${s.chunkId}/${s.id}.json`;
+
+    let rawJson: string | null = null;
+    try {
+      const safeFile = confinePath(world.dir, relFile, relFile);
+      if (existsSync(safeFile) && !lstatSync(safeFile).isSymbolicLink()) {
+        rawJson = readFileSync(safeFile, "utf8");
+      }
+    } catch {
+      rawJson = null;
+    }
+
+    const title = getLocaleText(defaultLocale, s.chunkId, s.titleKey) ?? s.id;
+    const body = getLocaleText(defaultLocale, s.chunkId, s.bodyKey) ?? "";
+
+    const translations: Record<string, { title?: string; body?: string }> = {};
+    for (const lang of allLocales) {
+      const tTitle = getLocaleText(lang, s.chunkId, s.titleKey);
+      const tBody = getLocaleText(lang, s.chunkId, s.bodyKey);
+      translations[lang] = {
+        ...(tTitle !== undefined ? { title: tTitle } : {}),
+        ...(tBody !== undefined ? { body: tBody } : {}),
+      };
+    }
+
+    const flagsRead = new Set<string>();
+    const flagsWritten = new Set<string>();
+    const flagsCleared = new Set<string>();
+    const itemsRead = new Set<string>();
+    const itemsAdded = new Set<string>();
+    const itemsRemoved = new Set<string>();
+    const stats = new Set<string>();
+    const axes = new Set<string>();
+    const milestones = new Set<string>();
+
+    if (s.condition) {
+      const pRefs = collectPredicateRefs(s.condition);
+      for (const f of pRefs.flags) flagsRead.add(f);
+      for (const it of pRefs.items) itemsRead.add(it);
+      for (const st of pRefs.stats) stats.add(st);
+      for (const ax of pRefs.axes) axes.add(ax);
+    }
+
+    const actions = s.actions.map((a) => {
+      if (a.condition) {
+        const pRefs = collectPredicateRefs(a.condition);
+        for (const f of pRefs.flags) flagsRead.add(f);
+        for (const it of pRefs.items) itemsRead.add(it);
+        for (const st of pRefs.stats) stats.add(st);
+        for (const ax of pRefs.axes) axes.add(ax);
+      }
+      const eRefs = collectEffectRefs(a.effects);
+      for (const f of eRefs.setFlags) flagsWritten.add(f);
+      for (const f of eRefs.clearFlags) flagsCleared.add(f);
+      for (const it of eRefs.addItems) itemsAdded.add(it);
+      for (const it of eRefs.removeItems) itemsRemoved.add(it);
+      for (const st of eRefs.stats) stats.add(st);
+      for (const ax of eRefs.axes) axes.add(ax);
+      for (const m of eRefs.milestones) milestones.add(m);
+
+      const actionTranslations: Record<string, { label?: string; outcomeText?: string }> = {};
+      for (const lang of allLocales) {
+        const tLabel = getLocaleText(lang, s.chunkId, a.labelKey);
+        const tOutcome = getLocaleText(lang, s.chunkId, a.outcomeTextKey);
+        actionTranslations[lang] = {
+          ...(tLabel !== undefined ? { label: tLabel } : {}),
+          ...(tOutcome !== undefined ? { outcomeText: tOutcome } : {}),
+        };
+      }
+
+      return {
+        id: a.id,
+        label: getLocaleText(defaultLocale, s.chunkId, a.labelKey) ?? a.id,
+        outcomeText: getLocaleText(defaultLocale, s.chunkId, a.outcomeTextKey) ?? "",
+        timeCost: a.timeCost,
+        ...(a.sfxTag ? { sfxTag: a.sfxTag } : {}),
+        ...(a.condition ? { condition: a.condition as Predicate } : {}),
+        effects: a.effects as Effect[],
+        translations: actionTranslations,
+      };
+    });
+
+    const missingLocales: string[] = [];
+    for (const lang of allLocales) {
+      if (lang === defaultLocale) continue;
+      const t = translations[lang];
+      const missingStorylet = !t?.title?.trim() || !t?.body?.trim();
+      const missingAction = actions.some((a) => {
+        const at = a.translations[lang];
+        return !at?.label?.trim() || !at?.outcomeText?.trim();
+      });
+      if (missingStorylet || missingAction) {
+        missingLocales.push(lang);
+      }
+    }
+
+    const visits = storyletVisits ? (storyletVisits[s.id] ?? 0) : null;
+    const diagnosticCounts = diagCountsByStorylet.get(s.id) ?? { errors: 0, warnings: 0 };
+
+    return {
+      id: s.id,
+      chunkId: s.chunkId,
+      file: relFile,
+      bgTag: s.bgTag,
+      ...(s.audioTag ? { audioTag: s.audioTag } : {}),
+      ...(s.sfxTag ? { sfxTag: s.sfxTag } : {}),
+      isBeatCheckpoint: s.isBeatCheckpoint,
+      priority: s.priority,
+      weight: s.weight,
+      cooldownTurns: s.cooldownTurns,
+      repeatable: s.repeatable,
+      ...(s.condition ? { condition: s.condition as Predicate } : {}),
+      ...(s.targetNpc ? { targetNpc: s.targetNpc as StoryletTargetNpc } : {}),
+      title,
+      body,
+      translations,
+      missingLocales,
+      actions,
+      refs: {
+        flagsRead: [...flagsRead].sort(),
+        flagsWritten: [...flagsWritten].sort(),
+        flagsCleared: [...flagsCleared].sort(),
+        itemsRead: [...itemsRead].sort(),
+        itemsAdded: [...itemsAdded].sort(),
+        itemsRemoved: [...itemsRemoved].sort(),
+        stats: [...stats].sort(),
+        axes: [...axes].sort(),
+        milestones: [...milestones].sort(),
+      },
+      visits,
+      diagnosticCounts,
+      rawJson,
+    };
+  });
+
+  const chunks: Array<{
+    id: string;
+    storyletCount: number;
+    beatCount: number;
+    loadTrigger?: Predicate;
+  }> = [];
+
+  if (loaded.bundle.globalChunk.globalStorylets.length > 0) {
+    chunks.push({
+      id: "global",
+      storyletCount: loaded.bundle.globalChunk.globalStorylets.length,
+      beatCount: loaded.bundle.globalChunk.globalStorylets.filter((s) => s.isBeatCheckpoint).length,
+    });
+  }
+
+  for (const ch of w.chunks) {
+    const list = loaded.bundle.chunks[ch.id]?.storylets ?? [];
+    const manifestEntry = loaded.bundle.manifest.chunks[ch.id];
+    chunks.push({
+      id: ch.id,
+      storyletCount: list.length,
+      beatCount: list.filter((s) => s.isBeatCheckpoint).length,
+      ...(manifestEntry?.loadTrigger ? { loadTrigger: manifestEntry.loadTrigger } : {}),
+    });
+  }
+
+  return {
+    worldDir: world.dir,
+    defaultLocale,
+    locales: allLocales,
+    chunkStrategy: w.chunkStrategy,
+    ticksPerPhase: w.ticksPerPhase,
+    maxPhase: w.maxPhase,
+    chunks,
+    stats: w.stats.map((st) => ({
+      id: st.id,
+      label: st.label,
+      min: st.min,
+      ...(st.max !== undefined ? { max: st.max } : {}),
+    })),
+    axes: w.axes.map((ax) => ({ id: ax.id, label: ax.label })),
+    items: (w.items ?? []).map((it) => ({ id: it.id, label: it.label, kind: it.kind })),
+    milestones: (w.milestones ?? []).map((m) => ({ id: m.id, label: m.label })),
+    producerConsumerMap: staticRes?.producerConsumerMap ?? { flags: {}, items: {} },
+    reportSummary,
+    storylets,
+    diagnostics,
+  };
 }
 
 function runValidationSafe(worldDir: string): {
@@ -1047,6 +1339,11 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       } finally {
         ctx.activeWorldOps.delete(opKey);
       }
+    }
+
+    // GET /api/projects/:slug/storylets
+    if (action === "storylets" && req.method === "GET") {
+      return jsonResponse(buildStoryletsPayload(world));
     }
 
     // GET /api/projects/:slug/preview-url

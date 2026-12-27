@@ -101,6 +101,9 @@ onMount(() => {
               {#if project.disambiguated}
                 <span class="badge">disambiguated</span>
               {/if}
+              {#if project.storyletCount !== undefined}
+                <span class="badge tabular">{project.storyletCount} storylets</span>
+              {/if}
               <span class="badge" class:badge-success={project.hasDist && !project.stale}>
                 {!project.hasDist ? "Unbuilt" : project.stale ? "Stale" : "Built"}
               </span>
@@ -120,6 +123,7 @@ onMount(() => {
                 Build
               </button>
               <a class="btn btn-sm" href="/projects/{project.slug}/recipe">Config</a>
+              <a class="btn btn-sm" href="/projects/{project.slug}/storylets">Storylets</a>
               <a class="btn btn-sm" href="/projects/{project.slug}/coverage">Coverage</a>
               <a class="btn btn-sm btn-primary" href="/projects/{project.slug}/preview">Preview</a>
             </div>

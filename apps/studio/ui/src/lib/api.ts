@@ -1,7 +1,10 @@
 import type {
   AnyCharacterPackManifest,
   BotStrategy,
+  Effect,
   HarnessDiagnostic,
+  Predicate,
+  StoryletTargetNpc,
   StudioEvent,
   WorldSourceConfig,
 } from "@zerostory/schema";
@@ -18,6 +21,7 @@ export interface ProjectSummary {
   hasDist: boolean;
   hasReport: boolean;
   worldHash?: string;
+  storyletCount?: number;
 }
 
 export interface CliEnvelope<T = unknown> {
@@ -82,6 +86,91 @@ export interface PreviewUrlResponse {
   manifestUrl: string;
 }
 
+export interface StudioStoryletAction {
+  id: string;
+  label: string;
+  outcomeText: string;
+  timeCost: number;
+  sfxTag?: string;
+  condition?: Predicate;
+  effects: Effect[];
+  translations: Record<string, { label?: string; outcomeText?: string }>;
+}
+
+export interface StudioStoryletItem {
+  id: string;
+  chunkId: string;
+  file: string;
+  bgTag: string;
+  audioTag?: string;
+  sfxTag?: string;
+  isBeatCheckpoint: boolean;
+  priority: number;
+  weight: number;
+  cooldownTurns: number;
+  repeatable: boolean;
+  condition?: Predicate;
+  targetNpc?: StoryletTargetNpc;
+  title: string;
+  body: string;
+  translations: Record<string, { title?: string; body?: string }>;
+  missingLocales: string[];
+  actions: StudioStoryletAction[];
+  refs: {
+    flagsRead: string[];
+    flagsWritten: string[];
+    flagsCleared: string[];
+    itemsRead: string[];
+    itemsAdded: string[];
+    itemsRemoved: string[];
+    stats: string[];
+    axes: string[];
+    milestones: string[];
+  };
+  visits: number | null;
+  diagnosticCounts: {
+    errors: number;
+    warnings: number;
+  };
+  rawJson: string | null;
+}
+
+export interface StudioChunkSummary {
+  id: string;
+  storyletCount: number;
+  beatCount: number;
+  loadTrigger?: Predicate;
+}
+
+export interface ProducerConsumerEntry {
+  producers: string[];
+  consumers: string[];
+}
+
+export interface StoryletsResponse {
+  worldDir: string;
+  defaultLocale: string;
+  locales: string[];
+  chunkStrategy: string;
+  ticksPerPhase: number;
+  maxPhase: number;
+  chunks: StudioChunkSummary[];
+  stats: Array<{ id: string; label: string; min: number; max?: number }>;
+  axes: Array<{ id: string; label: string }>;
+  items: Array<{ id: string; label: string; kind: string }>;
+  milestones: Array<{ id: string; label: string }>;
+  producerConsumerMap: {
+    flags: Record<string, ProducerConsumerEntry>;
+    items: Record<string, ProducerConsumerEntry>;
+  };
+  reportSummary: {
+    totalRuns: number;
+    maxStoryletVisits: number;
+  } | null;
+  storylets: StudioStoryletItem[];
+  diagnostics: HarnessDiagnostic[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly body: unknown;
@@ -142,6 +231,8 @@ export const studioApi = {
         body: JSON.stringify({ profileId, rebuild }),
       },
     ),
+  getStorylets: (slug: string) =>
+    apiJson<StoryletsResponse>(`/api/projects/${encodeURIComponent(slug)}/storylets`),
   getPreviewUrls: (slug: string) =>
     apiJson<PreviewUrlResponse>(`/api/projects/${encodeURIComponent(slug)}/preview-url`),
 };

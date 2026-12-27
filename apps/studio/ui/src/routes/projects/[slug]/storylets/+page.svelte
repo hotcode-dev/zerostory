@@ -1,0 +1,2524 @@
+<script lang="ts">
+import { page } from "$app/state";
+import {
+  type StoryletsResponse,
+  type StudioStoryletItem,
+  connectStudioEvents,
+  studioApi,
+} from "$lib/api";
+import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
+import Icon from "$lib/components/Icon.svelte";
+import PredicateView from "$lib/components/PredicateView.svelte";
+import ProseText from "$lib/components/ProseText.svelte";
+import WorldMeridian from "$lib/components/WorldMeridian.svelte";
+import { workspace } from "$lib/stores/workspace.svelte";
+import type { Effect, HarnessDiagnostic, WorldManifest } from "@zerostory/schema";
+
+type SortMode = "chunk" | "priority_desc" | "visits_desc" | "visits_asc" | "id_asc";
+type DetailTab = "inspect" | "json";
+type EntityFilter = { kind: "flag" | "item" | "bgTag"; id: string };
+
+const slug = $derived(page.params.slug ?? "");
+
+let loading = $state(true);
+let refreshing = $state(false);
+let errorMsg = $state("");
+let data = $state<StoryletsResponse | null>(null);
+let sseConnected = $state(false);
+
+let previewOriginBase = $state("");
+let sceneAssets = $state<
+  Record<string, { path: string; width: number; height: number; pixelated: boolean }>
+>({});
+
+let activeLocale = $state("");
+let compareLocales = $state(false);
+let detailTab = $state<DetailTab>("inspect");
+
+let searchQuery = $state("");
+let selectedChunk = $state("all");
+let sortMode = $state<SortMode>("chunk");
+let onlyBeats = $state(false);
+let onlyGated = $state(false);
+let onlyRepeatable = $state(false);
+let onlyIssues = $state(false);
+let onlyMissingI18n = $state(false);
+let onlyUnvisited = $state(false);
+let entityFilter = $state<EntityFilter | null>(null);
+
+let selectedId = $state("");
+let mobileShowingDetail = $state(false);
+let navHistory = $state<string[]>([]);
+let copiedKey = $state("");
+let searchInputEl = $state<HTMLInputElement | null>(null);
+
+let loadedSlug = "";
+
+const defaultLocale = $derived(data?.defaultLocale ?? "en");
+const availableLocales = $derived(data?.locales ?? ["en"]);
+const hasMultipleLocales = $derived(availableLocales.length > 1);
+const compareLocale = $derived.by(() => {
+  if (!hasMultipleLocales) return "";
+  if (activeLocale && activeLocale !== defaultLocale) return activeLocale;
+  return availableLocales.find((l) => l !== defaultLocale) ?? "";
+});
+
+const statLabels = $derived.by(() => {
+  const map: Record<string, string> = {};
+  for (const st of data?.stats ?? []) map[st.id] = st.label;
+  return map;
+});
+
+const axisLabels = $derived.by(() => {
+  const map: Record<string, string> = {};
+  for (const ax of data?.axes ?? []) map[ax.id] = ax.label;
+  return map;
+});
+
+const itemLabels = $derived.by(() => {
+  const map: Record<string, string> = {};
+  for (const it of data?.items ?? []) map[it.id] = it.label;
+  return map;
+});
+
+const milestoneLabels = $derived.by(() => {
+  const map: Record<string, string> = {};
+  for (const m of data?.milestones ?? []) map[m.id] = m.label;
+  return map;
+});
+
+const chunkById = $derived.by(() => {
+  const map = new Map<string, StoryletsResponse["chunks"][number]>();
+  for (const ch of data?.chunks ?? []) map.set(ch.id, ch);
+  return map;
+});
+
+const storyletById = $derived.by(() => {
+  const map = new Map<string, StudioStoryletItem>();
+  for (const s of data?.storylets ?? []) map.set(s.id, s);
+  return map;
+});
+
+const chunkOrderIndex = $derived.by(() => {
+  const map = new Map<string, number>();
+  (data?.chunks ?? []).forEach((ch, idx) => map.set(ch.id, idx));
+  return map;
+});
+
+function localizedTitle(s: StudioStoryletItem, lang: string): string {
+  const t = s.translations[lang]?.title;
+  return t?.trim() ? t : s.title;
+}
+
+function localizedBody(s: StudioStoryletItem, lang: string): string {
+  const t = s.translations[lang]?.body;
+  return t !== undefined ? t : lang === defaultLocale ? s.body : "";
+}
+
+function storyletMatchesEntity(s: StudioStoryletItem, filter: EntityFilter): boolean {
+  if (filter.kind === "bgTag") return s.bgTag === filter.id;
+  if (filter.kind === "flag") {
+    return (
+      s.refs.flagsRead.includes(filter.id) ||
+      s.refs.flagsWritten.includes(filter.id) ||
+      s.refs.flagsCleared.includes(filter.id)
+    );
+  }
+  return (
+    s.refs.itemsRead.includes(filter.id) ||
+    s.refs.itemsAdded.includes(filter.id) ||
+    s.refs.itemsRemoved.includes(filter.id)
+  );
+}
+
+const totalBeats = $derived((data?.storylets ?? []).filter((s) => s.isBeatCheckpoint).length);
+const totalWithIssues = $derived(
+  (data?.storylets ?? []).filter(
+    (s) => s.diagnosticCounts.errors > 0 || s.diagnosticCounts.warnings > 0,
+  ).length,
+);
+const totalMissingI18n = $derived(
+  (data?.storylets ?? []).filter((s) => s.missingLocales.length > 0).length,
+);
+const totalUnvisited = $derived((data?.storylets ?? []).filter((s) => s.visits === 0).length);
+
+const hasActiveFilters = $derived(
+  Boolean(
+    searchQuery.trim() ||
+      selectedChunk !== "all" ||
+      onlyBeats ||
+      onlyGated ||
+      onlyRepeatable ||
+      onlyIssues ||
+      onlyMissingI18n ||
+      onlyUnvisited ||
+      entityFilter,
+  ),
+);
+
+const filteredStorylets = $derived.by(() => {
+  const all = data?.storylets ?? [];
+  const q = searchQuery.trim().toLowerCase();
+
+  const matches = all.filter((s) => {
+    if (selectedChunk !== "all" && s.chunkId !== selectedChunk) return false;
+    if (onlyBeats && !s.isBeatCheckpoint) return false;
+    if (onlyGated && !s.condition) return false;
+    if (onlyRepeatable && !s.repeatable) return false;
+    if (onlyIssues && s.diagnosticCounts.errors === 0 && s.diagnosticCounts.warnings === 0) {
+      return false;
+    }
+    if (onlyMissingI18n && s.missingLocales.length === 0) return false;
+    if (onlyUnvisited && s.visits !== 0) return false;
+    if (entityFilter && !storyletMatchesEntity(s, entityFilter)) return false;
+
+    if (!q) return true;
+    if (s.id.toLowerCase().includes(q)) return true;
+    if (s.title.toLowerCase().includes(q)) return true;
+    if (s.body.toLowerCase().includes(q)) return true;
+    if (s.bgTag.toLowerCase().includes(q)) return true;
+    if (s.chunkId.toLowerCase().includes(q)) return true;
+    for (const loc of Object.values(s.translations)) {
+      if (loc.title?.toLowerCase().includes(q) || loc.body?.toLowerCase().includes(q)) return true;
+    }
+    for (const act of s.actions) {
+      if (act.id.toLowerCase().includes(q) || act.label.toLowerCase().includes(q)) return true;
+      for (const aloc of Object.values(act.translations)) {
+        if (aloc.label?.toLowerCase().includes(q)) return true;
+      }
+    }
+    const refMatch = [
+      ...s.refs.flagsRead,
+      ...s.refs.flagsWritten,
+      ...s.refs.flagsCleared,
+      ...s.refs.itemsRead,
+      ...s.refs.itemsAdded,
+      ...s.refs.itemsRemoved,
+      ...s.refs.milestones,
+    ].some((r) => r.toLowerCase().includes(q));
+    return refMatch;
+  });
+
+  if (sortMode === "chunk") return matches;
+  return [...matches].sort((a, b) => {
+    if (sortMode === "priority_desc") {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return a.id.localeCompare(b.id);
+    }
+    if (sortMode === "visits_desc") {
+      return (b.visits ?? -1) - (a.visits ?? -1) || a.id.localeCompare(b.id);
+    }
+    if (sortMode === "visits_asc") {
+      return (
+        (a.visits ?? Number.MAX_SAFE_INTEGER) - (b.visits ?? Number.MAX_SAFE_INTEGER) ||
+        a.id.localeCompare(b.id)
+      );
+    }
+    return a.id.localeCompare(b.id);
+  });
+});
+
+const groupedStorylets = $derived.by(() => {
+  if (sortMode !== "chunk") {
+    return [{ chunkId: "__flat__", items: filteredStorylets }];
+  }
+  const map = new Map<string, StudioStoryletItem[]>();
+  for (const s of filteredStorylets) {
+    const arr = map.get(s.chunkId);
+    if (arr) arr.push(s);
+    else map.set(s.chunkId, [s]);
+  }
+  return [...map.entries()]
+    .sort((a, b) => (chunkOrderIndex.get(a[0]) ?? 999) - (chunkOrderIndex.get(b[0]) ?? 999))
+    .map(([chunkId, items]) => ({ chunkId, items }));
+});
+
+const selectedStorylet = $derived(selectedId ? (storyletById.get(selectedId) ?? null) : null);
+
+const selectedDiagnostics = $derived.by((): HarnessDiagnostic[] => {
+  if (!selectedStorylet || !data) return [];
+  return data.diagnostics.filter(
+    (d) =>
+      d.storyletId === selectedStorylet.id ||
+      d.file === selectedStorylet.file ||
+      d.entityId === selectedStorylet.id,
+  );
+});
+
+const globalLoadErrors = $derived.by((): HarnessDiagnostic[] => {
+  if (!data) return [];
+  return data.diagnostics.filter(
+    (d) =>
+      d.severity === "error" &&
+      (d.code === "WORLD_LOAD_ERROR" ||
+        d.code === "STORYLET_PARSE_ERROR" ||
+        d.code === "INVALID_STORYLET_SOURCE" ||
+        d.code === "STORYLET_ID_FILENAME_MISMATCH" ||
+        d.code === "UNDECLARED_CHUNK_FOLDER"),
+  );
+});
+
+const selectedSceneThumb = $derived.by(() => {
+  if (!selectedStorylet || !previewOriginBase) return null;
+  const asset = sceneAssets[selectedStorylet.bgTag];
+  if (!asset) return null;
+  return {
+    src: `${previewOriginBase}/${asset.path.replace(/^\/+/, "")}`,
+    width: asset.width,
+    height: asset.height,
+    pixelated: asset.pixelated,
+  };
+});
+
+interface NarrativeLinkRow {
+  kind: "flag" | "item";
+  id: string;
+  role: "read" | "write" | "both";
+  producers: string[];
+  consumers: string[];
+}
+
+const narrativeLinks = $derived.by((): NarrativeLinkRow[] => {
+  if (!selectedStorylet || !data) return [];
+  const rows: NarrativeLinkRow[] = [];
+  const pc = data.producerConsumerMap;
+
+  const allFlags = new Set([
+    ...selectedStorylet.refs.flagsRead,
+    ...selectedStorylet.refs.flagsWritten,
+    ...selectedStorylet.refs.flagsCleared,
+  ]);
+  for (const flag of [...allFlags].sort()) {
+    const reads = selectedStorylet.refs.flagsRead.includes(flag);
+    const writes =
+      selectedStorylet.refs.flagsWritten.includes(flag) ||
+      selectedStorylet.refs.flagsCleared.includes(flag);
+    const entry = pc.flags[flag];
+    rows.push({
+      kind: "flag",
+      id: flag,
+      role: reads && writes ? "both" : writes ? "write" : "read",
+      producers: (entry?.producers ?? []).filter((p) => p !== selectedStorylet.id),
+      consumers: (entry?.consumers ?? []).filter((c) => c !== selectedStorylet.id),
+    });
+  }
+
+  const allItems = new Set([
+    ...selectedStorylet.refs.itemsRead,
+    ...selectedStorylet.refs.itemsAdded,
+    ...selectedStorylet.refs.itemsRemoved,
+  ]);
+  for (const item of [...allItems].sort()) {
+    const reads = selectedStorylet.refs.itemsRead.includes(item);
+    const writes =
+      selectedStorylet.refs.itemsAdded.includes(item) ||
+      selectedStorylet.refs.itemsRemoved.includes(item);
+    const entry = pc.items[item];
+    rows.push({
+      kind: "item",
+      id: item,
+      role: reads && writes ? "both" : writes ? "write" : "read",
+      producers: (entry?.producers ?? []).filter((p) => p !== selectedStorylet.id),
+      consumers: (entry?.consumers ?? []).filter((c) => c !== selectedStorylet.id),
+    });
+  }
+
+  return rows;
+});
+
+function formatEffect(e: Effect): {
+  label: string;
+  tone: "neutral" | "pos" | "neg" | "accent";
+  clickable?: { kind: "flag" | "item"; id: string };
+} {
+  switch (e.op) {
+    case "stat_delta": {
+      const name = statLabels[e.stat] ?? e.stat;
+      const sign = e.delta > 0 ? "+" : "";
+      return { label: `${name} ${sign}${e.delta}`, tone: e.delta >= 0 ? "pos" : "neg" };
+    }
+    case "stat_set": {
+      const name = statLabels[e.stat] ?? e.stat;
+      return { label: `${name} = ${e.value}`, tone: "neutral" };
+    }
+    case "axis_delta": {
+      const name = axisLabels[e.axis] ?? e.axis;
+      const sign = e.delta > 0 ? "+" : "";
+      return { label: `${name} ${sign}${e.delta}`, tone: "neutral" };
+    }
+    case "set_flag":
+      return { label: `+flag ${e.flag}`, tone: "accent", clickable: { kind: "flag", id: e.flag } };
+    case "clear_flag":
+      return { label: `-flag ${e.flag}`, tone: "neg", clickable: { kind: "flag", id: e.flag } };
+    case "add_item": {
+      const name = itemLabels[e.item] ?? e.item;
+      return {
+        label: `+${e.qty ?? 1} ${name}`,
+        tone: "pos",
+        clickable: { kind: "item", id: e.item },
+      };
+    }
+    case "remove_item": {
+      const name = itemLabels[e.item] ?? e.item;
+      return {
+        label: `-${e.qty ?? 1} ${name}`,
+        tone: "neg",
+        clickable: { kind: "item", id: e.item },
+      };
+    }
+    case "add_milestone": {
+      const name = milestoneLabels[e.milestoneId] ?? e.milestoneId;
+      return { label: `Milestone: ${name}`, tone: "accent" };
+    }
+    case "advance_phase":
+      return { label: `Phase +${e.delta}`, tone: "neutral" };
+    case "age_delta":
+      return { label: `Age ${e.delta >= 0 ? "+" : ""}${e.delta}`, tone: "neutral" };
+    case "npc_delta":
+      return {
+        label: `NPC ${e.target} ${e.affinityDelta >= 0 ? "+" : ""}${e.affinityDelta}`,
+        tone: e.affinityDelta >= 0 ? "pos" : "neg",
+      };
+    case "npc_spawn":
+      return {
+        label: `Spawn ${e.templateId}${e.initialAffinity !== undefined ? ` (${e.initialAffinity})` : ""}`,
+        tone: "accent",
+      };
+    case "npc_status":
+      return { label: `NPC ${e.target} → ${e.status}`, tone: "neutral" };
+  }
+}
+
+function selectStorylet(id: string, recordHistory = false): void {
+  if (recordHistory && selectedId && selectedId !== id) {
+    navHistory = [...navHistory.slice(-19), selectedId];
+  }
+  selectedId = id;
+  mobileShowingDetail = true;
+}
+
+function goBackHistory(): void {
+  const prev = navHistory[navHistory.length - 1];
+  if (!prev) return;
+  navHistory = navHistory.slice(0, -1);
+  selectedId = prev;
+  mobileShowingDetail = true;
+}
+
+function applyEntityFilter(kind: "flag" | "item" | "bgTag", id: string): void {
+  if (entityFilter?.kind === kind && entityFilter.id === id) {
+    entityFilter = null;
+  } else {
+    entityFilter = { kind, id };
+    mobileShowingDetail = false;
+  }
+}
+
+function clearAllFilters(): void {
+  searchQuery = "";
+  selectedChunk = "all";
+  onlyBeats = false;
+  onlyGated = false;
+  onlyRepeatable = false;
+  onlyIssues = false;
+  onlyMissingI18n = false;
+  onlyUnvisited = false;
+  entityFilter = null;
+}
+
+async function copyText(key: string, value: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    copiedKey = key;
+    setTimeout(() => {
+      if (copiedKey === key) copiedKey = "";
+    }, 1500);
+  } catch {
+    // Ignore clipboard failure in restricted contexts
+  }
+}
+
+function handleListKeydown(e: KeyboardEvent): void {
+  if (filteredStorylets.length === 0) return;
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  const idx = filteredStorylets.findIndex((s) => s.id === selectedId);
+  const nextIdx =
+    e.key === "ArrowDown"
+      ? Math.min(filteredStorylets.length - 1, idx + 1)
+      : Math.max(0, idx <= 0 ? 0 : idx - 1);
+  const next = filteredStorylets[nextIdx];
+  if (next) {
+    selectedId = next.id;
+  }
+}
+
+function handleGlobalKeydown(e: KeyboardEvent): void {
+  if (
+    e.key === "/" &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !(e.target instanceof HTMLInputElement) &&
+    !(e.target instanceof HTMLTextAreaElement) &&
+    !(e.target instanceof HTMLSelectElement)
+  ) {
+    e.preventDefault();
+    searchInputEl?.focus();
+  }
+}
+
+async function loadSceneManifest(): Promise<void> {
+  if (!slug) return;
+  try {
+    const urls = await studioApi.getPreviewUrls(slug);
+    const manifestRes = await fetch(urls.manifestUrl);
+    if (!manifestRes.ok) {
+      sceneAssets = {};
+      previewOriginBase = "";
+      return;
+    }
+    const manifest = (await manifestRes.json()) as WorldManifest;
+    const base = urls.manifestUrl.replace(/\/manifest\.json$/, "");
+    const nextAssets: Record<
+      string,
+      { path: string; width: number; height: number; pixelated: boolean }
+    > = {};
+    for (const [tag, asset] of Object.entries(manifest.assets)) {
+      if (asset.kind === "image") {
+        nextAssets[tag] = {
+          path: asset.path,
+          width: asset.width,
+          height: asset.height,
+          pixelated: Boolean(asset.pixelated),
+        };
+      }
+    }
+    previewOriginBase = base;
+    sceneAssets = nextAssets;
+  } catch {
+    sceneAssets = {};
+    previewOriginBase = "";
+  }
+}
+
+async function loadStorylets(silent = false): Promise<void> {
+  if (!slug) return;
+  if (silent) refreshing = true;
+  else loading = true;
+  errorMsg = "";
+  try {
+    const res = await studioApi.getStorylets(slug);
+    data = res;
+    if (!activeLocale || !res.locales.includes(activeLocale)) {
+      activeLocale = res.defaultLocale;
+    }
+    const queryId = page.url.searchParams.get("id");
+    if (!selectedId || !res.storylets.some((s) => s.id === selectedId)) {
+      if (queryId && res.storylets.some((s) => s.id === queryId)) {
+        selectedId = queryId;
+      } else {
+        selectedId = res.storylets[0]?.id ?? "";
+      }
+    }
+    void loadSceneManifest();
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : String(err);
+  } finally {
+    loading = false;
+    refreshing = false;
+  }
+}
+
+$effect(() => {
+  if (!slug) return;
+  if (loadedSlug !== slug) {
+    loadedSlug = slug;
+    selectedId = "";
+    navHistory = [];
+    clearAllFilters();
+    activeLocale = "";
+    compareLocales = false;
+    mobileShowingDetail = false;
+    void loadStorylets(false);
+  }
+});
+
+$effect(() => {
+  if (!slug) return;
+  return connectStudioEvents(
+    slug,
+    (ev) => {
+      if (
+        ev.type === "source_changed" ||
+        ev.type === "simulation_completed" ||
+        ev.type === "build_completed"
+      ) {
+        void loadStorylets(true);
+        void workspace.refreshProjects();
+      }
+    },
+    (connected) => {
+      sseConnected = connected;
+    },
+  );
+});
+
+const visitShareText = $derived.by(() => {
+  if (!selectedStorylet || selectedStorylet.visits === null || !data?.reportSummary) return "";
+  const totalRuns = Math.max(1, data.reportSummary.totalRuns);
+  if (selectedStorylet.visits > totalRuns) {
+    const avgPerRun = selectedStorylet.visits / totalRuns;
+    return `${avgPerRun.toFixed(1)}× / run`;
+  }
+  const pct = (selectedStorylet.visits / totalRuns) * 100;
+  return `${pct < 1 && pct > 0 ? pct.toFixed(1) : Math.round(pct)}% of runs`;
+});
+
+const inspectCliCmd = $derived(
+  selectedStorylet && data ? `zerostory inspect "${data.worldDir}" ${selectedStorylet.id}` : "",
+);
+</script>
+
+<svelte:window onkeydown={handleGlobalKeydown} />
+
+<WorldMeridian
+  {slug}
+  activeStage="storylets"
+  subtitle="Browse narrative storylets, eligibility rules, choices, translations, and flag links"
+>
+  {#snippet actions()}
+    {#if hasMultipleLocales}
+      <div class="segmented" role="group" aria-label="Active locale">
+        {#each availableLocales as loc}
+          <button
+            type="button"
+            class:active={activeLocale === loc}
+            onclick={() => (activeLocale = loc)}
+          >
+            {loc.toUpperCase()}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    <span class="sse-pill" class:connected={sseConnected} title={sseConnected ? "Live file sync active" : "Reconnecting file watcher"}>
+      <span class="sse-dot"></span>
+      <span>{sseConnected ? "Live" : "Sync"}</span>
+    </span>
+    <button
+      type="button"
+      class="btn"
+      disabled={loading || refreshing}
+      onclick={() => loadStorylets(true)}
+    >
+      <Icon name="refresh" size={14} />
+      <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
+    </button>
+  {/snippet}
+</WorldMeridian>
+
+<div class="storylets-page">
+  {#if errorMsg}
+    <div class="top-alert">
+      <div class="banner banner-danger" role="alert">
+        <span>{errorMsg}</span>
+        <button type="button" class="btn btn-sm" onclick={() => loadStorylets(false)}>Retry</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if globalLoadErrors.length > 0}
+    <div class="top-alert">
+      <DiagnosticsPanel
+        diagnostics={globalLoadErrors}
+        title="Source File Load Errors"
+        subtitle="Broken storylets are omitted from the index until valid JSON is saved on disk"
+      />
+    </div>
+  {/if}
+
+  {#if loading && !data}
+    <div class="workbench loading-grid" aria-busy="true" aria-label="Loading storylets">
+      <aside class="index-pane">
+        <div class="index-controls">
+          <div class="skeleton" style="height: 34px; width: 100%;"></div>
+          <div class="skeleton" style="height: 28px; width: 72%;"></div>
+        </div>
+        <div class="skeleton-rows">
+          {#each [1, 2, 3, 4, 5, 6] as _}
+            <div class="skeleton" style="height: 54px; width: 100%;"></div>
+          {/each}
+        </div>
+      </aside>
+      <section class="detail-pane">
+        <div class="detail-inner">
+          <div class="skeleton" style="height: 28px; width: 46%;"></div>
+          <div class="skeleton" style="height: 16px; width: 32%; margin-top: 8px;"></div>
+          <div class="skeleton" style="height: 76px; width: 100%; margin-top: 20px;"></div>
+          <div class="skeleton" style="height: 120px; width: 100%; margin-top: 16px;"></div>
+        </div>
+      </section>
+    </div>
+  {:else if data && data.storylets.length === 0}
+    <div class="empty-wrap">
+      <section class="panel empty-panel">
+        <Icon name="book" size={30} />
+        <h2>No storylets found in this world</h2>
+        <p>
+          Add JSON files under <code class="mono">storylets/&lt;chunkId&gt;/&lt;id&gt;.json</code> or <code class="mono">storylets/global/</code> and Studio will pick them up automatically.
+        </p>
+        <div class="empty-actions">
+          <a class="btn btn-primary" href="/projects/{slug}/recipe">Open World Config</a>
+          <button type="button" class="btn" onclick={() => loadStorylets(true)}>
+            <Icon name="refresh" size={14} />
+            <span>Rescan</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  {:else if data}
+    <div class="workbench" class:mobile-detail={mobileShowingDetail}>
+      <!-- LEFT PANE: STORYLET INDEX -->
+      <aside class="index-pane" aria-label="Storylet index">
+        <div class="index-controls">
+          <div class="search-box">
+            <span class="search-icon"><Icon name="search" size={14} /></span>
+            <input
+              bind:this={searchInputEl}
+              type="search"
+              class="input search-input"
+              placeholder="Search id, title, prose, flag, bgTag..."
+              aria-label="Search storylets"
+              bind:value={searchQuery}
+            />
+            {#if searchQuery}
+              <button
+                type="button"
+                class="search-clear"
+                aria-label="Clear search"
+                onclick={() => (searchQuery = "")}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            {:else}
+              <kbd class="search-kbd mono" aria-hidden="true">/</kbd>
+            {/if}
+          </div>
+
+          <div class="select-row">
+            <select
+              class="select compact-select"
+              aria-label="Filter by chunk"
+              bind:value={selectedChunk}
+            >
+              <option value="all">All chunks ({data.storylets.length})</option>
+              {#each data.chunks as ch}
+                <option value={ch.id}>{ch.id} ({ch.storyletCount})</option>
+              {/each}
+            </select>
+
+            <select
+              class="select compact-select sort-select"
+              aria-label="Sort storylets"
+              bind:value={sortMode}
+            >
+              <option value="chunk">Chunk order</option>
+              <option value="priority_desc">Priority ↓</option>
+              {#if data.reportSummary}
+                <option value="visits_desc">Visits ↓</option>
+                <option value="visits_asc">Visits ↑</option>
+              {/if}
+              <option value="id_asc">ID A–Z</option>
+            </select>
+          </div>
+
+          <div class="filter-chips" role="group" aria-label="Quick filters">
+            <button
+              type="button"
+              class="chip"
+              class:active={onlyBeats}
+              aria-pressed={onlyBeats}
+              onclick={() => (onlyBeats = !onlyBeats)}
+            >
+              Beats <span class="tabular">{totalBeats}</span>
+            </button>
+            <button
+              type="button"
+              class="chip"
+              class:active={onlyGated}
+              aria-pressed={onlyGated}
+              onclick={() => (onlyGated = !onlyGated)}
+            >
+              Gated
+            </button>
+            <button
+              type="button"
+              class="chip"
+              class:active={onlyRepeatable}
+              aria-pressed={onlyRepeatable}
+              onclick={() => (onlyRepeatable = !onlyRepeatable)}
+            >
+              Repeatable
+            </button>
+            {#if data.reportSummary && totalUnvisited > 0}
+              <button
+                type="button"
+                class="chip"
+                class:active={onlyUnvisited}
+                aria-pressed={onlyUnvisited}
+                onclick={() => (onlyUnvisited = !onlyUnvisited)}
+              >
+                0 visits <span class="tabular">{totalUnvisited}</span>
+              </button>
+            {/if}
+            {#if hasMultipleLocales && totalMissingI18n > 0}
+              <button
+                type="button"
+                class="chip chip-warn"
+                class:active={onlyMissingI18n}
+                aria-pressed={onlyMissingI18n}
+                onclick={() => (onlyMissingI18n = !onlyMissingI18n)}
+              >
+                Missing i18n <span class="tabular">{totalMissingI18n}</span>
+              </button>
+            {/if}
+            {#if totalWithIssues > 0}
+              <button
+                type="button"
+                class="chip chip-danger"
+                class:active={onlyIssues}
+                aria-pressed={onlyIssues}
+                onclick={() => (onlyIssues = !onlyIssues)}
+              >
+                Issues <span class="tabular">{totalWithIssues}</span>
+              </button>
+            {/if}
+          </div>
+
+          {#if entityFilter}
+            <div class="active-entity-filter">
+              <span class="mono">{entityFilter.kind}: {entityFilter.id}</span>
+              <button
+                type="button"
+                class="entity-clear"
+                aria-label="Clear entity filter"
+                onclick={() => (entityFilter = null)}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </div>
+          {/if}
+
+          <div class="index-meta">
+            <span class="tabular">
+              Showing {filteredStorylets.length} of {data.storylets.length}
+            </span>
+            {#if hasActiveFilters}
+              <button type="button" class="link-reset" onclick={clearAllFilters}>
+                Clear filters
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="index-list"
+          role="listbox"
+          aria-label="Storylets"
+          tabindex="0"
+          onkeydown={handleListKeydown}
+        >
+          {#if filteredStorylets.length === 0}
+            <div class="index-empty">
+              <p>No storylets match the current filters.</p>
+              <button type="button" class="btn btn-sm" onclick={clearAllFilters}>
+                Reset filters
+              </button>
+            </div>
+          {:else}
+            {#each groupedStorylets as group}
+              {#if group.chunkId !== "__flat__"}
+                <div class="chunk-divider">
+                  <span class="chunk-divider-id mono">{group.chunkId}</span>
+                  <span class="chunk-divider-count tabular">{group.items.length}</span>
+                </div>
+              {/if}
+              {#each group.items as item}
+                {@const isSelected = item.id === selectedId}
+                {@const displayTitle = localizedTitle(item, activeLocale || defaultLocale)}
+                {@const missingActiveLocale =
+                  activeLocale &&
+                  activeLocale !== defaultLocale &&
+                  item.missingLocales.includes(activeLocale)}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  class="storylet-row"
+                  class:selected={isSelected}
+                  onclick={() => selectStorylet(item.id)}
+                >
+                  <div class="row-top">
+                    <span class="row-title" title={displayTitle}>{displayTitle}</span>
+                    <span class="row-indicators">
+                      {#if item.isBeatCheckpoint}
+                        <span class="mini-tag mini-beat" title="Beat checkpoint">BEAT</span>
+                      {/if}
+                      {#if item.diagnosticCounts.errors > 0}
+                        <span
+                          class="status-dot dot-danger"
+                          title="{item.diagnosticCounts.errors} validation error(s)"
+                        ></span>
+                      {:else if item.diagnosticCounts.warnings > 0}
+                        <span
+                          class="status-dot dot-warn"
+                          title="{item.diagnosticCounts.warnings} validation warning(s)"
+                        ></span>
+                      {/if}
+                      {#if item.visits !== null}
+                        <span
+                          class="row-visits mono tabular"
+                          class:unvisited={item.visits === 0}
+                          title="{item.visits} simulation visits"
+                        >
+                          {item.visits}
+                        </span>
+                      {/if}
+                    </span>
+                  </div>
+                  <div class="row-sub">
+                    <span class="mono row-id">{item.id}</span>
+                    <span class="row-sep" aria-hidden="true">·</span>
+                    <span class="tabular">{item.actions.length} choice{item.actions.length === 1 ? "" : "s"}</span>
+                    {#if item.priority !== 0}
+                      <span class="row-sep" aria-hidden="true">·</span>
+                      <span class="mono tabular">P{item.priority}</span>
+                    {/if}
+                    {#if item.condition}
+                      <span class="row-sep" aria-hidden="true">·</span>
+                      <span>gated</span>
+                    {/if}
+                    {#if missingActiveLocale}
+                      <span class="row-sep" aria-hidden="true">·</span>
+                      <span class="row-missing">missing {activeLocale}</span>
+                    {/if}
+                  </div>
+                </button>
+              {/each}
+            {/each}
+          {/if}
+        </div>
+      </aside>
+
+      <!-- RIGHT PANE: STORYLET INSPECTOR -->
+      <section class="detail-pane" aria-label="Storylet inspector">
+        {#if !selectedStorylet}
+          <div class="detail-empty">
+            <Icon name="book" size={26} />
+            <p>Select a storylet from the index to inspect its prose, rules, and choices.</p>
+          </div>
+        {:else}
+          {@const currentLocale = activeLocale || defaultLocale}
+          {@const chunkInfo = chunkById.get(selectedStorylet.chunkId)}
+          <div class="detail-inner">
+            <div class="mobile-back-row">
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost"
+                onclick={() => (mobileShowingDetail = false)}
+              >
+                <Icon name="arrow-left" size={14} />
+                <span>All storylets</span>
+              </button>
+            </div>
+
+            <!-- DETAIL HEADER -->
+            <header class="detail-header">
+              <div class="detail-title-col">
+                {#if navHistory.length > 0}
+                  <button type="button" class="history-back" onclick={goBackHistory}>
+                    <Icon name="arrow-left" size={12} />
+                    <span>Back to <code class="mono">{navHistory[navHistory.length - 1]}</code></span>
+                  </button>
+                {/if}
+                <div class="title-line">
+                  <h2>{localizedTitle(selectedStorylet, currentLocale)}</h2>
+                  {#if selectedStorylet.isBeatCheckpoint}
+                    <span class="badge badge-accent">Beat Checkpoint</span>
+                  {/if}
+                </div>
+                <div class="file-line">
+                  <span class="mono">{selectedStorylet.id}</span>
+                  <span class="sep" aria-hidden="true">·</span>
+                  <span class="mono file-path">{selectedStorylet.file}</span>
+                  <button
+                    type="button"
+                    class="inline-copy"
+                    onclick={() => copyText("path", selectedStorylet.file)}
+                  >
+                    <Icon name={copiedKey === "path" ? "check" : "copy"} size={12} />
+                    <span>{copiedKey === "path" ? "Copied" : "Copy path"}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="detail-header-actions">
+                {#if hasMultipleLocales && detailTab === "inspect"}
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    class:btn-active-toggle={compareLocales}
+                    aria-pressed={compareLocales}
+                    onclick={() => (compareLocales = !compareLocales)}
+                  >
+                    <span>Compare {defaultLocale.toUpperCase()} / {compareLocale.toUpperCase()}</span>
+                  </button>
+                {/if}
+                <div class="segmented" role="tablist" aria-label="Inspector mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === "inspect"}
+                    class:active={detailTab === "inspect"}
+                    onclick={() => (detailTab = "inspect")}
+                  >
+                    <Icon name="sliders" size={13} />
+                    <span>Inspect</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === "json"}
+                    class:active={detailTab === "json"}
+                    onclick={() => (detailTab = "json")}
+                  >
+                    <Icon name="code" size={13} />
+                    <span>Raw JSON</span>
+                  </button>
+                </div>
+              </div>
+            </header>
+
+            {#if selectedDiagnostics.length > 0}
+              <DiagnosticsPanel
+                diagnostics={selectedDiagnostics}
+                title="Storylet Diagnostics"
+                subtitle={selectedStorylet.file}
+              />
+            {/if}
+
+            {#if detailTab === "json"}
+              <section class="panel json-panel">
+                <div class="panel-header">
+                  <div class="json-header-left">
+                    <h2>Source File</h2>
+                    <span class="mono json-file-label">{selectedStorylet.file}</span>
+                  </div>
+                  <div class="json-header-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onclick={() => copyText("cli", inspectCliCmd)}
+                    >
+                      <Icon name={copiedKey === "cli" ? "check" : "copy"} size={13} />
+                      <span>{copiedKey === "cli" ? "Copied CLI" : "Copy inspect CLI"}</span>
+                    </button>
+                    {#if selectedStorylet.rawJson}
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        onclick={() => copyText("json", selectedStorylet.rawJson ?? "")}
+                      >
+                        <Icon name={copiedKey === "json" ? "check" : "copy"} size={13} />
+                        <span>{copiedKey === "json" ? "Copied JSON" : "Copy JSON"}</span>
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+                <pre class="code-viewer mono"><code>{selectedStorylet.rawJson ?? "Source file unavailable."}</code></pre>
+              </section>
+            {:else}
+              <!-- METADATA SPECS STRIP -->
+              <dl class="specs-strip" aria-label="Storylet scheduling metadata">
+                <div class="spec-cell">
+                  <dt>Chunk</dt>
+                  <dd class="mono">{selectedStorylet.chunkId}</dd>
+                </div>
+                <div class="spec-cell">
+                  <dt>Priority</dt>
+                  <dd class="mono tabular">{selectedStorylet.priority}</dd>
+                </div>
+                <div class="spec-cell">
+                  <dt>Weight</dt>
+                  <dd class="mono tabular">{selectedStorylet.weight}</dd>
+                </div>
+                <div class="spec-cell">
+                  <dt>Cooldown</dt>
+                  <dd class="tabular">
+                    {selectedStorylet.cooldownTurns} turn{selectedStorylet.cooldownTurns === 1 ? "" : "s"}
+                  </dd>
+                </div>
+                <div class="spec-cell">
+                  <dt>Repeatable</dt>
+                  <dd>{selectedStorylet.repeatable ? "Yes" : "No"}</dd>
+                </div>
+                <div class="spec-cell">
+                  <dt>Sim Visits</dt>
+                  <dd class="tabular">
+                    {#if selectedStorylet.visits !== null && data.reportSummary}
+                      <span
+                        class="visits-value"
+                        class:visits-zero={selectedStorylet.visits === 0}
+                      >
+                        {selectedStorylet.visits.toLocaleString()}
+                      </span>
+                      <span class="visits-share">{visitShareText}</span>
+                    {:else}
+                      <a class="spec-link" href="/projects/{slug}/coverage">Run simulate</a>
+                    {/if}
+                  </dd>
+                </div>
+              </dl>
+
+              <!-- SCENE & AUDIO CONTEXT -->
+              <section class="detail-section">
+                <h3 class="section-heading">Scene & Media</h3>
+                <div class="media-strip">
+                  {#if selectedSceneThumb}
+                    <div class="scene-thumb-wrap">
+                      <img
+                        src={selectedSceneThumb.src}
+                        alt="Scene background {selectedStorylet.bgTag}"
+                        class="scene-thumb"
+                        class:pixelated={selectedSceneThumb.pixelated}
+                      />
+                    </div>
+                  {/if}
+                  <div class="media-tags">
+                    <button
+                      type="button"
+                      class="tag-chip tag-clickable"
+                      class:tag-active={entityFilter?.kind === "bgTag" && entityFilter.id === selectedStorylet.bgTag}
+                      title="Filter storylets sharing bgTag {selectedStorylet.bgTag}"
+                      onclick={() => applyEntityFilter("bgTag", selectedStorylet.bgTag)}
+                    >
+                      <Icon name="image" size={13} />
+                      <span class="tag-k">bgTag</span>
+                      <span class="mono">{selectedStorylet.bgTag}</span>
+                    </button>
+
+                    {#if selectedStorylet.audioTag}
+                      <span class="tag-chip">
+                        <Icon name="volume" size={13} />
+                        <span class="tag-k">audio</span>
+                        <span class="mono">{selectedStorylet.audioTag}</span>
+                      </span>
+                    {/if}
+
+                    {#if selectedStorylet.sfxTag}
+                      <span class="tag-chip">
+                        <Icon name="bolt" size={13} />
+                        <span class="tag-k">sfx</span>
+                        <span class="mono">{selectedStorylet.sfxTag}</span>
+                      </span>
+                    {/if}
+
+                    {#if selectedStorylet.targetNpc}
+                      <span class="tag-chip">
+                        <Icon name="user" size={13} />
+                        <span class="tag-k">targetNpc</span>
+                        <span class="mono">
+                          {[
+                            selectedStorylet.targetNpc.category,
+                            selectedStorylet.targetNpc.templateId,
+                            selectedStorylet.targetNpc.status,
+                            selectedStorylet.targetNpc.minAffinity !== undefined
+                              ? `affinity≥${selectedStorylet.targetNpc.minAffinity}`
+                              : undefined,
+                            selectedStorylet.targetNpc.maxAffinity !== undefined
+                              ? `affinity≤${selectedStorylet.targetNpc.maxAffinity}`
+                              : undefined,
+                            selectedStorylet.targetNpc.pick,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "any"}
+                        </span>
+                      </span>
+                    {/if}
+                  </div>
+                </div>
+              </section>
+
+              <!-- NARRATIVE PROSE -->
+              <section class="detail-section">
+                <div class="section-head-row">
+                  <h3 class="section-heading">Narrative Prose</h3>
+                  {#if !compareLocales && hasMultipleLocales}
+                    <span class="badge mono">{currentLocale.toUpperCase()}</span>
+                  {/if}
+                </div>
+
+                {#if compareLocales && compareLocale}
+                  <div class="compare-grid">
+                    <div class="compare-col">
+                      <div class="compare-lang mono">{defaultLocale.toUpperCase()} (default)</div>
+                      <div class="compare-title">{selectedStorylet.title}</div>
+                      <p class="prose-body">
+                        <ProseText text={selectedStorylet.body} />
+                      </p>
+                    </div>
+                    <div class="compare-col">
+                      <div class="compare-lang mono">
+                        {compareLocale.toUpperCase()}
+                        {#if selectedStorylet.missingLocales.includes(compareLocale)}
+                          <span class="badge badge-warning">incomplete</span>
+                        {/if}
+                      </div>
+                      <div class="compare-title">
+                        <ProseText
+                          text={selectedStorylet.translations[compareLocale]?.title}
+                          missingLabel="Missing {compareLocale} title"
+                        />
+                      </div>
+                      <p class="prose-body">
+                        <ProseText
+                          text={selectedStorylet.translations[compareLocale]?.body}
+                          missingLabel="Missing {compareLocale} body"
+                        />
+                      </p>
+                    </div>
+                  </div>
+                {:else}
+                  <div class="prose-sheet">
+                    <p class="prose-body">
+                      <ProseText
+                        text={localizedBody(selectedStorylet, currentLocale)}
+                        missingLabel="Missing {currentLocale} translation for body"
+                      />
+                    </p>
+                  </div>
+                {/if}
+              </section>
+
+              <!-- ELIGIBILITY CONDITION -->
+              <section class="detail-section">
+                <h3 class="section-heading">Eligibility Condition</h3>
+                <div class="condition-sheet">
+                  {#if selectedStorylet.condition}
+                    <PredicateView
+                      predicate={selectedStorylet.condition}
+                      {statLabels}
+                      {axisLabels}
+                      {itemLabels}
+                      onSelectEntity={(kind, id) => applyEntityFilter(kind, id)}
+                    />
+                  {:else}
+                    <p class="quiet-note">No storylet-level predicate — eligible whenever its chunk is active.</p>
+                  {/if}
+
+                  {#if chunkInfo?.loadTrigger}
+                    <div class="chunk-trigger-row">
+                      <span class="chunk-trigger-label">Chunk trigger (<code class="mono">{selectedStorylet.chunkId}</code>)</span>
+                      <PredicateView
+                        predicate={chunkInfo.loadTrigger}
+                        {statLabels}
+                        {axisLabels}
+                        {itemLabels}
+                        onSelectEntity={(kind, id) => applyEntityFilter(kind, id)}
+                      />
+                    </div>
+                  {/if}
+                </div>
+              </section>
+
+              <!-- CHOICES / ACTIONS -->
+              <section class="detail-section">
+                <div class="section-head-row">
+                  <h3 class="section-heading">Choices</h3>
+                  <span class="badge tabular">{selectedStorylet.actions.length}</span>
+                </div>
+
+                <div class="actions-list">
+                  {#each selectedStorylet.actions as action, idx}
+                    {@const actLabel =
+                      action.translations[currentLocale]?.label ??
+                      (currentLocale === defaultLocale ? action.label : "")}
+                    {@const actOutcome =
+                      action.translations[currentLocale]?.outcomeText ??
+                      (currentLocale === defaultLocale ? action.outcomeText : "")}
+                    <article class="action-item">
+                      <div class="action-head">
+                        <div class="action-title-group">
+                          <span class="action-index mono tabular">{idx + 1}</span>
+                          <div class="action-label-wrap">
+                            <div class="action-label">
+                              <ProseText
+                                text={actLabel}
+                                missingLabel="Missing {currentLocale} label"
+                              />
+                            </div>
+                            <span class="action-id mono">{action.id}</span>
+                          </div>
+                        </div>
+                        <div class="action-meta">
+                          <span class="badge tabular">
+                            {action.timeCost === 0
+                              ? "0 ticks (free)"
+                              : `${action.timeCost} tick${action.timeCost === 1 ? "" : "s"}`}
+                          </span>
+                          {#if action.sfxTag}
+                            <span class="badge mono">{action.sfxTag}</span>
+                          {/if}
+                        </div>
+                      </div>
+
+                      {#if action.condition}
+                        <div class="action-condition">
+                          <span class="sub-label">Requires</span>
+                          <PredicateView
+                            predicate={action.condition}
+                            {statLabels}
+                            {axisLabels}
+                            {itemLabels}
+                            onSelectEntity={(kind, id) => applyEntityFilter(kind, id)}
+                          />
+                        </div>
+                      {/if}
+
+                      {#if compareLocales && compareLocale}
+                        <div class="action-compare-grid">
+                          <div>
+                            <div class="compare-lang mono">{defaultLocale.toUpperCase()}</div>
+                            <div class="action-compare-label">{action.label}</div>
+                            <p class="action-outcome">
+                              <ProseText text={action.outcomeText} />
+                            </p>
+                          </div>
+                          <div>
+                            <div class="compare-lang mono">{compareLocale.toUpperCase()}</div>
+                            <div class="action-compare-label">
+                              <ProseText
+                                text={action.translations[compareLocale]?.label}
+                                missingLabel="Missing {compareLocale} label"
+                              />
+                            </div>
+                            <p class="action-outcome">
+                              <ProseText
+                                text={action.translations[compareLocale]?.outcomeText}
+                                missingLabel="Missing {compareLocale} outcome"
+                              />
+                            </p>
+                          </div>
+                        </div>
+                      {:else}
+                        <p class="action-outcome">
+                          <ProseText
+                            text={actOutcome}
+                            missingLabel="Missing {currentLocale} outcome"
+                          />
+                        </p>
+                      {/if}
+
+                      {#if action.effects.length > 0}
+                        <div class="effects-row" aria-label="Choice effects">
+                          {#each action.effects as eff}
+                            {@const fmt = formatEffect(eff)}
+                            {#if fmt.clickable}
+                              <button
+                                type="button"
+                                class="effect-pill effect-clickable tone-{fmt.tone}"
+                                onclick={() =>
+                                  fmt.clickable &&
+                                  applyEntityFilter(fmt.clickable.kind, fmt.clickable.id)}
+                              >
+                                {fmt.label}
+                              </button>
+                            {:else}
+                              <span class="effect-pill tone-{fmt.tone} tabular">{fmt.label}</span>
+                            {/if}
+                          {/each}
+                        </div>
+                      {:else}
+                        <div class="quiet-note">No state effects</div>
+                      {/if}
+                    </article>
+                  {/each}
+                </div>
+              </section>
+
+              <!-- 1-HOP NARRATIVE LINKS -->
+              {#if narrativeLinks.length > 0}
+                <section class="detail-section">
+                  <div class="section-head-row">
+                    <h3 class="section-heading">Flag & Item Cross-References</h3>
+                    <span class="badge tabular">{narrativeLinks.length}</span>
+                  </div>
+
+                  <div class="links-table">
+                    {#each narrativeLinks as link}
+                      <div class="link-row">
+                        <div class="link-entity">
+                          <button
+                            type="button"
+                            class="entity-pill mono"
+                            title="Filter index by {link.kind} {link.id}"
+                            onclick={() => applyEntityFilter(link.kind, link.id)}
+                          >
+                            <Icon name={link.kind === "flag" ? "flag" : "sparkles"} size={12} />
+                            <span>{link.id}</span>
+                          </button>
+                          <span class="role-tag">
+                            {link.role === "both"
+                              ? "reads & writes"
+                              : link.role === "write"
+                                ? "writes"
+                                : "reads"}
+                          </span>
+                        </div>
+
+                        <div class="link-peers">
+                          {#if link.producers.length > 0}
+                            <div class="peer-group">
+                              <span class="peer-dir">Produced by</span>
+                              <div class="peer-chips">
+                                {#each link.producers as peerId}
+                                  {@const targetStorylet = storyletById.get(peerId)}
+                                  {#if targetStorylet}
+                                    <button
+                                      type="button"
+                                      class="peer-jump"
+                                      onclick={() => selectStorylet(peerId, true)}
+                                    >
+                                      <span class="peer-jump-title">
+                                        {localizedTitle(targetStorylet, currentLocale)}
+                                      </span>
+                                      <span class="mono peer-jump-id">{peerId}</span>
+                                    </button>
+                                  {:else}
+                                    <span class="peer-static mono">{peerId}</span>
+                                  {/if}
+                                {/each}
+                              </div>
+                            </div>
+                          {/if}
+
+                          {#if link.consumers.length > 0}
+                            <div class="peer-group">
+                              <span class="peer-dir">Consumed by</span>
+                              <div class="peer-chips">
+                                {#each link.consumers as peerId}
+                                  {@const targetStorylet = storyletById.get(peerId)}
+                                  {#if targetStorylet}
+                                    <button
+                                      type="button"
+                                      class="peer-jump"
+                                      onclick={() => selectStorylet(peerId, true)}
+                                    >
+                                      <span class="peer-jump-title">
+                                        {localizedTitle(targetStorylet, currentLocale)}
+                                      </span>
+                                      <span class="mono peer-jump-id">{peerId}</span>
+                                    </button>
+                                  {:else}
+                                    <span class="peer-static mono">{peerId}</span>
+                                  {/if}
+                                {/each}
+                              </div>
+                            </div>
+                          {/if}
+
+                          {#if link.producers.length === 0 && link.consumers.length === 0}
+                            <span class="quiet-note">No other storylets or endings reference this {link.kind}.</span>
+                          {/if}
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                </section>
+              {/if}
+            {/if}
+          </div>
+        {/if}
+      </section>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .sse-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .sse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--warning);
+  }
+  .sse-pill.connected {
+    color: var(--success);
+    background: var(--success-soft);
+    border-color: var(--success-border);
+  }
+  .sse-pill.connected .sse-dot {
+    background: var(--success);
+  }
+
+  .storylets-page {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .top-alert {
+    padding: 12px 24px 0;
+  }
+  .empty-wrap {
+    padding: 36px 24px;
+  }
+  .empty-panel {
+    max-width: 540px;
+    margin: 0 auto;
+    padding: 36px 28px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .empty-panel p {
+    margin: 0;
+    color: var(--ink-secondary);
+    max-width: 48ch;
+  }
+  .empty-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  /* Split Workbench */
+  .workbench {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 360px minmax(0, 1fr);
+    min-height: calc(100vh - 134px);
+  }
+
+  /* Left Index Pane */
+  .index-pane {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border-right: 1px solid var(--border-subtle);
+    position: sticky;
+    top: 132px;
+    height: calc(100vh - 132px);
+    min-height: 420px;
+    overflow: hidden;
+  }
+  .index-controls {
+    padding: 14px 14px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    background: var(--bg-surface);
+  }
+  .search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .search-icon {
+    position: absolute;
+    left: 10px;
+    color: var(--ink-muted);
+    display: inline-flex;
+    pointer-events: none;
+  }
+  .search-input {
+    padding-left: 31px;
+    padding-right: 30px;
+    font-size: 13px;
+  }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .search-clear:hover {
+    background: var(--bg-recessed);
+    color: var(--ink-primary);
+  }
+  .search-kbd {
+    position: absolute;
+    right: 8px;
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-recessed);
+    color: var(--ink-muted);
+    pointer-events: none;
+  }
+  .select-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 7px;
+  }
+  .compact-select {
+    padding: 5px 8px;
+    font-size: 12.5px;
+  }
+  .filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 99px;
+    border: 1px solid var(--border-default);
+    background: var(--bg-ground);
+    color: var(--ink-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast)
+      var(--ease-out), color var(--dur-fast) var(--ease-out);
+  }
+  .chip:hover {
+    border-color: var(--border-strong);
+    color: var(--ink-primary);
+  }
+  .chip.active {
+    background: var(--rail-bg);
+    border-color: var(--rail-bg);
+    color: var(--bg-surface);
+  }
+  .chip-warn.active {
+    background: var(--warning);
+    border-color: var(--warning);
+    color: #fff;
+  }
+  .chip-danger.active {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+  }
+
+  .active-entity-filter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    border: 1px solid rgba(194, 82, 40, 0.28);
+    color: var(--accent-hover);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .active-entity-filter span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .entity-clear {
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 4px;
+  }
+  .entity-clear:hover {
+    background: rgba(194, 82, 40, 0.14);
+  }
+
+  .index-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    padding-top: 2px;
+  }
+  .link-reset {
+    border: none;
+    background: transparent;
+    color: var(--accent);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+  }
+  .link-reset:hover {
+    text-decoration: underline;
+  }
+
+  .skeleton-rows {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .index-list {
+    flex: 1;
+    overflow-y: auto;
+    outline: none;
+  }
+  .index-empty {
+    padding: 36px 18px;
+    text-align: center;
+    color: var(--ink-muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+  }
+  .index-empty p {
+    margin: 0;
+  }
+
+  .chunk-divider {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 14px;
+    background: var(--bg-recessed);
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+  .chunk-divider:first-child {
+    border-top: none;
+  }
+  .chunk-divider-count {
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+
+  .storylet-row {
+    width: 100%;
+    text-align: left;
+    border: none;
+    border-bottom: 1px solid var(--border-subtle);
+    background: transparent;
+    padding: 10px 14px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: background var(--dur-fast) var(--ease-out);
+  }
+  .storylet-row:hover {
+    background: var(--bg-ground);
+  }
+  .storylet-row.selected {
+    background: var(--accent-soft);
+  }
+  .row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .row-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .storylet-row.selected .row-title {
+    color: var(--accent-hover);
+  }
+  .row-indicators {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .mini-tag {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+  .mini-beat {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid rgba(194, 82, 40, 0.25);
+  }
+  .storylet-row.selected .mini-beat {
+    background: var(--bg-surface);
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .dot-danger {
+    background: var(--danger);
+  }
+  .dot-warn {
+    background: var(--warning);
+  }
+  .row-visits {
+    font-size: 11px;
+    color: var(--ink-secondary);
+    background: var(--bg-recessed);
+    padding: 0 5px;
+    border-radius: 4px;
+  }
+  .row-visits.unvisited {
+    background: var(--warning-soft);
+    color: var(--warning);
+  }
+  .row-sub {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    min-width: 0;
+  }
+  .row-id {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 170px;
+  }
+  .row-sep {
+    opacity: 0.6;
+  }
+  .row-missing {
+    color: var(--warning);
+    font-weight: 600;
+  }
+
+  /* Right Detail Pane */
+  .detail-pane {
+    min-width: 0;
+    background: var(--bg-ground);
+  }
+  .detail-empty {
+    padding: 80px 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    color: var(--ink-muted);
+    text-align: center;
+  }
+  .detail-inner {
+    max-width: 960px;
+    padding: 24px 30px 56px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .mobile-back-row {
+    display: none;
+  }
+
+  .detail-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .detail-title-col {
+    min-width: 0;
+    flex: 1 1 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .history-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    width: fit-content;
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .history-back:hover {
+    text-decoration: underline;
+  }
+  .title-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .title-line h2 {
+    font-size: 1.35rem;
+    font-weight: 700;
+    line-height: 1.3;
+    overflow-wrap: break-word;
+  }
+  .file-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .file-path {
+    overflow-wrap: anywhere;
+  }
+  .sep {
+    opacity: 0.6;
+  }
+  .inline-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .inline-copy:hover {
+    border-color: var(--border-strong);
+    color: var(--ink-primary);
+  }
+  .detail-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .btn-active-toggle {
+    background: var(--rail-bg);
+    border-color: var(--rail-bg);
+    color: var(--bg-surface);
+  }
+  .btn-active-toggle:hover {
+    background: var(--rail-bg-hover);
+    border-color: var(--rail-bg-hover);
+    color: #fff;
+  }
+
+  /* Metadata Specs Strip */
+  .specs-strip {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .spec-cell {
+    padding: 11px 14px;
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .spec-cell:last-child {
+    border-right: none;
+  }
+  .spec-cell dt {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .spec-cell dd {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .visits-value.visits-zero {
+    color: var(--warning);
+  }
+  .visits-share {
+    display: block;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-muted);
+  }
+  .spec-link {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .spec-link:hover {
+    text-decoration: underline;
+  }
+
+  /* Detail Sections */
+  .detail-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .section-head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .section-heading {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-primary);
+  }
+
+  /* Media Strip */
+  .media-strip {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+  .scene-thumb-wrap {
+    width: 68px;
+    height: 68px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    border: 1px solid var(--border-default);
+    background: var(--bg-recessed);
+    flex-shrink: 0;
+  }
+  .scene-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .scene-thumb.pixelated {
+    image-rendering: pixelated;
+  }
+  .media-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+  }
+  .tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-ground);
+    border: 1px solid var(--border-subtle);
+    font-size: 12.5px;
+    color: var(--ink-primary);
+  }
+  .tag-k {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .tag-clickable {
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast)
+      var(--ease-out);
+  }
+  .tag-clickable:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-recessed);
+  }
+  .tag-clickable.tag-active {
+    background: var(--accent-soft);
+    border-color: rgba(194, 82, 40, 0.35);
+    color: var(--accent-hover);
+  }
+
+  /* Narrative Prose */
+  .prose-sheet {
+    padding: 16px 20px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+  .prose-body {
+    margin: 0;
+    max-width: 72ch;
+    font-size: 14.5px;
+    line-height: 1.68;
+    color: var(--ink-primary);
+  }
+  .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .compare-col {
+    padding: 14px 16px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .compare-lang {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink-muted);
+  }
+  .compare-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-primary);
+  }
+
+  /* Eligibility Condition */
+  .condition-sheet {
+    padding: 14px 16px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .chunk-trigger-row {
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .chunk-trigger-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .quiet-note {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--ink-muted);
+  }
+
+  /* Actions / Choices */
+  .actions-list {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .action-item {
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .action-item:last-child {
+    border-bottom: none;
+  }
+  .action-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .action-title-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .action-index {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-default);
+    color: var(--ink-secondary);
+    font-size: 11.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  .action-label-wrap {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .action-label {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-primary);
+    overflow-wrap: break-word;
+  }
+  .action-id {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+  .action-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .action-condition {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-ground);
+    border: 1px solid var(--border-subtle);
+  }
+  .sub-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    padding-top: 3px;
+    flex-shrink: 0;
+  }
+  .action-outcome {
+    margin: 0;
+    max-width: 72ch;
+    font-size: 13.5px;
+    line-height: 1.62;
+    color: var(--ink-secondary);
+  }
+  .action-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-ground);
+    border: 1px solid var(--border-subtle);
+  }
+  .action-compare-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-primary);
+    margin: 3px 0 4px;
+  }
+  .effects-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .effect-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-recessed);
+    color: var(--ink-secondary);
+  }
+  .effect-pill.tone-pos {
+    background: var(--success-soft);
+    border-color: var(--success-border);
+    color: var(--success);
+  }
+  .effect-pill.tone-neg {
+    background: var(--danger-soft);
+    border-color: var(--danger-border);
+    color: var(--danger);
+  }
+  .effect-pill.tone-accent {
+    background: var(--accent-soft);
+    border-color: rgba(194, 82, 40, 0.28);
+    color: var(--accent-hover);
+  }
+  .effect-clickable {
+    cursor: pointer;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+  .effect-clickable:hover {
+    opacity: 0.85;
+  }
+
+  /* 1-Hop Narrative Links */
+  .links-table {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .link-row {
+    display: grid;
+    grid-template-columns: minmax(170px, 230px) minmax(0, 1fr);
+    gap: 14px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    align-items: flex-start;
+  }
+  .link-row:last-child {
+    border-bottom: none;
+  }
+  .link-entity {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+  }
+  .entity-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-ground);
+    color: var(--ink-primary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .entity-pill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .entity-pill:hover {
+    background: var(--accent-soft);
+    border-color: rgba(194, 82, 40, 0.35);
+    color: var(--accent-hover);
+  }
+  .role-tag {
+    font-size: 11px;
+    color: var(--ink-muted);
+    padding-left: 2px;
+  }
+  .link-peers {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .peer-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .peer-dir {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .peer-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .peer-jump {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-ground);
+    color: var(--ink-primary);
+    font-size: 12px;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast)
+      var(--ease-out);
+  }
+  .peer-jump:hover {
+    background: var(--accent-soft);
+    border-color: rgba(194, 82, 40, 0.35);
+  }
+  .peer-jump-title {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 220px;
+  }
+  .peer-jump-id {
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+  .peer-static {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+    color: var(--ink-secondary);
+  }
+
+  /* Raw JSON Viewer */
+  .json-panel {
+    overflow: hidden;
+  }
+  .json-header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .json-file-label {
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .json-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .code-viewer {
+    margin: 0;
+    padding: 18px 20px;
+    background: var(--bg-code);
+    color: #e6eef3;
+    font-size: 12.5px;
+    line-height: 1.6;
+    overflow-x: auto;
+    max-height: 68vh;
+  }
+
+  /* Responsive */
+  @media (max-width: 1160px) {
+    .specs-strip {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .spec-cell:nth-child(3) {
+      border-right: none;
+    }
+    .spec-cell:nth-child(n + 4) {
+      border-top: 1px solid var(--border-subtle);
+    }
+  }
+
+  @media (max-width: 960px) {
+    .workbench {
+      grid-template-columns: 1fr;
+    }
+    .index-pane {
+      position: static;
+      height: auto;
+      max-height: none;
+      border-right: none;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .workbench.mobile-detail .index-pane {
+      display: none;
+    }
+    .workbench:not(.mobile-detail) .detail-pane {
+      display: none;
+    }
+    .mobile-back-row {
+      display: flex;
+    }
+    .detail-inner {
+      padding: 16px 18px 40px;
+    }
+    .compare-grid,
+    .action-compare-grid,
+    .link-row {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .detail-header {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .detail-title-col {
+      flex: 1 1 auto;
+    }
+    .specs-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .spec-cell {
+      border-right: 1px solid var(--border-subtle);
+      border-top: 1px solid var(--border-subtle);
+    }
+    .spec-cell:nth-child(1),
+    .spec-cell:nth-child(2) {
+      border-top: none;
+    }
+    .spec-cell:nth-child(even) {
+      border-right: none;
+    }
+  }
+</style>

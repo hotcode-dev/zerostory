@@ -3,7 +3,7 @@ import Icon, { type IconName } from "$lib/components/Icon.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import type { Snippet } from "svelte";
 
-type StageId = "recipe" | "coverage" | "preview";
+type StageId = "recipe" | "storylets" | "coverage" | "preview";
 
 const {
   slug,
@@ -28,6 +28,13 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
       icon: "recipe",
       href: `/projects/${slug}/recipe`,
       ready: true,
+    },
+    {
+      id: "storylets",
+      label: "Storylets",
+      icon: "book",
+      href: `/projects/${slug}/storylets`,
+      ready: (project?.storyletCount ?? 0) > 0,
     },
     {
       id: "coverage",
@@ -149,6 +156,8 @@ const stages: Array<{ id: StageId; label: string; icon: IconName; href: string; 
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
   }
   .stage-link {
     display: inline-flex;
