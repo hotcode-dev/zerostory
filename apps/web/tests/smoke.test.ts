@@ -566,6 +566,16 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await page.goto(`${focusPreview.url}/?lang=th&seed=42`, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('[data-focus-bar="true"]');
 
+      // Verify default speed is Slow ("7s"), not Pause
+      expect(await page.locator('button[data-focus-speed="7s"]').getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+
+      // Verify default speed is Slow ("7s"), not Pause
+      expect(await page.locator('button[data-focus-speed="7s"]').getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+
       // Verify light parchment theme, badge stat, and pre-click focus stat delta chips in Thai
       expect(await page.locator("#app").getAttribute("data-theme-mode")).toBe("light");
       expect(await page.locator('[data-stat-id="era"][data-stat-mode="badge"]').textContent()).toBe(

@@ -840,6 +840,16 @@ button:focus-visible {
   color: var(--danger);
 }
 
+.effect-chip.item.pos {
+  background: color-mix(in srgb, var(--accent) 14%, var(--paper-sunk));
+  color: var(--accent-ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.effect-chip.item.neg {
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
 .effect-chips.compact .effect-chip {
   font-size: 0.65rem;
   padding: 1px 5px;

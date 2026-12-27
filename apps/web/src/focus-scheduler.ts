@@ -14,7 +14,7 @@ export interface FocusSchedulerCallbacks {
 }
 
 export class FocusScheduler {
-  private desiredSpeed: FocusSpeed = "pause";
+  private desiredSpeed: FocusSpeed = "7s";
   private timerEpoch = 0;
   private activeTimerId: number | null = null;
 

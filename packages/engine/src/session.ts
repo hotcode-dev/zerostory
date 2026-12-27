@@ -85,6 +85,12 @@ export interface StatEffectPreview {
   delta: number;
 }
 
+export interface ItemEffectPreview {
+  itemId: string;
+  label: string;
+  delta: number;
+}
+
 export interface StatView {
   id: string;
   label: string;
@@ -152,6 +158,7 @@ export interface ActionView {
   label: string;
   timeCost: number;
   statEffects?: StatEffectPreview[];
+  itemEffects?: ItemEffectPreview[];
   sfxTag?: string;
   sfxUrl?: string;
   sfxAsset?: AudioAssetManifestEntry;
@@ -1360,6 +1367,32 @@ export class GameSession {
     return previews.length > 0 ? previews : undefined;
   }
 
+  private buildItemEffectPreviews(
+    effects: ReadonlyArray<{ op: string; item?: string; qty?: number }> | undefined,
+    state: GameState,
+    globalChunk: GlobalChunk,
+  ): ItemEffectPreview[] | undefined {
+    if (!effects || effects.length === 0) return undefined;
+    const itemDefs = new Map((globalChunk.items ?? []).map((it) => [it.id, it]));
+    const totals = new Map<string, number>();
+    for (const effect of effects) {
+      if ((effect.op !== "add_item" && effect.op !== "remove_item") || !effect.item) continue;
+      const qty = typeof effect.qty === "number" && effect.qty > 0 ? Math.trunc(effect.qty) : 1;
+      const signed = effect.op === "add_item" ? qty : -qty;
+      totals.set(effect.item, (totals.get(effect.item) ?? 0) + signed);
+    }
+    const previews: ItemEffectPreview[] = [];
+    for (const [itemId, delta] of totals.entries()) {
+      if (delta === 0) continue;
+      const def = itemDefs.get(itemId);
+      const label = def
+        ? (this.loader.tryTranslate(def.labelKey, state) ?? itemId)
+        : (this.loader.tryTranslate(`item.${itemId}`, state) ?? itemId);
+      previews.push({ itemId, label, delta });
+    }
+    return previews.length > 0 ? previews : undefined;
+  }
+
   private buildInventoryViews(state: GameState, globalChunk: GlobalChunk): InventoryItemView[] {
     const itemDefs = new Map((globalChunk.items ?? []).map((item) => [item.id, item]));
     const result: InventoryItemView[] = [];
@@ -1680,11 +1713,13 @@ export class GameSession {
         .filter((a) => a.condition === undefined || evaluatePredicate(a.condition, state))
         .map((a) => {
           const statEffects = this.buildStatEffectPreviews(a.effects, state, globalChunk);
+          const itemEffects = this.buildItemEffectPreviews(a.effects, state, globalChunk);
           return {
             id: a.id,
             label: this.loader.translate(a.labelKey, state, ctx),
             timeCost: a.timeCost,
             ...(statEffects ? { statEffects } : {}),
+            ...(itemEffects ? { itemEffects } : {}),
             ...(a.sfxTag
               ? {
                   sfxTag: a.sfxTag,

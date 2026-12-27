@@ -1151,7 +1151,7 @@ async function boot(): Promise<void> {
   ): Promise<void> {
     if (busy) return;
     autopilotEnabled = false;
-    focusScheduler.setSpeed("pause");
+    focusScheduler.cancel();
     clearUiTimers();
     cohortSummary = null;
     cohortLoading = false;
@@ -1186,6 +1186,7 @@ async function boot(): Promise<void> {
       trackThemeAndBadgeTransitions(nextView, false);
       recordInitialSession(nextView, true);
       audio.syncScene(nextView);
+      focusScheduler.setSpeed("7s");
       render(nextView);
     } catch {
       busy = false;
@@ -1210,6 +1211,7 @@ async function boot(): Promise<void> {
   trackThemeAndBadgeTransitions(initialView, false);
   recordInitialSession(initialView, false);
   audio.syncScene(initialView);
+  focusScheduler.schedule(0);
   render(initialView);
 }
 

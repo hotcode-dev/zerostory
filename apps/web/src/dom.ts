@@ -212,10 +212,13 @@ export function buildCharacterRigEl(
 export function buildEffectChipsEl(
   effects: ReadonlyArray<{ statId: string; label: string; delta: number }> | undefined,
   extraClass?: string,
+  itemEffects?: ReadonlyArray<{ itemId: string; label: string; delta: number }>,
 ): HTMLElement | null {
-  if (!effects || effects.length === 0) return null;
+  const hasStats = Boolean(effects && effects.length > 0);
+  const hasItems = Boolean(itemEffects && itemEffects.length > 0);
+  if (!hasStats && !hasItems) return null;
   const row = createEl("div", extraClass ? `effect-chips ${extraClass}` : "effect-chips");
-  for (const effect of effects) {
+  for (const effect of effects ?? []) {
     const sign = effect.delta > 0 ? `+${effect.delta}` : String(effect.delta);
     const chip = createEl(
       "span",
@@ -223,6 +226,23 @@ export function buildEffectChipsEl(
       `${effect.label} ${sign}`,
     );
     chip.dataset.effectStat = effect.statId;
+    row.appendChild(chip);
+  }
+  for (const item of itemEffects ?? []) {
+    const text =
+      item.delta === 1
+        ? `+ ${item.label}`
+        : item.delta > 1
+          ? `+${item.delta} ${item.label}`
+          : item.delta === -1
+            ? `- ${item.label}`
+            : `${item.delta} ${item.label}`;
+    const chip = createEl(
+      "span",
+      item.delta > 0 ? "effect-chip item pos" : "effect-chip item neg",
+      text,
+    );
+    chip.dataset.effectItem = item.itemId;
     row.appendChild(chip);
   }
   return row;

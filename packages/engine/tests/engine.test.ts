@@ -1972,4 +1972,134 @@ describe("@zerostory/engine", () => {
     const comp = loadCompendium(storage, "dedup-world");
     expect(comp.memorialLog).toHaveLength(1);
   });
+
+  test("ActionView.itemEffects previews localized add_item and remove_item effects on storylet choices", async () => {
+    const manifest: WorldManifest = {
+      schemaVersion: 5,
+      slug: "item-preview-world",
+      worldHash: "hash_item_preview",
+      initialChunkId: "c1",
+      defaultLocale: "en",
+      locales: ["en"],
+      defaultSceneAspect: { width: 1, height: 1 },
+      globalChunk: "chunks/global.json",
+      chunks: {
+        c1: {
+          chunkId: "c1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: [],
+        },
+      },
+      assets: {
+        bg1: { kind: "image", path: "assets/bg1.svg", format: "svg", width: 100, height: 100 },
+      },
+    };
+    const globalChunk: GlobalChunk = {
+      schemaVersion: 5,
+      worldHash: "hash_item_preview",
+      titleKey: "world.title",
+      allowFreeText: false,
+      ticksPerPhase: 3,
+      maxPhase: 3,
+      stats: [{ id: "hp", labelKey: "stat.hp", initial: 50, min: 0, max: 100 }],
+      axes: [],
+      milestones: [],
+      globalStorylets: [],
+      items: [
+        { id: "flower_basket", labelKey: "item.flower_basket", kind: "keepsake", maxStack: 5 },
+        { id: "vow_egg", labelKey: "item.vow_egg", kind: "consumable", maxStack: 5 },
+      ],
+      chunks: [{ id: "c1", loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 } }],
+      endings: [
+        {
+          id: "end_done",
+          titleKey: "end.title",
+          epilogueKey: "end.epilogue",
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 3 },
+          priority: 1,
+          bgTag: "bg1",
+        },
+      ],
+      fallbackEndingId: "end_done",
+      archetypes: [{ id: "arch_default", titleKey: "arch.default", priority: 1 }],
+    };
+    const chunk: StoryletChunk = {
+      schemaVersion: 5,
+      chunkId: "c1",
+      storylets: [
+        {
+          id: "s1",
+          chunkId: "c1",
+          bgTag: "bg1",
+          isBeatCheckpoint: true,
+          priority: 1,
+          weight: 1,
+          cooldownTurns: 0,
+          repeatable: false,
+          titleKey: "s1.title",
+          bodyKey: "s1.body",
+          actions: [
+            {
+              id: "get_basket",
+              labelKey: "s1.a1",
+              outcomeTextKey: "s1.o1",
+              timeCost: 1,
+              effects: [
+                { op: "add_item", item: "flower_basket", qty: 1 },
+                { op: "remove_item", item: "vow_egg", qty: 2 },
+                { op: "stat_delta", stat: "hp", delta: 5 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const locale: LocaleChunk = {
+      "world.title": "Item Preview World",
+      "stat.hp": "HP",
+      "item.flower_basket": "Apology Flower Basket",
+      "item.vow_egg": "Boiled Egg",
+      "s1.title": "Market Stall",
+      "s1.body": "A vendor offers a basket.",
+      "s1.a1": "Take the basket",
+      "s1.o1": "You took it.",
+      "end.title": "Done",
+      "end.epilogue": "End.",
+      "arch.default": "Traveler",
+    };
+    const loader = new ChunkLoader({
+      baseUrl: "mem://test",
+      fetcher: (async (url: string) => {
+        const cleanUrl = url.split("?")[0] ?? url;
+        const map: Record<string, unknown> = {
+          "mem://test/manifest.json": manifest,
+          "mem://test/chunks/global.json": globalChunk,
+          "mem://test/chunks/c1.json": chunk,
+          "mem://test/locales/en/global.json": locale,
+          "mem://test/locales/en/c1.json": locale,
+        };
+        if (cleanUrl === "mem://test/assets/bg1.svg") {
+          return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"/>', {
+            status: 200,
+          });
+        }
+        const payload = map[cleanUrl];
+        if (!payload) return new Response("not found", { status: 404 });
+        return new Response(JSON.stringify(payload), { status: 200 });
+      }) as typeof fetch,
+    });
+    const session = new GameSession({
+      loader,
+      router: new DeterministicButtonRouter(),
+      seed: 7,
+    });
+    const view = await session.init();
+    const action = view.currentStorylet?.actions[0];
+    expect(action?.statEffects).toEqual([{ statId: "hp", label: "HP", delta: 5 }]);
+    expect(action?.itemEffects).toEqual([
+      { itemId: "flower_basket", label: "Apology Flower Basket", delta: 1 },
+      { itemId: "vow_egg", label: "Boiled Egg", delta: -2 },
+    ]);
+  });
 });

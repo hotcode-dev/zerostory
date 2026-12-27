@@ -703,7 +703,11 @@ export function renderStorySheet(view: SessionView, ctx: StoryRenderContext): HT
       btn.dataset.actionId = action.id;
       const content = createEl("span", "action-btn-content");
       content.appendChild(createEl("span", "action-btn-label", action.label));
-      const chips = buildEffectChipsEl(action.statEffects, "action-btn-effects");
+      const chips = buildEffectChipsEl(
+        action.statEffects,
+        "action-btn-effects",
+        action.itemEffects,
+      );
       if (chips) content.appendChild(chips);
       btn.appendChild(content);
       btn.appendChild(createIconSvg(ICON_CHEVRON, "action-btn-chevron"));
