@@ -335,23 +335,102 @@ function pickOffStoryletCommand(
   return tied[botRng.nextInt(tied.length)] ?? null;
 }
 
+interface DangerStatProfile {
+  upperDeath: Map<string, number>;
+  lowerDeath: Map<string, number>;
+}
+
+const dangerProfileCache = new WeakMap<GlobalChunk, DangerStatProfile>();
+
+function collectImmediateDeathPredicates(
+  pred: Predicate,
+  upperDeath: Map<string, number>,
+  lowerDeath: Map<string, number>,
+): void {
+  if (pred.op === "cmp" && pred.target === "stat") {
+    if (pred.cmp === "gte" || pred.cmp === "gt") {
+      const prev = upperDeath.get(pred.id);
+      if (prev === undefined || pred.value < prev) upperDeath.set(pred.id, pred.value);
+    } else if (pred.cmp === "lte" || pred.cmp === "lt") {
+      const prev = lowerDeath.get(pred.id);
+      if (prev === undefined || pred.value > prev) lowerDeath.set(pred.id, pred.value);
+    }
+  } else if (pred.op === "or") {
+    for (const child of pred.predicates) {
+      collectImmediateDeathPredicates(child, upperDeath, lowerDeath);
+    }
+  }
+}
+
+function inferDangerStats(globalChunk: GlobalChunk): DangerStatProfile {
+  const cached = dangerProfileCache.get(globalChunk);
+  if (cached) return cached;
+  const upperDeath = new Map<string, number>();
+  const lowerDeath = new Map<string, number>();
+  for (const ending of globalChunk.endings) {
+    if (ending.category !== "death" || !ending.trigger) continue;
+    collectImmediateDeathPredicates(ending.trigger, upperDeath, lowerDeath);
+  }
+  const profile: DangerStatProfile = { upperDeath, lowerDeath };
+  dangerProfileCache.set(globalChunk, profile);
+  return profile;
+}
+
 function getEffectiveStatDelta(
   effect: Action["effects"][number],
   state: GameState,
   globalChunk: GlobalChunk,
-): number | null {
+): { stat: string; delta: number } | null {
   if (effect.op === "stat_delta" || effect.op === "stat_set") {
     const def = globalChunk.stats.find((s) => s.id === effect.stat);
     if (def && (def.displayMode === "badge" || def.displayMode === "hidden")) {
       return null;
     }
   }
-  if (effect.op === "stat_delta") return effect.delta;
+  if (effect.op === "stat_delta") return { stat: effect.stat, delta: effect.delta };
   if (effect.op === "stat_set") {
     const current = state.stats[effect.stat] ?? 0;
-    return effect.value - current;
+    return { stat: effect.stat, delta: effect.value - current };
   }
   return null;
+}
+
+function getSignedUtilityDelta(
+  effect: Action["effects"][number],
+  state: GameState,
+  globalChunk: GlobalChunk,
+  danger: DangerStatProfile,
+): { stat: string; utility: number; rawDelta: number } | null {
+  const eff = getEffectiveStatDelta(effect, state, globalChunk);
+  if (!eff) return null;
+  const isInverse = danger.upperDeath.has(eff.stat);
+  return {
+    stat: eff.stat,
+    utility: isInverse ? -eff.delta : eff.delta,
+    rawDelta: eff.delta,
+  };
+}
+
+function isImmediatelyLethal(
+  effects: ReadonlyArray<Action["effects"][number]>,
+  state: GameState,
+  globalChunk: GlobalChunk,
+  danger: DangerStatProfile,
+): boolean {
+  const projected = new Map<string, number>();
+  for (const effect of effects) {
+    const eff = getEffectiveStatDelta(effect, state, globalChunk);
+    if (!eff) continue;
+    const base = projected.get(eff.stat) ?? state.stats[eff.stat] ?? 0;
+    projected.set(eff.stat, base + eff.delta);
+  }
+  for (const [stat, val] of projected) {
+    const hi = danger.upperDeath.get(stat);
+    if (hi !== undefined && val >= hi) return true;
+    const lo = danger.lowerDeath.get(stat);
+    if (lo !== undefined && val <= lo) return true;
+  }
+  return false;
 }
 
 function scorePositiveStatDelta(
@@ -359,11 +438,23 @@ function scorePositiveStatDelta(
   state: GameState,
   globalChunk: GlobalChunk,
 ): number {
+  const danger = inferDangerStats(globalChunk);
+  if (isImmediatelyLethal(action.effects, state, globalChunk, danger)) {
+    return -10_000;
+  }
   let sum = 0;
   for (const effect of action.effects) {
-    const delta = getEffectiveStatDelta(effect, state, globalChunk);
-    if (delta !== null && delta > 0) sum += delta;
-    else if (effect.op === "axis_delta" && effect.delta > 0) sum += effect.delta * 0.5;
+    const u = getSignedUtilityDelta(effect, state, globalChunk, danger);
+    if (u !== null) {
+      const def = globalChunk.stats.find((s) => s.id === u.stat);
+      const scale = def?.max === undefined ? 0.25 : 1;
+      if (u.utility > 0) sum += u.utility * scale;
+      else if (danger.upperDeath.has(u.stat) || danger.lowerDeath.has(u.stat)) {
+        sum += u.utility * 0.5;
+      }
+    } else if (effect.op === "axis_delta" && effect.delta > 0) {
+      sum += effect.delta * 0.5;
+    }
   }
   return sum;
 }
@@ -373,13 +464,54 @@ function scoreNegativeStatMagnitude(
   state: GameState,
   globalChunk: GlobalChunk,
 ): number {
+  const danger = inferDangerStats(globalChunk);
   let mag = 0;
   for (const effect of action.effects) {
-    const delta = getEffectiveStatDelta(effect, state, globalChunk);
-    if (delta !== null && delta < 0) mag += Math.abs(delta);
+    const u = getSignedUtilityDelta(effect, state, globalChunk, danger);
+    if (u !== null && u.utility < 0) mag += Math.abs(u.utility);
     else if (effect.op === "axis_delta") mag += Math.abs(effect.delta) * 0.25;
   }
   return mag;
+}
+
+function scoreCautiousEffects(
+  effects: ReadonlyArray<Action["effects"][number]>,
+  state: GameState,
+  globalChunk: GlobalChunk,
+): number {
+  const danger = inferDangerStats(globalChunk);
+  if (isImmediatelyLethal(effects, state, globalChunk, danger)) {
+    return -10_000;
+  }
+  let score = 0;
+  for (const effect of effects) {
+    const u = getSignedUtilityDelta(effect, state, globalChunk, danger);
+    if (u !== null) {
+      const def = globalChunk.stats.find((s) => s.id === u.stat);
+      const cur = state.stats[u.stat] ?? def?.initial ?? 0;
+      const hi = danger.upperDeath.get(u.stat);
+      const lo = danger.lowerDeath.get(u.stat);
+      if (hi !== undefined) {
+        const margin = Math.max(1, hi - cur);
+        const weight = margin <= 25 ? 6 : margin <= 45 ? 3 : 1.5;
+        score += u.utility * weight;
+      } else if (lo !== undefined) {
+        const margin = Math.max(1, cur - lo);
+        const weight = margin <= 30 ? 6 : margin <= 50 ? 3 : 1.5;
+        score += u.utility * weight;
+      } else if (def?.max === undefined) {
+        // Unbounded stat (e.g. wealth)
+        score += u.utility * (cur < 100 ? 0.35 : 0.12);
+      } else {
+        score += u.utility * 0.8;
+      }
+    } else if (effect.op === "add_item") {
+      score += 12;
+    } else if (effect.op === "npc_spawn") {
+      score += 10;
+    }
+  }
+  return score;
 }
 
 function scoreExplorerNovelty(action: Action, state: GameState): number {
@@ -417,7 +549,7 @@ function pickActionForStrategy(
         score = scoreNegativeStatMagnitude(action, state, globalChunk);
         break;
       case "cautious":
-        score = -scoreNegativeStatMagnitude(action, state, globalChunk);
+        score = scoreCautiousEffects(action.effects, state, globalChunk);
         break;
       case "explorer":
         score = scoreExplorerNovelty(action, state);
@@ -434,13 +566,19 @@ function pickActionForStrategy(
 }
 
 function isHealthCritical(state: GameState, globalChunk: GlobalChunk): boolean {
+  const danger = inferDangerStats(globalChunk);
   for (const stat of globalChunk.stats) {
     if (stat.max === undefined) continue;
     if (stat.displayMode === "badge" || stat.displayMode === "hidden") continue;
     const span = stat.max - stat.min;
     if (span <= 0) continue;
     const val = state.stats[stat.id] ?? stat.initial;
-    if ((val - stat.min) / span <= 0.25) return true;
+    const hi = danger.upperDeath.get(stat.id);
+    if (hi !== undefined) {
+      if (hi - val <= span * 0.25) return true;
+    } else if ((val - stat.min) / span <= 0.25) {
+      return true;
+    }
   }
   return false;
 }
@@ -463,6 +601,7 @@ function pickFocusModeForStrategy(
     return eligible[botRng.nextInt(eligible.length)] ?? null;
   }
 
+  const danger = inferDangerStats(globalChunk);
   let bestScore = Number.NEGATIVE_INFINITY;
   let tied: FocusMode[] = [];
   for (const mode of eligible) {
@@ -470,9 +609,22 @@ function pickFocusModeForStrategy(
     if (strategy === "explorer") {
       score = -(focusVisitsInRun.get(mode.id) ?? 0);
     } else if (strategy === "greedy") {
-      for (const e of mode.effects) {
-        if (e.op === "stat_delta" && e.delta > 0) score += e.delta;
-        else if (e.op === "axis_delta" && e.delta > 0) score += e.delta * 0.5;
+      if (isImmediatelyLethal(mode.effects, state, globalChunk, danger)) {
+        score = -10_000;
+      } else {
+        for (const e of mode.effects) {
+          const u = getSignedUtilityDelta(e, state, globalChunk, danger);
+          if (u !== null) {
+            const def = globalChunk.stats.find((s) => s.id === u.stat);
+            const scale = def?.max === undefined ? 0.25 : 1;
+            if (u.utility > 0) score += u.utility * scale;
+            else if (danger.upperDeath.has(u.stat) || danger.lowerDeath.has(u.stat)) {
+              score += u.utility * 0.5;
+            }
+          } else if (e.op === "axis_delta" && e.delta > 0) {
+            score += e.delta * 0.5;
+          }
+        }
       }
     } else if (strategy === "reckless") {
       for (const e of mode.effects) {
@@ -481,14 +633,7 @@ function pickFocusModeForStrategy(
       }
       score += (mode.interruptChance ?? focusLoop.defaultInterruptChance) * 10;
     } else if (strategy === "cautious") {
-      for (const e of mode.effects) {
-        if (e.op === "stat_delta") {
-          const statDef = globalChunk.stats.find((s) => s.id === e.stat);
-          const isBounded = statDef?.max !== undefined && statDef.displayMode !== "badge";
-          if (e.delta > 0) score += isBounded ? e.delta * 2 : e.delta;
-          else score += e.delta * 2;
-        }
-      }
+      score = scoreCautiousEffects(mode.effects, state, globalChunk);
     }
     if (score > bestScore) {
       bestScore = score;
