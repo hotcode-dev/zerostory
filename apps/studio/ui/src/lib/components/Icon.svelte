@@ -38,7 +38,11 @@ export type IconName =
   | "arrow-left"
   | "volume"
   | "user"
-  | "sparkles";
+  | "sparkles"
+  | "edit"
+  | "save"
+  | "arrow-up"
+  | "arrow-down";
 
 const {
   name,
@@ -190,6 +194,19 @@ const {
     <circle cx="12" cy="7" r="4" />
   {:else if name === "sparkles"}
     <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+  {:else if name === "edit"}
+    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+  {:else if name === "save"}
+    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+    <polyline points="17 21 17 13 7 13 7 21" />
+    <polyline points="7 3 7 8 15 8" />
+  {:else if name === "arrow-up"}
+    <line x1="12" y1="19" x2="12" y2="5" />
+    <polyline points="5 12 12 5 19 12" />
+  {:else if name === "arrow-down"}
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <polyline points="19 12 12 19 5 12" />
   {/if}
 </svg>
 

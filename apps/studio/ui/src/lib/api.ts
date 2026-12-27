@@ -4,6 +4,7 @@ import type {
   Effect,
   HarnessDiagnostic,
   Predicate,
+  StoryletSource,
   StoryletTargetNpc,
   StudioEvent,
   WorldSourceConfig,
@@ -132,6 +133,7 @@ export interface StudioStoryletItem {
     errors: number;
     warnings: number;
   };
+  etag: string | null;
   rawJson: string | null;
 }
 
@@ -159,6 +161,10 @@ export interface StoryletsResponse {
   axes: Array<{ id: string; label: string }>;
   items: Array<{ id: string; label: string; kind: string }>;
   milestones: Array<{ id: string; label: string }>;
+  npcTemplates: Array<{ id: string; category: string; role: string }>;
+  knownBgTags: string[];
+  knownAudioTags: string[];
+  knownSfxTags: string[];
   producerConsumerMap: {
     flags: Record<string, ProducerConsumerEntry>;
     items: Record<string, ProducerConsumerEntry>;
@@ -169,6 +175,23 @@ export interface StoryletsResponse {
   } | null;
   storylets: StudioStoryletItem[];
   diagnostics: HarnessDiagnostic[];
+}
+
+export interface StoryletMutationResponse {
+  ok: boolean;
+  etag?: string;
+  id?: string;
+  chunkId?: string;
+  deletedId?: string;
+  file?: string;
+  stale: boolean;
+  payload: StoryletsResponse;
+}
+
+export interface StoryletLocaleUpdateInput {
+  title?: string;
+  body?: string;
+  actions?: Record<string, { label?: string; outcomeText?: string }>;
 }
 
 export class ApiError extends Error {
@@ -233,6 +256,48 @@ export const studioApi = {
     ),
   getStorylets: (slug: string) =>
     apiJson<StoryletsResponse>(`/api/projects/${encodeURIComponent(slug)}/storylets`),
+  createStorylet: (slug: string, chunkId: string, storylet: StoryletSource) =>
+    apiJson<StoryletMutationResponse>(`/api/projects/${encodeURIComponent(slug)}/storylets`, {
+      method: "POST",
+      body: JSON.stringify({ chunkId, storylet }),
+    }),
+  saveStorylet: (
+    slug: string,
+    chunkId: string,
+    id: string,
+    storylet: StoryletSource,
+    etag: string,
+  ) =>
+    apiJson<StoryletMutationResponse>(
+      `/api/projects/${encodeURIComponent(slug)}/storylets/${encodeURIComponent(chunkId)}/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        headers: { "If-Match": etag },
+        body: JSON.stringify(storylet),
+      },
+    ),
+  deleteStorylet: (slug: string, chunkId: string, id: string, etag: string) =>
+    apiJson<StoryletMutationResponse>(
+      `/api/projects/${encodeURIComponent(slug)}/storylets/${encodeURIComponent(chunkId)}/${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        headers: { "If-Match": etag },
+      },
+    ),
+  saveStoryletLocale: (
+    slug: string,
+    chunkId: string,
+    id: string,
+    lang: string,
+    input: StoryletLocaleUpdateInput,
+  ) =>
+    apiJson<StoryletMutationResponse>(
+      `/api/projects/${encodeURIComponent(slug)}/storylets/${encodeURIComponent(chunkId)}/${encodeURIComponent(id)}/locale/${encodeURIComponent(lang)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(input),
+      },
+    ),
   getPreviewUrls: (slug: string) =>
     apiJson<PreviewUrlResponse>(`/api/projects/${encodeURIComponent(slug)}/preview-url`),
 };

@@ -1,5 +1,14 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import {
   confinePath,
@@ -28,10 +37,14 @@ import {
   type BotStrategy,
   BotStrategySchema,
   type Effect,
+  EntityIdSchema,
   type HarnessDiagnostic,
+  LocaleChunkSchema,
+  LocaleTagSchema,
   type Predicate,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
+  StoryletSourceSchema,
   type StoryletTargetNpc,
   WorldSourceConfigSchema,
 } from "@zerostory/schema";
@@ -510,6 +523,10 @@ function buildStoryletsPayload(world: DiscoveredWorld) {
       axes: [],
       items: [],
       milestones: [],
+      npcTemplates: [],
+      knownBgTags: [],
+      knownAudioTags: [],
+      knownSfxTags: [],
       producerConsumerMap: { flags: {}, items: {} } as ProducerConsumerMap,
       reportSummary,
       storylets: [],
@@ -555,13 +572,17 @@ function buildStoryletsPayload(world: DiscoveredWorld) {
     const relFile = prov?.file ?? `storylets/${s.chunkId}/${s.id}.json`;
 
     let rawJson: string | null = null;
+    let etag: string | null = null;
     try {
       const safeFile = confinePath(world.dir, relFile, relFile);
       if (existsSync(safeFile) && !lstatSync(safeFile).isSymbolicLink()) {
-        rawJson = readFileSync(safeFile, "utf8");
+        const rawBytes = readFileSync(safeFile);
+        rawJson = rawBytes.toString("utf8");
+        etag = sha256Quoted(rawBytes);
       }
     } catch {
       rawJson = null;
+      etag = null;
     }
 
     const title = getLocaleText(defaultLocale, s.chunkId, s.titleKey) ?? s.id;
@@ -683,6 +704,7 @@ function buildStoryletsPayload(world: DiscoveredWorld) {
       },
       visits,
       diagnosticCounts,
+      etag,
       rawJson,
     };
   });
@@ -713,6 +735,49 @@ function buildStoryletsPayload(world: DiscoveredWorld) {
     });
   }
 
+  const knownBgTags = new Set<string>();
+  const knownAudioTags = new Set<string>();
+  const knownSfxTags = new Set<string>();
+  for (const s of storylets) {
+    knownBgTags.add(s.bgTag);
+    if (s.audioTag) knownAudioTags.add(s.audioTag);
+    if (s.sfxTag) knownSfxTags.add(s.sfxTag);
+    for (const a of s.actions) {
+      if (a.sfxTag) knownSfxTags.add(a.sfxTag);
+    }
+  }
+  for (const e of w.endings) {
+    knownBgTags.add(e.bgTag);
+    if (e.audioTag) knownAudioTags.add(e.audioTag);
+    if (e.sfxTag) knownSfxTags.add(e.sfxTag);
+  }
+  const scenesDir = join(world.dir, "assets/scenes");
+  if (existsSync(scenesDir)) {
+    try {
+      for (const f of readdirSync(scenesDir)) {
+        const dot = f.lastIndexOf(".");
+        if (dot > 0) knownBgTags.add(f.slice(0, dot));
+      }
+    } catch {
+      // Ignore unreadable scenes dir
+    }
+  }
+  const audioDir = join(world.dir, "assets/audio");
+  if (existsSync(audioDir)) {
+    try {
+      for (const f of readdirSync(audioDir)) {
+        const dot = f.lastIndexOf(".");
+        if (dot > 0) {
+          const stem = f.slice(0, dot);
+          knownAudioTags.add(stem);
+          knownSfxTags.add(stem);
+        }
+      }
+    } catch {
+      // Ignore unreadable audio dir
+    }
+  }
+
   return {
     worldDir: world.dir,
     defaultLocale,
@@ -730,11 +795,32 @@ function buildStoryletsPayload(world: DiscoveredWorld) {
     axes: w.axes.map((ax) => ({ id: ax.id, label: ax.label })),
     items: (w.items ?? []).map((it) => ({ id: it.id, label: it.label, kind: it.kind })),
     milestones: (w.milestones ?? []).map((m) => ({ id: m.id, label: m.label })),
+    npcTemplates: (w.cast?.templates ?? []).map((t) => ({
+      id: t.id,
+      category: t.category,
+      role: t.role,
+    })),
+    knownBgTags: [...knownBgTags].sort(),
+    knownAudioTags: [...knownAudioTags].sort(),
+    knownSfxTags: [...knownSfxTags].sort(),
     producerConsumerMap: staticRes?.producerConsumerMap ?? { flags: {}, items: {} },
     reportSummary,
     storylets,
     diagnostics,
   };
+}
+
+function readWorldConfigForMutation(worldDir: string) {
+  const safePath = confinePath(worldDir, "world.json", "world.json");
+  const parsed = WorldSourceConfigSchema.safeParse(JSON.parse(readFileSync(safePath, "utf8")));
+  return parsed.success ? parsed.data : null;
+}
+
+function isAllowedStoryletChunk(
+  worldConfig: { chunks: Array<{ id: string }> },
+  chunkId: string,
+): boolean {
+  return chunkId === "global" || worldConfig.chunks.some((c) => c.id === chunkId);
 }
 
 function runValidationSafe(worldDir: string): {
@@ -884,6 +970,227 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     if (url.pathname === "/api/projects" && req.method === "GET") {
       return jsonResponse({ projects: discoverWorlds(ctx.rootDir) });
+    }
+
+    // Nested storylet locale overlay update: PUT /api/projects/:slug/storylets/:chunkId/:id/locale/:lang
+    const storyletLocaleMatch = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/storylets\/([^/]+)\/([^/]+)\/locale\/([^/]+)$/,
+    );
+    if (
+      storyletLocaleMatch?.[1] &&
+      storyletLocaleMatch[2] &&
+      storyletLocaleMatch[3] &&
+      storyletLocaleMatch[4]
+    ) {
+      const slug = decodeURIComponent(storyletLocaleMatch[1]);
+      const chunkId = decodeURIComponent(storyletLocaleMatch[2]);
+      const id = decodeURIComponent(storyletLocaleMatch[3]);
+      const lang = decodeURIComponent(storyletLocaleMatch[4]);
+      if (req.method !== "PUT") {
+        return jsonResponse({ error: "Method Not Allowed" }, 405);
+      }
+      const world = findWorld(ctx.rootDir, slug);
+      if (!world) {
+        return jsonResponse({ error: `World "${slug}" not found.` }, 404);
+      }
+      if (!EntityIdSchema.safeParse(chunkId).success || !EntityIdSchema.safeParse(id).success) {
+        return jsonResponse({ error: "Invalid chunkId or storylet id." }, 400);
+      }
+      if (!LocaleTagSchema.safeParse(lang).success) {
+        return jsonResponse({ error: `Invalid locale tag "${lang}".` }, 400);
+      }
+      const worldConfig = readWorldConfigForMutation(world.dir);
+      if (!worldConfig) {
+        return jsonResponse({ error: "world.json failed schema validation." }, 400);
+      }
+      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
+        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      }
+      if (!worldConfig.locales.includes(lang)) {
+        return jsonResponse({ error: `Locale "${lang}" is not declared in world.json.` }, 400);
+      }
+      if (lang === worldConfig.defaultLocale) {
+        return jsonResponse(
+          {
+            error: `Cannot write locale overlay for defaultLocale "${lang}"; edit the storylet JSON directly.`,
+          },
+          400,
+        );
+      }
+      let body: {
+        title?: string;
+        body?: string;
+        actions?: Record<string, { label?: string; outcomeText?: string }>;
+      };
+      try {
+        body = (await req.json()) as typeof body;
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body." }, 400);
+      }
+      const globalSplitRel = `locales/${lang}/global_storylets.json`;
+      const hasGlobalSplit =
+        chunkId === "global" &&
+        !worldConfig.chunks.some((c) => c.id === "global_storylets") &&
+        existsSync(join(world.dir, globalSplitRel));
+      const relOverlay = hasGlobalSplit ? globalSplitRel : `locales/${lang}/${chunkId}.json`;
+      try {
+        const langDir = confinePath(world.dir, `locales/${lang}`, `locales/${lang}`);
+        if (!existsSync(langDir)) mkdirSync(langDir, { recursive: true });
+        const safeOverlay = confinePath(world.dir, relOverlay, relOverlay);
+        if (existsSync(safeOverlay) && lstatSync(safeOverlay).isSymbolicLink()) {
+          return jsonResponse({ error: `Symlink rejected for ${relOverlay}.` }, 400);
+        }
+        let existing: Record<string, string> = {};
+        if (existsSync(safeOverlay)) {
+          const parsedExisting = LocaleChunkSchema.safeParse(
+            JSON.parse(readFileSync(safeOverlay, "utf8")),
+          );
+          if (!parsedExisting.success) {
+            return jsonResponse({ error: `Existing locale file ${relOverlay} is invalid.` }, 400);
+          }
+          existing = { ...parsedExisting.data };
+        }
+
+        const existingMap = new Map<string, string>(Object.entries(existing));
+        const setOrDelete = (key: string, val: string | undefined) => {
+          if (val === undefined) return;
+          if (val.trim().length === 0) existingMap.delete(key);
+          else existingMap.set(key, val);
+        };
+        setOrDelete(`storylet.${id}.title`, body.title);
+        setOrDelete(`storylet.${id}.body`, body.body);
+        if (body.actions && typeof body.actions === "object") {
+          for (const [actId, actTrans] of Object.entries(body.actions)) {
+            if (!EntityIdSchema.safeParse(actId).success) continue;
+            setOrDelete(`storylet.${id}.action.${actId}.label`, actTrans?.label);
+            setOrDelete(`storylet.${id}.action.${actId}.outcome`, actTrans?.outcomeText);
+          }
+        }
+        const sorted: Record<string, string> = {};
+        for (const k of [...existingMap.keys()].sort()) {
+          const v = existingMap.get(k);
+          if (v !== undefined) sorted[k] = v;
+        }
+        writeFileAtomic(safeOverlay, `${JSON.stringify(sorted, null, 2)}\n`);
+        const refreshed = buildStoryletsPayload(world);
+        return jsonResponse({
+          ok: true,
+          file: relOverlay,
+          stale: true,
+          payload: refreshed,
+        });
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+
+    // Nested storylet item mutation: PUT / DELETE /api/projects/:slug/storylets/:chunkId/:id
+    const storyletItemMatch = url.pathname.match(
+      /^\/api\/projects\/([^/]+)\/storylets\/([^/]+)\/([^/]+)$/,
+    );
+    if (storyletItemMatch?.[1] && storyletItemMatch[2] && storyletItemMatch[3]) {
+      const slug = decodeURIComponent(storyletItemMatch[1]);
+      const chunkId = decodeURIComponent(storyletItemMatch[2]);
+      const id = decodeURIComponent(storyletItemMatch[3]);
+      const world = findWorld(ctx.rootDir, slug);
+      if (!world) {
+        return jsonResponse({ error: `World "${slug}" not found.` }, 404);
+      }
+      if (!EntityIdSchema.safeParse(chunkId).success || !EntityIdSchema.safeParse(id).success) {
+        return jsonResponse({ error: "Invalid chunkId or storylet id." }, 400);
+      }
+      const worldConfig = readWorldConfigForMutation(world.dir);
+      if (!worldConfig) {
+        return jsonResponse({ error: "world.json failed schema validation." }, 400);
+      }
+      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
+        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      }
+
+      const relFile = `storylets/${chunkId}/${id}.json`;
+      let safePath: string;
+      try {
+        safePath = confinePath(world.dir, relFile, relFile);
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+      if (!existsSync(safePath)) {
+        return jsonResponse({ error: `Storylet "${relFile}" not found.` }, 404);
+      }
+      if (lstatSync(safePath).isSymbolicLink()) {
+        return jsonResponse({ error: `Symlink rejected for ${relFile}.` }, 400);
+      }
+
+      const ifMatch = req.headers.get("if-match");
+      if (!ifMatch) {
+        return jsonResponse({ error: "If-Match header required." }, 428);
+      }
+      if (!isStrongQuotedEtag(ifMatch)) {
+        return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
+      }
+      const currentBytes = readFileSync(safePath);
+      const currentEtag = sha256Quoted(currentBytes);
+      if (ifMatch.trim() !== currentEtag) {
+        return jsonResponse(
+          {
+            error: `Precondition failed: ${relFile} changed on disk.`,
+            etag: currentEtag,
+          },
+          412,
+          { ETag: currentEtag },
+        );
+      }
+
+      if (req.method === "PUT") {
+        let body: unknown;
+        try {
+          body = await req.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400);
+        }
+        const parsed = StoryletSourceSchema.safeParse(body);
+        if (!parsed.success) {
+          return jsonResponse(
+            { error: "Storylet schema validation failed.", issues: parsed.error.issues },
+            400,
+          );
+        }
+        if (parsed.data.id !== id) {
+          return jsonResponse(
+            {
+              error: `Storylet id "${parsed.data.id}" must match filename stem "${id}".`,
+            },
+            400,
+          );
+        }
+        const nextText = `${JSON.stringify(parsed.data, null, 2)}\n`;
+        writeFileAtomic(safePath, nextText);
+        const nextEtag = sha256Quoted(nextText);
+        const refreshed = buildStoryletsPayload(world);
+        return jsonResponse(
+          {
+            ok: true,
+            etag: nextEtag,
+            stale: true,
+            payload: refreshed,
+          },
+          200,
+          { ETag: nextEtag },
+        );
+      }
+
+      if (req.method === "DELETE") {
+        rmSync(safePath);
+        const refreshed = buildStoryletsPayload(world);
+        return jsonResponse({
+          ok: true,
+          deletedId: id,
+          stale: true,
+          payload: refreshed,
+        });
+      }
+
+      return jsonResponse({ error: "Method Not Allowed" }, 405);
     }
 
     const match = url.pathname.match(/^\/api\/projects\/([^/]+)\/([a-z-]+)$/);
@@ -1344,6 +1651,62 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
     // GET /api/projects/:slug/storylets
     if (action === "storylets" && req.method === "GET") {
       return jsonResponse(buildStoryletsPayload(world));
+    }
+
+    // POST /api/projects/:slug/storylets (create new storylet)
+    if (action === "storylets" && req.method === "POST") {
+      let body: { chunkId?: string; storylet?: unknown };
+      try {
+        body = (await req.json()) as { chunkId?: string; storylet?: unknown };
+      } catch {
+        return jsonResponse({ error: "Invalid JSON body." }, 400);
+      }
+      const chunkId = typeof body.chunkId === "string" ? body.chunkId.trim() : "";
+      if (!EntityIdSchema.safeParse(chunkId).success) {
+        return jsonResponse({ error: `Invalid chunkId "${chunkId}".` }, 400);
+      }
+      const worldConfig = readWorldConfigForMutation(world.dir);
+      if (!worldConfig) {
+        return jsonResponse({ error: "world.json failed schema validation." }, 400);
+      }
+      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
+        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      }
+      const parsed = StoryletSourceSchema.safeParse(body.storylet);
+      if (!parsed.success) {
+        return jsonResponse(
+          { error: "Storylet schema validation failed.", issues: parsed.error.issues },
+          400,
+        );
+      }
+      const id = parsed.data.id;
+      const relFile = `storylets/${chunkId}/${id}.json`;
+      try {
+        const chunkDir = confinePath(world.dir, `storylets/${chunkId}`, `storylets/${chunkId}`);
+        if (!existsSync(chunkDir)) mkdirSync(chunkDir, { recursive: true });
+        const safePath = confinePath(world.dir, relFile, relFile);
+        if (existsSync(safePath)) {
+          return jsonResponse({ error: `Storylet "${relFile}" already exists.` }, 409);
+        }
+        const nextText = `${JSON.stringify(parsed.data, null, 2)}\n`;
+        writeFileAtomic(safePath, nextText);
+        const nextEtag = sha256Quoted(nextText);
+        const refreshed = buildStoryletsPayload(world);
+        return jsonResponse(
+          {
+            ok: true,
+            id,
+            chunkId,
+            etag: nextEtag,
+            stale: true,
+            payload: refreshed,
+          },
+          201,
+          { ETag: nextEtag },
+        );
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
     }
 
     // GET /api/projects/:slug/preview-url

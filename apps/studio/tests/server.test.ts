@@ -307,6 +307,192 @@ describe("@zerostory/studio v2 server", () => {
       expect(arrival?.visits).toBeGreaterThanOrEqual(0);
       expect(arrival?.rawJson).toContain('"s01_arrival"');
 
+      // Storylet CRUD + secondary locale overlay editing
+      const createRes = await fetch(`${srv.url}/api/projects/lighthouse-test/storylets`, {
+        method: "POST",
+        headers: {
+          Cookie: cookie,
+          Origin: srv.url,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          chunkId: "chunk_day1",
+          storylet: {
+            id: "s99_studio_created",
+            bgTag: "rocky_base",
+            isBeatCheckpoint: false,
+            priority: 1,
+            weight: 1,
+            cooldownTurns: 0,
+            repeatable: false,
+            title: "Created In Studio",
+            body: "Fresh storylet authored directly from Studio UI.",
+            actions: [
+              {
+                id: "continue",
+                label: "Continue",
+                outcomeText: "You keep moving.",
+                timeCost: 1,
+                effects: [{ op: "stat_delta", stat: "sanity", delta: 2 }],
+              },
+            ],
+          },
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const createdEtag = createRes.headers.get("etag") ?? "";
+      expect(createdEtag).toMatch(/^"[a-f0-9]{64}"$/);
+      expect(existsSync(join(worldDir, "storylets/chunk_day1/s99_studio_created.json"))).toBe(true);
+
+      // Duplicate create -> 409
+      const dupCreate = await fetch(`${srv.url}/api/projects/lighthouse-test/storylets`, {
+        method: "POST",
+        headers: {
+          Cookie: cookie,
+          Origin: srv.url,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          chunkId: "chunk_day1",
+          storylet: {
+            id: "s99_studio_created",
+            bgTag: "rocky_base",
+            title: "Dup",
+            body: "Dup",
+            actions: [{ id: "a", label: "A", outcomeText: "B" }],
+          },
+        }),
+      });
+      expect(dupCreate.status).toBe(409);
+
+      // PUT without If-Match -> 428
+      const noEtagPut = await fetch(
+        `${srv.url}/api/projects/lighthouse-test/storylets/chunk_day1/s99_studio_created`,
+        {
+          method: "PUT",
+          headers: {
+            Cookie: cookie,
+            Origin: srv.url,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            id: "s99_studio_created",
+            bgTag: "rocky_base",
+            title: "Updated",
+            body: "Updated body",
+            actions: [{ id: "continue", label: "Go", outcomeText: "Went" }],
+          }),
+        },
+      );
+      expect(noEtagPut.status).toBe(428);
+
+      // PUT with wrong ETag -> 412
+      const stalePut = await fetch(
+        `${srv.url}/api/projects/lighthouse-test/storylets/chunk_day1/s99_studio_created`,
+        {
+          method: "PUT",
+          headers: {
+            Cookie: cookie,
+            Origin: srv.url,
+            "If-Match": '"deadbeef"',
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            id: "s99_studio_created",
+            bgTag: "rocky_base",
+            title: "Updated",
+            body: "Updated body",
+            actions: [{ id: "continue", label: "Go", outcomeText: "Went" }],
+          }),
+        },
+      );
+      expect(stalePut.status).toBe(412);
+
+      // PUT valid storylet update -> 200 with rotated ETag
+      const validPut = await fetch(
+        `${srv.url}/api/projects/lighthouse-test/storylets/chunk_day1/s99_studio_created`,
+        {
+          method: "PUT",
+          headers: {
+            Cookie: cookie,
+            Origin: srv.url,
+            "If-Match": createdEtag,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            id: "s99_studio_created",
+            bgTag: "lantern_room",
+            isBeatCheckpoint: true,
+            priority: 5,
+            weight: 1,
+            cooldownTurns: 0,
+            repeatable: false,
+            title: "Updated In Studio",
+            body: "Updated body text.",
+            actions: [
+              {
+                id: "continue",
+                label: "Proceed",
+                outcomeText: "You step upward.",
+                timeCost: 1,
+                effects: [],
+              },
+            ],
+          }),
+        },
+      );
+      expect(validPut.status).toBe(200);
+      const updatedEtag = validPut.headers.get("etag") ?? "";
+      expect(updatedEtag).not.toBe(createdEtag);
+      expect(
+        readFileSync(join(worldDir, "storylets/chunk_day1/s99_studio_created.json"), "utf8"),
+      ).toContain("Updated In Studio");
+
+      // PUT secondary locale overlay -> 200; default locale -> 400
+      const badLocRes = await fetch(
+        `${srv.url}/api/projects/lighthouse-test/storylets/chunk_day1/s99_studio_created/locale/en`,
+        {
+          method: "PUT",
+          headers: { Cookie: cookie, Origin: srv.url, "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "Nope" }),
+        },
+      );
+      expect(badLocRes.status).toBe(400);
+
+      const thLocRes = await fetch(
+        `${srv.url}/api/projects/lighthouse-test/storylets/chunk_day1/s99_studio_created/locale/th`,
+        {
+          method: "PUT",
+          headers: { Cookie: cookie, Origin: srv.url, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: "สร้างจากสตูดิโอ",
+            body: "เนื้อเรื่องทดสอบ",
+            actions: { continue: { label: "ไปต่อ", outcomeText: "คุณเดินต่อไป" } },
+          }),
+        },
+      );
+      expect(thLocRes.status).toBe(200);
+      expect(readFileSync(join(worldDir, "locales/th/chunk_day1.json"), "utf8")).toContain(
+        "สร้างจากสตูดิโอ",
+      );
+
+      // DELETE storylet with current ETag -> 200 and removes file
+      const delRes = await fetch(
+        `${srv.url}/api/projects/lighthouse-test/storylets/chunk_day1/s99_studio_created`,
+        {
+          method: "DELETE",
+          headers: {
+            Cookie: cookie,
+            Origin: srv.url,
+            "If-Match": updatedEtag,
+          },
+        },
+      );
+      expect(delRes.status).toBe(200);
+      expect(existsSync(join(worldDir, "storylets/chunk_day1/s99_studio_created.json"))).toBe(
+        false,
+      );
+
       // Export pack zip
       const zipRes = await fetch(`${srv.url}/api/projects/lighthouse-test/export?target=pack`, {
         headers: { Cookie: cookie },

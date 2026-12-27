@@ -1,6 +1,8 @@
 <script lang="ts">
 import { page } from "$app/state";
 import {
+  ApiError,
+  type StoryletLocaleUpdateInput,
   type StoryletsResponse,
   type StudioStoryletItem,
   connectStudioEvents,
@@ -10,12 +12,20 @@ import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import PredicateView from "$lib/components/PredicateView.svelte";
 import ProseText from "$lib/components/ProseText.svelte";
+import StoryletEditorForm from "$lib/components/StoryletEditorForm.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
-import type { Effect, HarnessDiagnostic, WorldManifest } from "@zerostory/schema";
+import {
+  type Effect,
+  EntityIdSchema,
+  type HarnessDiagnostic,
+  type StoryletSource,
+  StoryletSourceSchema,
+  type WorldManifest,
+} from "@zerostory/schema";
 
 type SortMode = "chunk" | "priority_desc" | "visits_desc" | "visits_asc" | "id_asc";
-type DetailTab = "inspect" | "json";
+type DetailTab = "inspect" | "edit" | "json";
 type EntityFilter = { kind: "flag" | "item" | "bgTag"; id: string };
 
 const slug = $derived(page.params.slug ?? "");
@@ -23,6 +33,10 @@ const slug = $derived(page.params.slug ?? "");
 let loading = $state(true);
 let refreshing = $state(false);
 let errorMsg = $state("");
+let statusMsg = $state("");
+let statusOk = $state(true);
+let conflictMsg = $state("");
+let externalChangeNotice = $state(false);
 let data = $state<StoryletsResponse | null>(null);
 let sseConnected = $state(false);
 
@@ -52,11 +66,42 @@ let navHistory = $state<string[]>([]);
 let copiedKey = $state("");
 let searchInputEl = $state<HTMLInputElement | null>(null);
 
+// Editor state (source storylet JSON + secondary locale overlay)
+let editDraft = $state<StoryletSource | null>(null);
+let editSavedSnapshot = $state("");
+let editJsonText = $state("");
+let editEtag = $state<string | null>(null);
+let saving = $state(false);
+let deleting = $state(false);
+let confirmDelete = $state(false);
+let pendingSwitchTarget = $state<{ id: string; recordHistory: boolean } | null>(null);
+
+// Secondary locale draft state
+let localeDraft = $state<{
+  lang: string;
+  title: string;
+  body: string;
+  actions: Record<string, { label: string; outcomeText: string }>;
+} | null>(null);
+let localeSavedSnapshot = $state("");
+
+// Create new storylet panel state
+let creatingNew = $state(false);
+let newChunkId = $state("");
+let newStoryletId = $state("");
+let newStoryletTitle = $state("");
+let newStoryletBgTag = $state("");
+let newStoryletBeat = $state(false);
+let createError = $state("");
+
 let loadedSlug = "";
 
 const defaultLocale = $derived(data?.defaultLocale ?? "en");
 const availableLocales = $derived(data?.locales ?? ["en"]);
 const hasMultipleLocales = $derived(availableLocales.length > 1);
+const editingSecondaryLocale = $derived(
+  detailTab === "edit" && Boolean(activeLocale) && activeLocale !== defaultLocale,
+);
 const compareLocale = $derived.by(() => {
   if (!hasMultipleLocales) return "";
   if (activeLocale && activeLocale !== defaultLocale) return activeLocale;
@@ -87,6 +132,8 @@ const milestoneLabels = $derived.by(() => {
   return map;
 });
 
+const knownFlags = $derived.by(() => Object.keys(data?.producerConsumerMap.flags ?? {}).sort());
+
 const chunkById = $derived.by(() => {
   const map = new Map<string, StoryletsResponse["chunks"][number]>();
   for (const ch of data?.chunks ?? []) map.set(ch.id, ch);
@@ -104,6 +151,394 @@ const chunkOrderIndex = $derived.by(() => {
   (data?.chunks ?? []).forEach((ch, idx) => map.set(ch.id, idx));
   return map;
 });
+
+const selectedStorylet = $derived(selectedId ? (storyletById.get(selectedId) ?? null) : null);
+
+function itemToSource(item: StudioStoryletItem): StoryletSource {
+  return {
+    id: item.id,
+    bgTag: item.bgTag,
+    ...(item.audioTag ? { audioTag: item.audioTag } : {}),
+    ...(item.sfxTag ? { sfxTag: item.sfxTag } : {}),
+    ...(item.condition ? { condition: structuredClone(item.condition) } : {}),
+    ...(item.targetNpc ? { targetNpc: structuredClone(item.targetNpc) } : {}),
+    isBeatCheckpoint: item.isBeatCheckpoint,
+    priority: item.priority,
+    weight: item.weight,
+    cooldownTurns: item.cooldownTurns,
+    repeatable: item.repeatable,
+    title: item.title,
+    body: item.body,
+    actions: item.actions.map((a) => ({
+      id: a.id,
+      label: a.label,
+      outcomeText: a.outcomeText,
+      timeCost: a.timeCost,
+      ...(a.sfxTag ? { sfxTag: a.sfxTag } : {}),
+      ...(a.condition ? { condition: structuredClone(a.condition) } : {}),
+      effects: structuredClone(a.effects),
+    })),
+  };
+}
+
+function buildLocaleDraftFor(item: StudioStoryletItem, lang: string) {
+  const actions: Record<string, { label: string; outcomeText: string }> = {};
+  for (const a of item.actions) {
+    actions[a.id] = {
+      label: a.translations[lang]?.label ?? "",
+      outcomeText: a.translations[lang]?.outcomeText ?? "",
+    };
+  }
+  return {
+    lang,
+    title: item.translations[lang]?.title ?? "",
+    body: item.translations[lang]?.body ?? "",
+    actions,
+  };
+}
+
+function hydrateEditorFromStorylet(item: StudioStoryletItem | null): void {
+  confirmDelete = false;
+  conflictMsg = "";
+  externalChangeNotice = false;
+  if (!item) {
+    editDraft = null;
+    editSavedSnapshot = "";
+    editJsonText = "";
+    editEtag = null;
+    localeDraft = null;
+    localeSavedSnapshot = "";
+    return;
+  }
+  const src = itemToSource(item);
+  const serialized = JSON.stringify(src, null, 2);
+  editDraft = src;
+  editSavedSnapshot = serialized;
+  editJsonText = item.rawJson?.trim() ? item.rawJson.trimEnd() : serialized;
+  editEtag = item.etag;
+
+  const lang = activeLocale || defaultLocale;
+  if (lang !== defaultLocale) {
+    const ld = buildLocaleDraftFor(item, lang);
+    localeDraft = ld;
+    localeSavedSnapshot = JSON.stringify(ld);
+  } else {
+    localeDraft = null;
+    localeSavedSnapshot = "";
+  }
+}
+
+const sourceDirty = $derived.by(() => {
+  if (!editDraft || !editSavedSnapshot) return false;
+  if (detailTab === "json") {
+    const baseline = selectedStorylet?.rawJson?.trim()
+      ? selectedStorylet.rawJson.trimEnd()
+      : editSavedSnapshot;
+    return editJsonText.trimEnd() !== baseline.trimEnd();
+  }
+  return JSON.stringify(editDraft, null, 2) !== editSavedSnapshot;
+});
+
+const localeDirty = $derived.by(() => {
+  if (!localeDraft || !localeSavedSnapshot) return false;
+  return JSON.stringify(localeDraft) !== localeSavedSnapshot;
+});
+
+const isDirty = $derived(editingSecondaryLocale ? localeDirty : sourceDirty);
+
+function formatZodError(issues: { path: PropertyKey[]; message: string }[]): string {
+  return issues
+    .slice(0, 5)
+    .map((i) => `${i.path.map(String).join(".") || "(root)"}: ${i.message}`)
+    .join("; ");
+}
+
+function switchDetailTab(next: DetailTab): void {
+  if (next === detailTab) return;
+  errorMsg = "";
+  statusMsg = "";
+
+  if (detailTab === "json" && next !== "json") {
+    if (sourceDirty) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(editJsonText);
+      } catch (err) {
+        errorMsg = `Invalid JSON — fix syntax before leaving Raw JSON: ${err instanceof Error ? err.message : String(err)}`;
+        return;
+      }
+      const res = StoryletSourceSchema.safeParse(parsed);
+      if (!res.success) {
+        errorMsg = `Schema error — fix before leaving Raw JSON: ${formatZodError(res.error.issues)}`;
+        return;
+      }
+      editDraft = structuredClone(res.data);
+    }
+  } else if (next === "json" && editDraft) {
+    if (sourceDirty) {
+      editJsonText = JSON.stringify(editDraft, null, 2);
+    } else if (selectedStorylet?.rawJson?.trim()) {
+      editJsonText = selectedStorylet.rawJson.trimEnd();
+    } else {
+      editJsonText = JSON.stringify(editDraft, null, 2);
+    }
+  }
+
+  detailTab = next;
+  if (next === "edit" && selectedStorylet && activeLocale && activeLocale !== defaultLocale) {
+    if (!localeDraft || localeDraft.lang !== activeLocale) {
+      const ld = buildLocaleDraftFor(selectedStorylet, activeLocale);
+      localeDraft = ld;
+      localeSavedSnapshot = JSON.stringify(ld);
+    }
+  }
+}
+
+function setActiveLocale(nextLoc: string): void {
+  if (nextLoc === activeLocale) return;
+  activeLocale = nextLoc;
+  if (selectedStorylet && nextLoc !== defaultLocale) {
+    const ld = buildLocaleDraftFor(selectedStorylet, nextLoc);
+    localeDraft = ld;
+    localeSavedSnapshot = JSON.stringify(ld);
+  }
+}
+
+function revertEdits(): void {
+  errorMsg = "";
+  conflictMsg = "";
+  if (editingSecondaryLocale && selectedStorylet) {
+    const ld = buildLocaleDraftFor(selectedStorylet, activeLocale);
+    localeDraft = ld;
+    localeSavedSnapshot = JSON.stringify(ld);
+    statusOk = true;
+    statusMsg = `Reverted unsaved ${activeLocale.toUpperCase()} translation changes.`;
+    return;
+  }
+  if (selectedStorylet) {
+    hydrateEditorFromStorylet(selectedStorylet);
+    statusOk = true;
+    statusMsg = "Reverted unsaved changes.";
+  }
+}
+
+async function handleSave(): Promise<boolean> {
+  if (!slug || !selectedStorylet) return false;
+  errorMsg = "";
+  conflictMsg = "";
+  statusMsg = "";
+
+  // Secondary locale translation save
+  if (editingSecondaryLocale && localeDraft) {
+    saving = true;
+    try {
+      const input: StoryletLocaleUpdateInput = {
+        title: localeDraft.title,
+        body: localeDraft.body,
+        actions: localeDraft.actions,
+      };
+      const res = await studioApi.saveStoryletLocale(
+        slug,
+        selectedStorylet.chunkId,
+        selectedStorylet.id,
+        localeDraft.lang,
+        input,
+      );
+      data = res.payload;
+      const updated = res.payload.storylets.find((s) => s.id === selectedStorylet.id) ?? null;
+      hydrateEditorFromStorylet(updated);
+      statusOk = true;
+      statusMsg = `Saved ${localeDraft.lang.toUpperCase()} translation to ${res.file ?? "locale overlay"}.`;
+      await workspace.refreshProjects();
+      return true;
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+      return false;
+    } finally {
+      saving = false;
+    }
+  }
+
+  // Source storylet JSON save
+  if (!editEtag) {
+    errorMsg = "Missing ETag for storylet file. Reload and try again.";
+    return false;
+  }
+  let candidate: unknown;
+  if (detailTab === "json") {
+    try {
+      candidate = JSON.parse(editJsonText);
+    } catch (err) {
+      errorMsg = `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`;
+      return false;
+    }
+  } else if (editDraft) {
+    candidate = editDraft;
+  } else {
+    return false;
+  }
+
+  const parsed = StoryletSourceSchema.safeParse(candidate);
+  if (!parsed.success) {
+    errorMsg = `Validation failed: ${formatZodError(parsed.error.issues)}`;
+    return false;
+  }
+  if (parsed.data.id !== selectedStorylet.id) {
+    errorMsg = `Storylet id "${parsed.data.id}" must stay "${selectedStorylet.id}" to match ${selectedStorylet.file}.`;
+    return false;
+  }
+
+  saving = true;
+  try {
+    const res = await studioApi.saveStorylet(
+      slug,
+      selectedStorylet.chunkId,
+      selectedStorylet.id,
+      parsed.data,
+      editEtag,
+    );
+    data = res.payload;
+    const updated = res.payload.storylets.find((s) => s.id === selectedStorylet.id) ?? null;
+    hydrateEditorFromStorylet(updated);
+    const storyletDiags = res.payload.diagnostics.filter(
+      (d) => d.storyletId === selectedStorylet.id || d.file === selectedStorylet.file,
+    );
+    const errs = storyletDiags.filter((d) => d.severity === "error").length;
+    const warns = storyletDiags.filter((d) => d.severity === "warning").length;
+    statusOk = errs === 0;
+    statusMsg = `Saved ${selectedStorylet.file} (${errs} error${errs === 1 ? "" : "s"}, ${warns} warning${warns === 1 ? "" : "s"}).`;
+    await workspace.refreshProjects();
+    return true;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 412) {
+      conflictMsg = `${selectedStorylet.file} changed on disk since you loaded it (412 Precondition Failed). Reload to inspect the latest file.`;
+    } else {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
+    return false;
+  } finally {
+    saving = false;
+  }
+}
+
+async function handleDeleteStorylet(): Promise<void> {
+  if (!slug || !selectedStorylet || !editEtag) return;
+  deleting = true;
+  errorMsg = "";
+  conflictMsg = "";
+  statusMsg = "";
+  const deletedFile = selectedStorylet.file;
+  const deletedId = selectedStorylet.id;
+  try {
+    const res = await studioApi.deleteStorylet(
+      slug,
+      selectedStorylet.chunkId,
+      selectedStorylet.id,
+      editEtag,
+    );
+    data = res.payload;
+    confirmDelete = false;
+    navHistory = navHistory.filter((id) => id !== deletedId);
+    const nextItem = res.payload.storylets[0] ?? null;
+    selectedId = nextItem?.id ?? "";
+    hydrateEditorFromStorylet(nextItem);
+    detailTab = "inspect";
+    statusOk = true;
+    statusMsg = `Deleted ${deletedFile}.`;
+    await workspace.refreshProjects();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 412) {
+      conflictMsg = `${deletedFile} changed on disk before delete (412). Reload first.`;
+    } else {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
+  } finally {
+    deleting = false;
+  }
+}
+
+function openCreateForm(): void {
+  if (!data) return;
+  creatingNew = true;
+  createError = "";
+  confirmDelete = false;
+  newChunkId =
+    selectedChunk !== "all"
+      ? selectedChunk
+      : (selectedStorylet?.chunkId ?? data.chunks[0]?.id ?? "global");
+  newStoryletId = "";
+  newStoryletTitle = "";
+  newStoryletBgTag = selectedStorylet?.bgTag ?? data.knownBgTags[0] ?? "scene_default";
+  newStoryletBeat = false;
+  mobileShowingDetail = true;
+}
+
+async function handleCreateStorylet(e: SubmitEvent): Promise<void> {
+  e.preventDefault();
+  if (!slug || !data) return;
+  createError = "";
+  const id = newStoryletId.trim();
+  const title = newStoryletTitle.trim();
+  const bgTag = newStoryletBgTag.trim();
+  const chunkId = newChunkId.trim();
+
+  if (!EntityIdSchema.safeParse(id).success) {
+    createError = "ID must be a valid snake_case/kebab-case identifier (letters, digits, _ or -).";
+    return;
+  }
+  if (data.storylets.some((s) => s.id === id)) {
+    createError = `Storylet "${id}" already exists in this world.`;
+    return;
+  }
+  if (!title) {
+    createError = "Title is required.";
+    return;
+  }
+  if (!EntityIdSchema.safeParse(bgTag).success) {
+    createError = "bgTag must be a valid identifier (e.g. rocky_base).";
+    return;
+  }
+
+  const starter: StoryletSource = {
+    id,
+    bgTag,
+    isBeatCheckpoint: newStoryletBeat,
+    priority: 0,
+    weight: 1,
+    cooldownTurns: 0,
+    repeatable: false,
+    title,
+    body: "Write the opening scene narration here.",
+    actions: [
+      {
+        id: "continue",
+        label: "Continue",
+        outcomeText: "Describe the outcome of this choice.",
+        timeCost: 1,
+        effects: [],
+      },
+    ],
+  };
+
+  saving = true;
+  try {
+    const res = await studioApi.createStorylet(slug, chunkId, starter);
+    data = res.payload;
+    creatingNew = false;
+    selectedId = id;
+    const created = res.payload.storylets.find((s) => s.id === id) ?? null;
+    hydrateEditorFromStorylet(created);
+    detailTab = "edit";
+    activeLocale = res.payload.defaultLocale;
+    statusOk = true;
+    statusMsg = `Created storylets/${chunkId}/${id}.json.`;
+    await workspace.refreshProjects();
+  } catch (err) {
+    createError = err instanceof Error ? err.message : String(err);
+  } finally {
+    saving = false;
+  }
+}
 
 function localizedTitle(s: StudioStoryletItem, lang: string): string {
   const t = s.translations[lang]?.title;
@@ -233,8 +668,6 @@ const groupedStorylets = $derived.by(() => {
     .map(([chunkId, items]) => ({ chunkId, items }));
 });
 
-const selectedStorylet = $derived(selectedId ? (storyletById.get(selectedId) ?? null) : null);
-
 const selectedDiagnostics = $derived.by((): HarnessDiagnostic[] => {
   if (!selectedStorylet || !data) return [];
   return data.diagnostics.filter(
@@ -258,9 +691,13 @@ const globalLoadErrors = $derived.by((): HarnessDiagnostic[] => {
   );
 });
 
+const activeBgTag = $derived(
+  detailTab === "edit" && editDraft ? editDraft.bgTag : (selectedStorylet?.bgTag ?? ""),
+);
+
 const selectedSceneThumb = $derived.by(() => {
-  if (!selectedStorylet || !previewOriginBase) return null;
-  const asset = sceneAssets[selectedStorylet.bgTag];
+  if (!activeBgTag || !previewOriginBase) return null;
+  const asset = sceneAssets[activeBgTag];
   if (!asset) return null;
   return {
     src: `${previewOriginBase}/${asset.path.replace(/^\/+/, "")}`,
@@ -389,20 +826,55 @@ function formatEffect(e: Effect): {
   }
 }
 
-function selectStorylet(id: string, recordHistory = false): void {
+function commitSelectStorylet(id: string, recordHistory = false): void {
+  creatingNew = false;
+  pendingSwitchTarget = null;
+  errorMsg = "";
+  statusMsg = "";
   if (recordHistory && selectedId && selectedId !== id) {
     navHistory = [...navHistory.slice(-19), selectedId];
   }
   selectedId = id;
   mobileShowingDetail = true;
+  hydrateEditorFromStorylet(storyletById.get(id) ?? null);
+}
+
+function selectStorylet(id: string, recordHistory = false): void {
+  if (id === selectedId && !creatingNew) {
+    mobileShowingDetail = true;
+    return;
+  }
+  if (isDirty) {
+    pendingSwitchTarget = { id, recordHistory };
+    return;
+  }
+  commitSelectStorylet(id, recordHistory);
+}
+
+async function saveAndSwitch(): Promise<void> {
+  const target = pendingSwitchTarget;
+  if (!target) return;
+  const ok = await handleSave();
+  if (ok) {
+    commitSelectStorylet(target.id, target.recordHistory);
+  }
+}
+
+function discardAndSwitch(): void {
+  const target = pendingSwitchTarget;
+  if (!target) return;
+  commitSelectStorylet(target.id, target.recordHistory);
 }
 
 function goBackHistory(): void {
   const prev = navHistory[navHistory.length - 1];
   if (!prev) return;
+  if (isDirty) {
+    pendingSwitchTarget = { id: prev, recordHistory: false };
+    return;
+  }
   navHistory = navHistory.slice(0, -1);
-  selectedId = prev;
-  mobileShowingDetail = true;
+  commitSelectStorylet(prev, false);
 }
 
 function applyEntityFilter(kind: "flag" | "item" | "bgTag", id: string): void {
@@ -449,11 +921,18 @@ function handleListKeydown(e: KeyboardEvent): void {
       : Math.max(0, idx <= 0 ? 0 : idx - 1);
   const next = filteredStorylets[nextIdx];
   if (next) {
-    selectedId = next.id;
+    selectStorylet(next.id, false);
   }
 }
 
 function handleGlobalKeydown(e: KeyboardEvent): void {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+    if (detailTab === "edit" || detailTab === "json") {
+      e.preventDefault();
+      if (isDirty && !saving) void handleSave();
+    }
+    return;
+  }
   if (
     e.key === "/" &&
     !e.metaKey &&
@@ -502,7 +981,7 @@ async function loadSceneManifest(): Promise<void> {
   }
 }
 
-async function loadStorylets(silent = false): Promise<void> {
+async function loadStorylets(silent = false, forceHydrate = false): Promise<void> {
   if (!slug) return;
   if (silent) refreshing = true;
   else loading = true;
@@ -514,12 +993,20 @@ async function loadStorylets(silent = false): Promise<void> {
       activeLocale = res.defaultLocale;
     }
     const queryId = page.url.searchParams.get("id");
-    if (!selectedId || !res.storylets.some((s) => s.id === selectedId)) {
+    let nextSelected = selectedId;
+    if (!nextSelected || !res.storylets.some((s) => s.id === nextSelected)) {
       if (queryId && res.storylets.some((s) => s.id === queryId)) {
-        selectedId = queryId;
+        nextSelected = queryId;
       } else {
-        selectedId = res.storylets[0]?.id ?? "";
+        nextSelected = res.storylets[0]?.id ?? "";
       }
+    }
+    selectedId = nextSelected;
+    const item = res.storylets.find((s) => s.id === nextSelected) ?? null;
+    if (forceHydrate || !isDirty) {
+      hydrateEditorFromStorylet(item);
+    } else {
+      externalChangeNotice = true;
     }
     void loadSceneManifest();
   } catch (err) {
@@ -539,8 +1026,12 @@ $effect(() => {
     clearAllFilters();
     activeLocale = "";
     compareLocales = false;
+    detailTab = "inspect";
+    creatingNew = false;
     mobileShowingDetail = false;
-    void loadStorylets(false);
+    statusMsg = "";
+    conflictMsg = "";
+    void loadStorylets(false, true);
   }
 });
 
@@ -554,7 +1045,11 @@ $effect(() => {
         ev.type === "simulation_completed" ||
         ev.type === "build_completed"
       ) {
-        void loadStorylets(true);
+        if (isDirty) {
+          externalChangeNotice = true;
+        } else {
+          void loadStorylets(true, true);
+        }
         void workspace.refreshProjects();
       }
     },
@@ -585,7 +1080,7 @@ const inspectCliCmd = $derived(
 <WorldMeridian
   {slug}
   activeStage="storylets"
-  subtitle="Browse narrative storylets, eligibility rules, choices, translations, and flag links"
+  subtitle="Browse and edit narrative storylets, rules, choices, and translations"
 >
   {#snippet actions()}
     {#if hasMultipleLocales}
@@ -594,14 +1089,18 @@ const inspectCliCmd = $derived(
           <button
             type="button"
             class:active={activeLocale === loc}
-            onclick={() => (activeLocale = loc)}
+            onclick={() => setActiveLocale(loc)}
           >
             {loc.toUpperCase()}
           </button>
         {/each}
       </div>
     {/if}
-    <span class="sse-pill" class:connected={sseConnected} title={sseConnected ? "Live file sync active" : "Reconnecting file watcher"}>
+    <span
+      class="sse-pill"
+      class:connected={sseConnected}
+      title={sseConnected ? "Live file sync active" : "Reconnecting file watcher"}
+    >
       <span class="sse-dot"></span>
       <span>{sseConnected ? "Live" : "Sync"}</span>
     </span>
@@ -609,7 +1108,7 @@ const inspectCliCmd = $derived(
       type="button"
       class="btn"
       disabled={loading || refreshing}
-      onclick={() => loadStorylets(true)}
+      onclick={() => loadStorylets(true, true)}
     >
       <Icon name="refresh" size={14} />
       <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
@@ -622,7 +1121,65 @@ const inspectCliCmd = $derived(
     <div class="top-alert">
       <div class="banner banner-danger" role="alert">
         <span>{errorMsg}</span>
-        <button type="button" class="btn btn-sm" onclick={() => loadStorylets(false)}>Retry</button>
+        <button type="button" class="btn btn-sm" onclick={() => (errorMsg = "")}>Dismiss</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if statusMsg}
+    <div class="top-alert">
+      <div
+        class="banner"
+        class:banner-success={statusOk}
+        class:banner-warning={!statusOk}
+        role="status"
+      >
+        <span>{statusMsg}</span>
+        <button type="button" class="btn btn-sm" onclick={() => (statusMsg = "")}>Dismiss</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if conflictMsg}
+    <div class="top-alert">
+      <div class="banner banner-warning" role="alert">
+        <span>{conflictMsg}</span>
+        <button type="button" class="btn btn-sm" onclick={() => loadStorylets(true, true)}>
+          Reload from disk
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if externalChangeNotice && !conflictMsg}
+    <div class="top-alert">
+      <div class="banner banner-warning" role="status">
+        <span>Storylet files changed on disk while you have unsaved edits.</span>
+        <button type="button" class="btn btn-sm" onclick={() => loadStorylets(true, true)}>
+          Reload from disk
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if pendingSwitchTarget}
+    <div class="top-alert">
+      <div class="banner banner-warning" role="alert">
+        <span>
+          You have unsaved edits on <code class="mono">{selectedId}</code> before switching to
+          <code class="mono">{pendingSwitchTarget.id}</code>.
+        </span>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-sm btn-primary" disabled={saving} onclick={saveAndSwitch}>
+            Save & Switch
+          </button>
+          <button type="button" class="btn btn-sm" onclick={discardAndSwitch}>
+            Discard & Switch
+          </button>
+          <button type="button" class="btn btn-sm btn-ghost" onclick={() => (pendingSwitchTarget = null)}>
+            Stay
+          </button>
+        </div>
       </div>
     </div>
   {/if}
@@ -659,20 +1216,21 @@ const inspectCliCmd = $derived(
         </div>
       </section>
     </div>
-  {:else if data && data.storylets.length === 0}
+  {:else if data && data.storylets.length === 0 && !creatingNew}
     <div class="empty-wrap">
       <section class="panel empty-panel">
         <Icon name="book" size={30} />
         <h2>No storylets found in this world</h2>
         <p>
-          Add JSON files under <code class="mono">storylets/&lt;chunkId&gt;/&lt;id&gt;.json</code> or <code class="mono">storylets/global/</code> and Studio will pick them up automatically.
+          Create your first storylet directly in Studio or add JSON files under
+          <code class="mono">storylets/&lt;chunkId&gt;/&lt;id&gt;.json</code>.
         </p>
         <div class="empty-actions">
-          <a class="btn btn-primary" href="/projects/{slug}/recipe">Open World Config</a>
-          <button type="button" class="btn" onclick={() => loadStorylets(true)}>
-            <Icon name="refresh" size={14} />
-            <span>Rescan</span>
+          <button type="button" class="btn btn-primary" onclick={openCreateForm}>
+            <Icon name="plus" size={14} />
+            <span>New Storylet</span>
           </button>
+          <a class="btn" href="/projects/{slug}/recipe">Open World Config</a>
         </div>
       </section>
     </div>
@@ -681,28 +1239,39 @@ const inspectCliCmd = $derived(
       <!-- LEFT PANE: STORYLET INDEX -->
       <aside class="index-pane" aria-label="Storylet index">
         <div class="index-controls">
-          <div class="search-box">
-            <span class="search-icon"><Icon name="search" size={14} /></span>
-            <input
-              bind:this={searchInputEl}
-              type="search"
-              class="input search-input"
-              placeholder="Search id, title, prose, flag, bgTag..."
-              aria-label="Search storylets"
-              bind:value={searchQuery}
-            />
-            {#if searchQuery}
-              <button
-                type="button"
-                class="search-clear"
-                aria-label="Clear search"
-                onclick={() => (searchQuery = "")}
-              >
-                <Icon name="close" size={13} />
-              </button>
-            {:else}
-              <kbd class="search-kbd mono" aria-hidden="true">/</kbd>
-            {/if}
+          <div class="search-row">
+            <div class="search-box">
+              <span class="search-icon"><Icon name="search" size={14} /></span>
+              <input
+                bind:this={searchInputEl}
+                type="search"
+                class="input search-input"
+                placeholder="Search id, title, prose, flag..."
+                aria-label="Search storylets"
+                bind:value={searchQuery}
+              />
+              {#if searchQuery}
+                <button
+                  type="button"
+                  class="search-clear"
+                  aria-label="Clear search"
+                  onclick={() => (searchQuery = "")}
+                >
+                  <Icon name="close" size={13} />
+                </button>
+              {:else}
+                <kbd class="search-kbd mono" aria-hidden="true">/</kbd>
+              {/if}
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-primary new-btn"
+              title="Create new storylet"
+              onclick={openCreateForm}
+            >
+              <Icon name="plus" size={13} />
+              <span>New</span>
+            </button>
           </div>
 
           <div class="select-row">
@@ -845,7 +1414,7 @@ const inspectCliCmd = $derived(
                 </div>
               {/if}
               {#each group.items as item}
-                {@const isSelected = item.id === selectedId}
+                {@const isSelected = !creatingNew && item.id === selectedId}
                 {@const displayTitle = localizedTitle(item, activeLocale || defaultLocale)}
                 {@const missingActiveLocale =
                   activeLocale &&
@@ -890,7 +1459,9 @@ const inspectCliCmd = $derived(
                   <div class="row-sub">
                     <span class="mono row-id">{item.id}</span>
                     <span class="row-sep" aria-hidden="true">·</span>
-                    <span class="tabular">{item.actions.length} choice{item.actions.length === 1 ? "" : "s"}</span>
+                    <span class="tabular"
+                      >{item.actions.length} choice{item.actions.length === 1 ? "" : "s"}</span
+                    >
                     {#if item.priority !== 0}
                       <span class="row-sep" aria-hidden="true">·</span>
                       <span class="mono tabular">P{item.priority}</span>
@@ -911,12 +1482,117 @@ const inspectCliCmd = $derived(
         </div>
       </aside>
 
-      <!-- RIGHT PANE: STORYLET INSPECTOR -->
+      <!-- RIGHT PANE: CREATE OR INSPECT / EDIT STORYLET -->
       <section class="detail-pane" aria-label="Storylet inspector">
-        {#if !selectedStorylet}
+        {#if creatingNew}
+          <div class="detail-inner">
+            <div class="mobile-back-row">
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost"
+                onclick={() => {
+                  creatingNew = false;
+                  mobileShowingDetail = false;
+                }}
+              >
+                <Icon name="arrow-left" size={14} />
+                <span>All storylets</span>
+              </button>
+            </div>
+
+            <header class="detail-header">
+              <div class="detail-title-col">
+                <div class="title-line">
+                  <h2>New Storylet</h2>
+                </div>
+                <div class="file-line">
+                  <span class="mono">
+                    storylets/{newChunkId || "<chunk>"}/{newStoryletId.trim() || "<id>"}.json
+                  </span>
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm" onclick={() => (creatingNew = false)}>
+                Cancel
+              </button>
+            </header>
+
+            {#if createError}
+              <div class="banner banner-danger" role="alert"><span>{createError}</span></div>
+            {/if}
+
+            <form class="create-form" onsubmit={handleCreateStorylet}>
+              <div class="create-grid">
+                <label class="field">
+                  <span class="field-label">Chunk</span>
+                  <select class="select mono" bind:value={newChunkId}>
+                    {#each data.chunks as ch}
+                      <option value={ch.id}>{ch.id}</option>
+                    {/each}
+                    {#if !data.chunks.some((c) => c.id === "global")}
+                      <option value="global">global</option>
+                    {/if}
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">Storylet ID (filename stem)</span>
+                  <input
+                    type="text"
+                    class="input mono"
+                    placeholder="e.g. s13_fog_signal"
+                    required
+                    bind:value={newStoryletId}
+                  />
+                </label>
+              </div>
+
+              <label class="field">
+                <span class="field-label">Title ({defaultLocale.toUpperCase()})</span>
+                <input
+                  type="text"
+                  class="input"
+                  placeholder="Storylet headline"
+                  required
+                  bind:value={newStoryletTitle}
+                />
+              </label>
+
+              <label class="field">
+                <span class="field-label">Scene bgTag</span>
+                <input
+                  type="text"
+                  class="input mono"
+                  list="create-bg-tags"
+                  required
+                  bind:value={newStoryletBgTag}
+                />
+                <datalist id="create-bg-tags">
+                  {#each data.knownBgTags as tag}
+                    <option value={tag}></option>
+                  {/each}
+                </datalist>
+              </label>
+
+              <label class="create-check">
+                <input type="checkbox" bind:checked={newStoryletBeat} />
+                <span>Mark as Beat Checkpoint</span>
+              </label>
+
+              <div class="create-actions">
+                <button type="submit" class="btn btn-primary" disabled={saving}>
+                  <Icon name="plus" size={14} />
+                  <span>{saving ? "Creating..." : "Create Storylet"}</span>
+                </button>
+                <button type="button" class="btn" onclick={() => (creatingNew = false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        {:else if !selectedStorylet}
           <div class="detail-empty">
             <Icon name="book" size={26} />
-            <p>Select a storylet from the index to inspect its prose, rules, and choices.</p>
+            <p>Select a storylet from the index to inspect or edit its prose, rules, and choices.</p>
           </div>
         {:else}
           {@const currentLocale = activeLocale || defaultLocale}
@@ -943,9 +1619,16 @@ const inspectCliCmd = $derived(
                   </button>
                 {/if}
                 <div class="title-line">
-                  <h2>{localizedTitle(selectedStorylet, currentLocale)}</h2>
-                  {#if selectedStorylet.isBeatCheckpoint}
+                  <h2>
+                    {detailTab === "edit" && editDraft && !editingSecondaryLocale
+                      ? editDraft.title || selectedStorylet.id
+                      : localizedTitle(selectedStorylet, currentLocale)}
+                  </h2>
+                  {#if (detailTab === "edit" && editDraft ? editDraft.isBeatCheckpoint : selectedStorylet.isBeatCheckpoint)}
                     <span class="badge badge-accent">Beat Checkpoint</span>
+                  {/if}
+                  {#if isDirty}
+                    <span class="badge badge-warning">Unsaved</span>
                   {/if}
                 </div>
                 <div class="file-line">
@@ -975,13 +1658,13 @@ const inspectCliCmd = $derived(
                     <span>Compare {defaultLocale.toUpperCase()} / {compareLocale.toUpperCase()}</span>
                   </button>
                 {/if}
-                <div class="segmented" role="tablist" aria-label="Inspector mode">
+                <div class="segmented" role="tablist" aria-label="Storylet view mode">
                   <button
                     type="button"
                     role="tab"
                     aria-selected={detailTab === "inspect"}
                     class:active={detailTab === "inspect"}
-                    onclick={() => (detailTab = "inspect")}
+                    onclick={() => switchDetailTab("inspect")}
                   >
                     <Icon name="sliders" size={13} />
                     <span>Inspect</span>
@@ -989,9 +1672,19 @@ const inspectCliCmd = $derived(
                   <button
                     type="button"
                     role="tab"
+                    aria-selected={detailTab === "edit"}
+                    class:active={detailTab === "edit"}
+                    onclick={() => switchDetailTab("edit")}
+                  >
+                    <Icon name="edit" size={13} />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
                     aria-selected={detailTab === "json"}
                     class:active={detailTab === "json"}
-                    onclick={() => (detailTab = "json")}
+                    onclick={() => switchDetailTab("json")}
                   >
                     <Icon name="code" size={13} />
                     <span>Raw JSON</span>
@@ -999,6 +1692,79 @@ const inspectCliCmd = $derived(
                 </div>
               </div>
             </header>
+
+            <!-- SAVE / DELETE TOOLBAR (Edit & Raw JSON modes) -->
+            {#if detailTab === "edit" || detailTab === "json"}
+              <div class="editor-toolbar">
+                <div class="toolbar-left">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-primary"
+                    disabled={!isDirty || saving}
+                    onclick={handleSave}
+                  >
+                    <Icon name="save" size={13} />
+                    <span>
+                      {saving
+                        ? "Saving..."
+                        : editingSecondaryLocale
+                          ? `Save ${activeLocale.toUpperCase()} Translation`
+                          : "Save Storylet"}
+                    </span>
+                  </button>
+                  {#if isDirty}
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      disabled={saving}
+                      onclick={revertEdits}
+                    >
+                      Revert
+                    </button>
+                  {/if}
+                  <span class="toolbar-hint">
+                    {#if editingSecondaryLocale}
+                      Editing <code class="mono">locales/{activeLocale}/{selectedStorylet.chunkId}.json</code>
+                    {:else}
+                      ETag-guarded write to <code class="mono">{selectedStorylet.file}</code> · <kbd class="mono">⌘S</kbd>
+                    {/if}
+                  </span>
+                </div>
+
+                {#if !editingSecondaryLocale}
+                  <div class="toolbar-right">
+                    {#if confirmDelete}
+                      <span class="delete-prompt">Delete file?</span>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-danger"
+                        disabled={deleting}
+                        onclick={handleDeleteStorylet}
+                      >
+                        {deleting ? "Deleting..." : "Confirm Delete"}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        disabled={deleting}
+                        onclick={() => (confirmDelete = false)}
+                      >
+                        Cancel
+                      </button>
+                    {:else}
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-ghost delete-trigger"
+                        onclick={() => (confirmDelete = true)}
+                      >
+                        <Icon name="trash" size={13} />
+                        <span>Delete</span>
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
 
             {#if selectedDiagnostics.length > 0}
               <DiagnosticsPanel
@@ -1012,7 +1778,7 @@ const inspectCliCmd = $derived(
               <section class="panel json-panel">
                 <div class="panel-header">
                   <div class="json-header-left">
-                    <h2>Source File</h2>
+                    <h2>Raw Source JSON</h2>
                     <span class="mono json-file-label">{selectedStorylet.file}</span>
                   </div>
                   <div class="json-header-actions">
@@ -1024,22 +1790,129 @@ const inspectCliCmd = $derived(
                       <Icon name={copiedKey === "cli" ? "check" : "copy"} size={13} />
                       <span>{copiedKey === "cli" ? "Copied CLI" : "Copy inspect CLI"}</span>
                     </button>
-                    {#if selectedStorylet.rawJson}
-                      <button
-                        type="button"
-                        class="btn btn-sm"
-                        onclick={() => copyText("json", selectedStorylet.rawJson ?? "")}
-                      >
-                        <Icon name={copiedKey === "json" ? "check" : "copy"} size={13} />
-                        <span>{copiedKey === "json" ? "Copied JSON" : "Copy JSON"}</span>
-                      </button>
-                    {/if}
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onclick={() => copyText("json", editJsonText)}
+                    >
+                      <Icon name={copiedKey === "json" ? "check" : "copy"} size={13} />
+                      <span>{copiedKey === "json" ? "Copied JSON" : "Copy JSON"}</span>
+                    </button>
                   </div>
                 </div>
-                <pre class="code-viewer mono"><code>{selectedStorylet.rawJson ?? "Source file unavailable."}</code></pre>
+                <textarea
+                  class="code-editor mono"
+                  spellcheck="false"
+                  aria-label="Raw storylet JSON editor"
+                  bind:value={editJsonText}
+                ></textarea>
               </section>
+            {:else if detailTab === "edit"}
+              {#if editingSecondaryLocale && localeDraft}
+                <section class="locale-editor">
+                  <div class="locale-banner">
+                    <span>
+                      Editing <strong>{activeLocale.toUpperCase()}</strong> overlay strings for
+                      <code class="mono">{selectedStorylet.id}</code>.
+                    </span>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      onclick={() => setActiveLocale(defaultLocale)}
+                    >
+                      Edit {defaultLocale.toUpperCase()} structure & rules
+                    </button>
+                  </div>
+
+                  <div class="edit-surface">
+                    <div class="field">
+                      <span class="field-label">Title ({activeLocale.toUpperCase()})</span>
+                      <div class="ref-source">
+                        <span class="mono ref-tag">{defaultLocale.toUpperCase()}</span>
+                        <span>{selectedStorylet.title}</span>
+                      </div>
+                      <input
+                        type="text"
+                        class="input"
+                        placeholder="Translate title..."
+                        bind:value={localeDraft.title}
+                      />
+                    </div>
+
+                    <div class="field">
+                      <span class="field-label">Body ({activeLocale.toUpperCase()})</span>
+                      <div class="ref-source">
+                        <span class="mono ref-tag">{defaultLocale.toUpperCase()}</span>
+                        <span>{selectedStorylet.body}</span>
+                      </div>
+                      <textarea
+                        class="textarea"
+                        rows="4"
+                        placeholder="Translate narrative body..."
+                        bind:value={localeDraft.body}
+                      ></textarea>
+                    </div>
+                  </div>
+
+                  <div class="detail-section">
+                    <h3 class="section-heading">Choice Translations ({activeLocale.toUpperCase()})</h3>
+                    <div class="actions-list">
+                      {#each selectedStorylet.actions as act, idx}
+                        {@const actEntry = localeDraft.actions[act.id]}
+                        {#if actEntry}
+                          <div class="action-item">
+                            <div class="action-title-group">
+                              <span class="action-index mono tabular">{idx + 1}</span>
+                              <span class="mono action-id">{act.id}</span>
+                            </div>
+
+                            <div class="field">
+                              <span class="field-label">Choice Label</span>
+                              <div class="ref-source">
+                                <span class="mono ref-tag">{defaultLocale.toUpperCase()}</span>
+                                <span>{act.label}</span>
+                              </div>
+                              <input
+                                type="text"
+                                class="input"
+                                placeholder="Translate choice label..."
+                                bind:value={actEntry.label}
+                              />
+                            </div>
+
+                            <div class="field">
+                              <span class="field-label">Outcome Text</span>
+                              <div class="ref-source">
+                                <span class="mono ref-tag">{defaultLocale.toUpperCase()}</span>
+                                <span>{act.outcomeText}</span>
+                              </div>
+                              <textarea
+                                class="textarea"
+                                rows="2"
+                                placeholder="Translate outcome text..."
+                                bind:value={actEntry.outcomeText}
+                              ></textarea>
+                            </div>
+                          </div>
+                        {/if}
+                      {/each}
+                    </div>
+                  </div>
+                </section>
+              {:else if editDraft}
+                <StoryletEditorForm
+                  draft={editDraft}
+                  {data}
+                  sceneThumb={selectedSceneThumb}
+                  {knownFlags}
+                  {statLabels}
+                  {axisLabels}
+                  {itemLabels}
+                  onChange={(next) => (editDraft = next)}
+                />
+              {/if}
             {:else}
-              <!-- METADATA SPECS STRIP -->
+              <!-- INSPECT MODE -->
               <dl class="specs-strip" aria-label="Storylet scheduling metadata">
                 <div class="spec-cell">
                   <dt>Chunk</dt>
@@ -1056,7 +1929,9 @@ const inspectCliCmd = $derived(
                 <div class="spec-cell">
                   <dt>Cooldown</dt>
                   <dd class="tabular">
-                    {selectedStorylet.cooldownTurns} turn{selectedStorylet.cooldownTurns === 1 ? "" : "s"}
+                    {selectedStorylet.cooldownTurns} turn{selectedStorylet.cooldownTurns === 1
+                      ? ""
+                      : "s"}
                   </dd>
                 </div>
                 <div class="spec-cell">
@@ -1099,7 +1974,8 @@ const inspectCliCmd = $derived(
                     <button
                       type="button"
                       class="tag-chip tag-clickable"
-                      class:tag-active={entityFilter?.kind === "bgTag" && entityFilter.id === selectedStorylet.bgTag}
+                      class:tag-active={entityFilter?.kind === "bgTag" &&
+                        entityFilter.id === selectedStorylet.bgTag}
                       title="Filter storylets sharing bgTag {selectedStorylet.bgTag}"
                       onclick={() => applyEntityFilter("bgTag", selectedStorylet.bgTag)}
                     >
@@ -1214,12 +2090,16 @@ const inspectCliCmd = $derived(
                       onSelectEntity={(kind, id) => applyEntityFilter(kind, id)}
                     />
                   {:else}
-                    <p class="quiet-note">No storylet-level predicate — eligible whenever its chunk is active.</p>
+                    <p class="quiet-note">
+                      No storylet-level predicate — eligible whenever its chunk is active.
+                    </p>
                   {/if}
 
                   {#if chunkInfo?.loadTrigger}
                     <div class="chunk-trigger-row">
-                      <span class="chunk-trigger-label">Chunk trigger (<code class="mono">{selectedStorylet.chunkId}</code>)</span>
+                      <span class="chunk-trigger-label"
+                        >Chunk trigger (<code class="mono">{selectedStorylet.chunkId}</code>)</span
+                      >
                       <PredicateView
                         predicate={chunkInfo.loadTrigger}
                         {statLabels}
@@ -1429,7 +2309,9 @@ const inspectCliCmd = $derived(
                           {/if}
 
                           {#if link.producers.length === 0 && link.consumers.length === 0}
-                            <span class="quiet-note">No other storylets or endings reference this {link.kind}.</span>
+                            <span class="quiet-note"
+                              >No other storylets or endings reference this {link.kind}.</span
+                            >
                           {/if}
                         </div>
                       </div>
@@ -1480,7 +2362,14 @@ const inspectCliCmd = $derived(
     min-height: 0;
   }
   .top-alert {
-    padding: 12px 24px 0;
+    padding: 10px 24px 0;
+  }
+  .banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
   }
   .empty-wrap {
     padding: 36px 24px;
@@ -1535,10 +2424,22 @@ const inspectCliCmd = $derived(
     gap: 9px;
     background: var(--bg-surface);
   }
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
   .search-box {
     position: relative;
     display: flex;
     align-items: center;
+    flex: 1;
+    min-width: 0;
+  }
+  .new-btn {
+    min-height: 34px;
+    padding: 6px 10px;
+    flex-shrink: 0;
   }
   .search-icon {
     position: absolute;
@@ -1629,7 +2530,6 @@ const inspectCliCmd = $derived(
     border-color: var(--danger);
     color: #fff;
   }
-
   .active-entity-filter {
     display: flex;
     align-items: center;
@@ -1660,7 +2560,6 @@ const inspectCliCmd = $derived(
   .entity-clear:hover {
     background: rgba(194, 82, 40, 0.14);
   }
-
   .index-meta {
     display: flex;
     align-items: center;
@@ -1681,14 +2580,12 @@ const inspectCliCmd = $derived(
   .link-reset:hover {
     text-decoration: underline;
   }
-
   .skeleton-rows {
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
-
   .index-list {
     flex: 1;
     overflow-y: auto;
@@ -1707,7 +2604,6 @@ const inspectCliCmd = $derived(
   .index-empty p {
     margin: 0;
   }
-
   .chunk-divider {
     position: sticky;
     top: 0;
@@ -1730,7 +2626,6 @@ const inspectCliCmd = $derived(
     font-size: 11px;
     color: var(--ink-muted);
   }
-
   .storylet-row {
     width: 100%;
     text-align: left;
@@ -1854,12 +2749,11 @@ const inspectCliCmd = $derived(
     padding: 24px 30px 56px;
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 20px;
   }
   .mobile-back-row {
     display: none;
   }
-
   .detail-header {
     display: flex;
     align-items: flex-start;
@@ -1950,6 +2844,121 @@ const inspectCliCmd = $derived(
     background: var(--rail-bg-hover);
     border-color: var(--rail-bg-hover);
     color: #fff;
+  }
+
+  /* Editor Toolbar */
+  .editor-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+  .toolbar-left,
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .toolbar-hint {
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .delete-prompt {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--danger);
+  }
+  .delete-trigger:hover {
+    color: var(--danger);
+  }
+
+  /* Create New Storylet Form */
+  .create-form {
+    padding: 20px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 640px;
+  }
+  .create-grid {
+    display: grid;
+    grid-template-columns: minmax(150px, 1fr) minmax(200px, 1.4fr);
+    gap: 12px;
+  }
+  .create-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .create-check input {
+    accent-color: var(--accent);
+    width: 15px;
+    height: 15px;
+  }
+  .create-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  /* Secondary Locale Editor */
+  .locale-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .locale-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+    font-size: 13px;
+    color: var(--ink-secondary);
+  }
+  .edit-surface {
+    padding: 16px 18px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ref-source {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-ground);
+    border: 1px solid var(--border-subtle);
+    font-size: 12.5px;
+    color: var(--ink-secondary);
+    line-height: 1.5;
+  }
+  .ref-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    flex-shrink: 0;
   }
 
   /* Metadata Specs Strip */
@@ -2424,7 +3433,7 @@ const inspectCliCmd = $derived(
     color: var(--ink-secondary);
   }
 
-  /* Raw JSON Viewer */
+  /* Raw JSON Editor */
   .json-panel {
     overflow: hidden;
   }
@@ -2444,15 +3453,21 @@ const inspectCliCmd = $derived(
     gap: 6px;
     flex-wrap: wrap;
   }
-  .code-viewer {
+  .code-editor {
+    display: block;
+    width: 100%;
+    min-height: 520px;
     margin: 0;
     padding: 18px 20px;
+    border: none;
     background: var(--bg-code);
     color: #e6eef3;
     font-size: 12.5px;
     line-height: 1.6;
-    overflow-x: auto;
-    max-height: 68vh;
+    resize: vertical;
+  }
+  .code-editor:focus {
+    outline: none;
   }
 
   /* Responsive */
@@ -2493,7 +3508,8 @@ const inspectCliCmd = $derived(
     }
     .compare-grid,
     .action-compare-grid,
-    .link-row {
+    .link-row,
+    .create-grid {
       grid-template-columns: 1fr;
     }
   }
