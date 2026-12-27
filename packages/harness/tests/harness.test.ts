@@ -940,4 +940,117 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(html).toContain("Bot Strategy Breakdown");
     expect(html).toContain("Smart Human");
   });
+
+  test("Monte Carlo and replay initialize identityPool jobProfiles initialFlags", () => {
+    const bundle = loadMiniIslandBundle();
+    const jobBundle: WorldBundleData = {
+      ...bundle,
+      identityPool: {
+        schemaVersion: 1,
+        countries: [
+          {
+            code: "TH",
+            weight: 100,
+            labels: { en: "Thailand" },
+            names: { en: ["Alex"] },
+            cities: { en: ["Bangkok"] },
+          },
+        ],
+        jobs: { en: ["Developer", "Rider"] },
+        jobWeights: [50, 50],
+        jobProfiles: [
+          { id: "dev", activeFlag: "flag_job_dev", initialFlags: ["flag_job_dev"] },
+          { id: "rider", activeFlag: "flag_job_rider", initialFlags: ["flag_job_rider"] },
+        ],
+      },
+      globalChunk: {
+        ...bundle.globalChunk,
+        maxPhase: 2,
+        ticksPerPhase: 2,
+        focusLoop: undefined,
+        endings: [
+          {
+            id: "end_done",
+            category: "rescue",
+            priority: 1,
+            titleKey: "e.done",
+            epilogueKey: "e.done.s",
+            bgTag: "bg_dock",
+            trigger: { op: "cmp_phase", cmp: "gte", value: 2 },
+          },
+        ],
+        globalStorylets: [
+          {
+            id: "dev_only_arc",
+            chunkId: "global",
+            titleKey: "s.dev.t",
+            bodyKey: "s.dev.b",
+            bgTag: "bg_dock",
+            isBeatCheckpoint: true,
+            priority: 1,
+            weight: 10,
+            cooldownTurns: 0,
+            repeatable: false,
+            condition: { op: "has_flag", flag: "flag_job_dev" },
+            actions: [
+              {
+                id: "code_ship",
+                labelKey: "s.dev.a",
+                outcomeTextKey: "s.dev.o",
+                timeCost: 2,
+                effects: [],
+              },
+            ],
+          },
+          {
+            id: "rider_only_arc",
+            chunkId: "global",
+            titleKey: "s.rider.t",
+            bodyKey: "s.rider.b",
+            bgTag: "bg_dock",
+            isBeatCheckpoint: true,
+            priority: 1,
+            weight: 10,
+            cooldownTurns: 0,
+            repeatable: false,
+            condition: { op: "has_flag", flag: "flag_job_rider" },
+            actions: [
+              {
+                id: "deliver_fast",
+                labelKey: "s.rider.a",
+                outcomeTextKey: "s.rider.o",
+                timeCost: 2,
+                effects: [],
+              },
+            ],
+          },
+        ],
+      },
+      chunks: {
+        [bundle.manifest.initialChunkId]: {
+          chunkId: bundle.manifest.initialChunkId,
+          storylets: [],
+        },
+      },
+    };
+
+    const mc = runMonteCarlo(jobBundle, {
+      totalRuns: 40,
+      baseSeed: 1,
+      strategies: ["smart_human"],
+    });
+    expect(mc.storyletVisits.dev_only_arc).toBeGreaterThan(0);
+    expect(mc.storyletVisits.rider_only_arc).toBeGreaterThan(0);
+    expect((mc.storyletVisits.dev_only_arc ?? 0) + (mc.storyletVisits.rider_only_arc ?? 0)).toBe(
+      40,
+    );
+
+    const trace = replayRun(jobBundle, { seed: 1, strategy: "smart_human" });
+    const replayed = replayChoiceTrace(jobBundle, trace);
+    expect(
+      replayed.initialState.flags.includes("flag_job_dev") ||
+        replayed.initialState.flags.includes("flag_job_rider"),
+    ).toBe(true);
+    expect(replayed.ending?.id).toBe("end_done");
+  });
 });

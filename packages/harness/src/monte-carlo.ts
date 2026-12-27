@@ -704,6 +704,13 @@ function scoreExplorerNovelty(action: Action, state: GameState): number {
   for (const effect of action.effects) {
     if (effect.op === "set_flag" && !state.flags.includes(effect.flag)) score += 10;
     else if (effect.op === "add_item" && (state.inventory[effect.item] ?? 0) === 0) score += 10;
+    else if (
+      effect.op === "npc_spawn" &&
+      !Object.values(state.cast ?? {}).some(
+        (npc) => npc.templateId === effect.templateId && npc.status === "alive",
+      )
+    )
+      score += 10;
     else if (effect.op === "add_milestone" && !state.milestones.includes(effect.milestoneId))
       score += 4;
     else if (effect.op === "stat_set" && state.stats[effect.stat] !== effect.value) score += 6;
@@ -902,10 +909,16 @@ export function replayChoiceTrace(
   trace: ReplayTrace,
 ): ReplayedTraceResult {
   const { manifest, globalChunk, chunks, identityPool } = bundle;
-  const initialState = createInitialState(globalChunk, manifest, trace.seed);
   const personaIndices = identityPool
     ? rollPersonaIndices(trace.seed, identityPool, manifest.defaultLocale)
     : undefined;
+  const initialState = createInitialState(
+    globalChunk,
+    manifest,
+    trace.seed,
+    personaIndices,
+    identityPool,
+  );
 
   const storyletById = new Map<string, Storylet>();
   for (const s of globalChunk.globalStorylets) storyletById.set(s.id, s);
@@ -1034,6 +1047,8 @@ export function replayChoiceTrace(
       action.timeCost,
       globalChunk,
       storylet.id,
+      identityPool,
+      manifest.defaultLocale,
     );
     const reconciled = reconcileActiveFocus(rawNext, globalChunk);
     const nextState: GameState =
@@ -1078,7 +1093,7 @@ export interface ReplayRunOptions {
 }
 
 export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): ReplayTrace {
-  const { manifest, globalChunk, chunks } = bundle;
+  const { manifest, globalChunk, chunks, identityPool } = bundle;
   const strategy: BotStrategy = options.strategy ?? "random";
   const maxStoryletTurns = options.maxStoryletTurns ?? options.maxTurns ?? 100;
   const maxFocusTicks = options.maxFocusTicks ?? 240;
@@ -1090,7 +1105,10 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
     for (const s of ch.storylets) storyletById.set(s.id, s);
   }
 
-  let state = createInitialState(globalChunk, manifest, options.seed);
+  const personaIndices = identityPool
+    ? rollPersonaIndices(options.seed, identityPool, manifest.defaultLocale)
+    : undefined;
+  let state = createInitialState(globalChunk, manifest, options.seed, personaIndices, identityPool);
   state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
   let finishedEnding = evaluateEndingOrMaxPhase(state, globalChunk);
   let currentStorylet: Storylet | null = null;
@@ -1251,6 +1269,8 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
         chosen.timeCost,
         globalChunk,
         storylet.id,
+        identityPool,
+        manifest.defaultLocale,
       );
       const reconciled = reconcileActiveFocus(rawNext, globalChunk);
       const nextState: GameState =
@@ -1439,6 +1459,8 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       chosen.timeCost,
       globalChunk,
       storylet.id,
+      identityPool,
+      manifest.defaultLocale,
     );
     const reconciled = reconcileActiveFocus(rawNext, globalChunk);
     const nextState: GameState =
@@ -1505,7 +1527,7 @@ export function runMonteCarlo(
   const maxEndingShareCap = options.maxEndingShare ?? 0.3;
   const minStoryletsPerChunk = options.minStoryletsPerChunk ?? 5;
 
-  const { manifest, globalChunk, chunks } = bundle;
+  const { manifest, globalChunk, chunks, identityPool } = bundle;
   const storyletById = new Map<string, Storylet>();
   for (const s of globalChunk.globalStorylets) storyletById.set(s.id, s);
   for (const ch of Object.values(chunks)) {
@@ -1567,7 +1589,10 @@ export function runMonteCarlo(
       totalRuns++;
       stratRuns++;
       const seed = baseSeed + sIdx * 100_000 + r;
-      let state = createInitialState(globalChunk, manifest, seed);
+      const personaIndices = identityPool
+        ? rollPersonaIndices(seed, identityPool, manifest.defaultLocale)
+        : undefined;
+      let state = createInitialState(globalChunk, manifest, seed, personaIndices, identityPool);
       const botRng = new SeededRNG(seed ^ 0x9e3779b9);
       const choiceTrace: string[] = [];
       const visitedInRun = new Set<string>();
@@ -1712,6 +1737,8 @@ export function runMonteCarlo(
           action.timeCost,
           globalChunk,
           storylet.id,
+          identityPool,
+          manifest.defaultLocale,
         );
         const reconciled = reconcileActiveFocus(rawNext, globalChunk);
         const nextState: GameState =
