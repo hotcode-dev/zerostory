@@ -13,6 +13,8 @@ export interface CoverageReportInput {
 export interface CoverageReportData {
   worldTitle: string;
   totalRuns: number;
+  strategies: MonteCarloReport["strategies"];
+  strategyBreakdown: MonteCarloReport["strategyBreakdown"];
   winRate: number;
   maxEndingShare: number;
   softLockCount: number;
@@ -55,6 +57,8 @@ export function buildCoverageReportData(input: CoverageReportInput): CoverageRep
   return {
     worldTitle,
     totalRuns: monteCarlo.totalRuns,
+    strategies: [...monteCarlo.strategies],
+    strategyBreakdown: { ...monteCarlo.strategyBreakdown },
     winRate: monteCarlo.winRate,
     maxEndingShare: monteCarlo.maxEndingShare,
     softLockCount: monteCarlo.softLockCount,
@@ -111,6 +115,42 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
       </tr>`;
     })
     .join("");
+
+  const strategyLabels: Record<string, string> = {
+    smart_human: "Smart Human",
+    cautious: "Cautious",
+    greedy: "Greedy",
+    explorer: "Explorer",
+    random: "Random",
+    reckless: "Reckless",
+  };
+  const strategyOrder = ["smart_human", "cautious", "greedy", "explorer", "random", "reckless"];
+  const strategyEntries = Object.values(monteCarlo.strategyBreakdown ?? {}).sort((a, b) => {
+    const ai = strategyOrder.indexOf(a.strategy);
+    const bi = strategyOrder.indexOf(b.strategy);
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  });
+  const strategyRows = strategyEntries
+    .map((s) => {
+      const label = strategyLabels[s.strategy] ?? s.strategy;
+      const badge = s.strategy === "smart_human" ? ' <span class="beat">HUMAN-LIKE</span>' : "";
+      const winPct = (s.winRate * 100).toFixed(1);
+      const wCls = widthBucket(Number(winPct));
+      return `<tr>
+        <td><strong>${escapeHtml(label)}</strong>${badge}</td>
+        <td>${s.runs}</td>
+        <td>${winPct}% (${s.winCount})</td>
+        <td><div class="bar"><div class="bar-fill ${wCls}"></div></div></td>
+        <td>${s.avgTurns.toFixed(1)}</td>
+        <td>${s.softLockCount}</td>
+        <td class="muted">${escapeHtml(s.topEndingId ?? "—")}</td>
+      </tr>`;
+    })
+    .join("");
+  const activeStrategyLabel =
+    monteCarlo.strategies.length === 1
+      ? (strategyLabels[monteCarlo.strategies[0] ?? ""] ?? monteCarlo.strategies[0] ?? "All Bots")
+      : `All Bots (${monteCarlo.strategies.length})`;
 
   const diagRows =
     diagnostics.length === 0
@@ -179,7 +219,7 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
 </style>
 </head>
 <body>
-  <h1>${escapeHtml(worldTitle)} — Phase/Beat Matrix &amp; Coverage Heatmap</h1>
+  <h1>${escapeHtml(worldTitle)} — Phase/Beat Matrix &amp; Coverage Heatmap <span class="muted">• ${escapeHtml(activeStrategyLabel)}</span></h1>
   <div class="summary">
     <div class="kpi"><div class="kpi-val">${monteCarlo.totalRuns}</div><div class="kpi-lbl">Monte Carlo Runs</div></div>
     <div class="kpi"><div class="kpi-val">${(monteCarlo.winRate * 100).toFixed(1)}%</div><div class="kpi-lbl">Win Rate</div></div>
@@ -189,6 +229,15 @@ export function generateCoverageReportHtml(input: CoverageReportInput): string {
   </div>
   <div class="layout">
     <div>
+      ${
+        strategyRows
+          ? `<h2>Bot Strategy Breakdown</h2>
+      <table>
+        <thead><tr><th>Strategy</th><th>Runs</th><th>Win Rate</th><th>Bar</th><th>Avg Turns</th><th>Soft Locks</th><th>Top Ending</th></tr></thead>
+        <tbody>${strategyRows}</tbody>
+      </table>`
+          : ""
+      }
       <h2>Phase / Beat Matrix</h2>
       ${chunkSections}
       <h2>Ending Distribution</h2>

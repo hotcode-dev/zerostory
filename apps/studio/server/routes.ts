@@ -21,6 +21,8 @@ import {
 import {
   type AnyCharacterPackManifest,
   AnyCharacterPackManifestSchema,
+  type BotStrategy,
+  BotStrategySchema,
   type HarnessDiagnostic,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
@@ -757,10 +759,19 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       }
       let runs = 5000;
       let seed = 1;
+      let strategyInput: string | undefined;
+      let strategiesInput: string[] | undefined;
       try {
-        const payload = (await req.json().catch(() => ({}))) as { runs?: number; seed?: number };
+        const payload = (await req.json().catch(() => ({}))) as {
+          runs?: number;
+          seed?: number;
+          strategy?: string;
+          strategies?: string[];
+        };
         if (payload.runs !== undefined) runs = Number(payload.runs);
         if (payload.seed !== undefined) seed = Number(payload.seed);
+        if (typeof payload.strategy === "string") strategyInput = payload.strategy;
+        if (Array.isArray(payload.strategies)) strategiesInput = payload.strategies;
       } catch {
         // Use defaults
       }
@@ -769,6 +780,34 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           { error: `runs must be an integer between 1 and ${MAX_SIMULATE_RUNS}.` },
           400,
         );
+      }
+      let strategies: BotStrategy[] | undefined;
+      if (strategiesInput && strategiesInput.length > 0) {
+        const parsed: BotStrategy[] = [];
+        for (const item of strategiesInput) {
+          const check = BotStrategySchema.safeParse(item);
+          if (!check.success) {
+            return jsonResponse(
+              {
+                error: `Invalid strategy "${String(item)}". Expected one of: ${BotStrategySchema.options.join(", ")}.`,
+              },
+              400,
+            );
+          }
+          parsed.push(check.data);
+        }
+        strategies = parsed;
+      } else if (strategyInput && strategyInput !== "all") {
+        const check = BotStrategySchema.safeParse(strategyInput);
+        if (!check.success) {
+          return jsonResponse(
+            {
+              error: `Invalid strategy "${strategyInput}". Expected "all" or one of: ${BotStrategySchema.options.join(", ")}.`,
+            },
+            400,
+          );
+        }
+        strategies = [check.data];
       }
 
       ctx.activeWorldOps.add(opKey);
@@ -785,6 +824,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         const mc = runMonteCarlo(loaded.bundle, {
           totalRuns: runs,
           baseSeed: seed,
+          strategies,
           winRateBand: winBand ? { min: winBand[0], max: winBand[1] } : undefined,
           maxEndingShare: loaded.world.qa?.maxEndingShare,
           producerConsumerMap: staticRes.producerConsumerMap,
@@ -810,6 +850,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           worldHash: loaded.worldHash,
           data: {
             totalRuns: mc.totalRuns,
+            strategies: mc.strategies,
+            strategyBreakdown: mc.strategyBreakdown,
             winRate: mc.winRate,
             softLockCount: mc.softLockCount,
             avgTurns: mc.avgTurns,

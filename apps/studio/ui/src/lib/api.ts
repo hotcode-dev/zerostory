@@ -1,9 +1,12 @@
 import type {
   AnyCharacterPackManifest,
+  BotStrategy,
   HarnessDiagnostic,
   StudioEvent,
   WorldSourceConfig,
 } from "@zerostory/schema";
+
+export type SimulateStrategy = "all" | BotStrategy;
 
 export interface ProjectSummary {
   slug: string;
@@ -117,10 +120,14 @@ export const studioApi = {
     }),
   validate: (slug: string) =>
     apiJson<CliEnvelope>(`/api/projects/${encodeURIComponent(slug)}/validate`, { method: "POST" }),
-  simulate: (slug: string, runs = 5000, seed = 1) =>
+  simulate: (slug: string, runs = 5000, seed = 1, strategy: SimulateStrategy = "all") =>
     apiJson<CliEnvelope>(`/api/projects/${encodeURIComponent(slug)}/simulate`, {
       method: "POST",
-      body: JSON.stringify({ runs, seed }),
+      body: JSON.stringify({
+        runs,
+        seed,
+        ...(strategy !== "all" ? { strategy } : {}),
+      }),
     }),
   build: (slug: string, withWeb = false) =>
     apiJson<CliEnvelope>(`/api/projects/${encodeURIComponent(slug)}/build`, {

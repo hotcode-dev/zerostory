@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-export const BotStrategySchema = z.enum(["random", "greedy", "reckless", "cautious", "explorer"]);
+export const BotStrategySchema = z.enum([
+  "random",
+  "greedy",
+  "reckless",
+  "cautious",
+  "explorer",
+  "smart_human",
+]);
 export type BotStrategy = z.infer<typeof BotStrategySchema>;
 
 export const ReplayTurnSchema = z.object({

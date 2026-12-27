@@ -47,11 +47,13 @@ export const BOT_STRATEGIES: readonly BotStrategy[] = [
   "cautious",
   "explorer",
   "random",
+  "smart_human",
 ];
 
 export interface MonteCarloOptions {
   runsPerStrategy?: number;
   totalRuns?: number;
+  strategies?: ReadonlyArray<BotStrategy>;
   maxTurns?: number;
   maxStoryletTurns?: number;
   maxFocusTicks?: number;
@@ -60,6 +62,17 @@ export interface MonteCarloOptions {
   maxEndingShare?: number;
   minStoryletsPerChunk?: number;
   producerConsumerMap?: ProducerConsumerMap;
+}
+
+export interface StrategyBreakdown {
+  strategy: BotStrategy;
+  runs: number;
+  winCount: number;
+  winRate: number;
+  softLockCount: number;
+  avgTurns: number;
+  topEndingId?: string;
+  endingHits: Record<string, number>;
 }
 
 export interface EndingCoverage {
@@ -80,6 +93,8 @@ export interface CollectibleCoverage {
 export interface MonteCarloReport {
   totalRuns: number;
   runsPerStrategy: number;
+  strategies: BotStrategy[];
+  strategyBreakdown: Record<string, StrategyBreakdown>;
   winCount: number;
   winRate: number;
   softLockCount: number;
@@ -318,6 +333,29 @@ function pickOffStoryletCommand(
         const item = itemMap.get(cmd.itemId);
         score += item?.kind === "keepsake" ? 8 : 4;
       }
+    } else if (strategy === "smart_human") {
+      const danger = inferDangerStats(globalChunk);
+      if (cmd.kind === "use_item") {
+        const item = itemMap.get(cmd.itemId);
+        score = scoreSmartHumanEffects(item?.useEffects ?? [], state, globalChunk, false);
+        if (score <= 5) continue;
+      } else if (cmd.kind === "buy_item") {
+        const item = itemMap.get(cmd.itemId);
+        if (item?.kind === "keepsake" && (state.inventory[cmd.itemId] ?? 0) === 0) {
+          score = 12;
+        } else {
+          continue;
+        }
+      } else if (cmd.kind === "gift_item") {
+        const item = itemMap.get(cmd.itemId);
+        score = (item?.giftAffinityDelta ?? 10) * 0.6;
+      } else if (cmd.kind === "cast_action") {
+        const act = castActionMap.get(cmd.actionId);
+        const effScore = scoreSmartHumanEffects(act?.effects ?? [], state, globalChunk, false);
+        if (isImmediatelyLethal(act?.effects ?? [], state, globalChunk, danger)) continue;
+        score = (act?.affinityDelta ?? 0) * 0.4 + effScore * 0.5;
+        if (score <= 0) continue;
+      }
     } else {
       if (botRng.nextFloat() >= 0.5) continue;
       score = 1;
@@ -514,6 +552,153 @@ function scoreCautiousEffects(
   return score;
 }
 
+function stripTimePredicates(pred: Predicate): Predicate | null {
+  if (pred.op === "cmp_phase" || pred.op === "tick_between") return null;
+  if (pred.op === "and") {
+    const kept: Predicate[] = [];
+    for (const child of pred.predicates) {
+      const cleaned = stripTimePredicates(child);
+      if (cleaned) kept.push(cleaned);
+    }
+    if (kept.length === 0) return null;
+    if (kept.length === 1) return kept[0] ?? null;
+    return { op: "and", predicates: kept };
+  }
+  return pred;
+}
+
+function projectStateForSmartHuman(
+  effects: ReadonlyArray<Action["effects"][number]>,
+  state: GameState,
+  globalChunk: GlobalChunk,
+): GameState {
+  const stats = { ...state.stats };
+  const axes = { ...state.axes };
+  const flags = new Set(state.flags);
+  const inventory = { ...state.inventory };
+  let age = state.age;
+  for (const effect of effects) {
+    if (effect.op === "stat_delta") {
+      const def = globalChunk.stats.find((s) => s.id === effect.stat);
+      const next = (stats[effect.stat] ?? def?.initial ?? 0) + effect.delta;
+      stats[effect.stat] =
+        def !== undefined
+          ? Math.max(def.min, def.max !== undefined ? Math.min(def.max, next) : next)
+          : next;
+    } else if (effect.op === "stat_set") {
+      stats[effect.stat] = effect.value;
+    } else if (effect.op === "axis_delta") {
+      const def = globalChunk.axes.find((a) => a.id === effect.axis);
+      const next = (axes[effect.axis] ?? def?.initial ?? 0) + effect.delta;
+      axes[effect.axis] = def ? Math.max(def.min, Math.min(def.max, next)) : next;
+    } else if (effect.op === "set_flag") {
+      flags.add(effect.flag);
+    } else if (effect.op === "clear_flag") {
+      flags.delete(effect.flag);
+    } else if (effect.op === "add_item") {
+      inventory[effect.item] = (inventory[effect.item] ?? 0) + (effect.qty ?? 1);
+    } else if (effect.op === "age_delta" && age !== undefined) {
+      age += effect.delta;
+    }
+  }
+  return {
+    ...state,
+    stats,
+    axes,
+    flags: [...flags],
+    inventory,
+    ...(age !== undefined ? { age } : {}),
+  };
+}
+
+function scoreSmartHumanEffects(
+  effects: ReadonlyArray<Action["effects"][number]>,
+  state: GameState,
+  globalChunk: GlobalChunk,
+  isFocus: boolean,
+): number {
+  const danger = inferDangerStats(globalChunk);
+  if (isImmediatelyLethal(effects, state, globalChunk, danger)) {
+    return -10_000;
+  }
+
+  let score = 0;
+
+  // Compound death-ending trap avoidance (world-agnostic: inspects `and` death triggers)
+  const projected = projectStateForSmartHuman(effects, state, globalChunk);
+  for (const ending of globalChunk.endings) {
+    if (ending.category !== "death" || !ending.trigger || ending.trigger.op !== "and") continue;
+    const stripped = stripTimePredicates(ending.trigger);
+    if (!stripped) continue;
+    const beforeInTrap = evaluatePredicate(stripped, state);
+    const afterInTrap = evaluatePredicate(stripped, projected);
+    if (!beforeInTrap && afterInTrap) {
+      score -= 3_000;
+    } else if (beforeInTrap && !afterInTrap) {
+      score += 2_500;
+    } else if (beforeInTrap && afterInTrap) {
+      score -= 120;
+    }
+  }
+
+  const mortality = globalChunk.age?.mortality;
+  const elderApproach =
+    mortality !== undefined && state.age !== undefined && state.age >= mortality.startAge - 8;
+  const elderVitalityStat = mortality?.healthStatId;
+  const elderHighThreshold = mortality?.highHealthThreshold;
+  const needsElderVitality =
+    elderApproach &&
+    elderVitalityStat !== undefined &&
+    elderHighThreshold !== undefined &&
+    (state.stats[elderVitalityStat] ?? 50) < elderHighThreshold + 6;
+
+  for (const effect of effects) {
+    const u = getSignedUtilityDelta(effect, state, globalChunk, danger);
+    if (u !== null) {
+      const def = globalChunk.stats.find((s) => s.id === u.stat);
+      const cur = state.stats[u.stat] ?? def?.initial ?? 0;
+      const hi = danger.upperDeath.get(u.stat);
+      const lo = danger.lowerDeath.get(u.stat);
+
+      if (needsElderVitality && u.stat === elderVitalityStat) {
+        score += u.utility * (isFocus ? 8 : 6);
+      } else if (hi !== undefined) {
+        const margin = Math.max(1, hi - cur);
+        const weight = margin <= 20 ? 8 : margin <= 40 ? 4 : margin <= 55 ? 2 : 1.0;
+        score += u.utility * weight;
+      } else if (lo !== undefined) {
+        const margin = Math.max(1, cur - lo);
+        const weight = margin <= 25 ? 8 : margin <= 45 ? 4 : 1.2;
+        score += u.utility * weight;
+      } else if (def?.max === undefined) {
+        if (isFocus && cur + u.rawDelta < 0) {
+          score -= 200;
+        } else {
+          const scale = cur < 40 ? 0.65 : cur < 200 ? 0.25 : 0.08;
+          score += u.utility * scale;
+        }
+      } else {
+        score += u.utility * 0.6;
+      }
+    } else if (effect.op === "age_delta" && elderApproach) {
+      score -= effect.delta * 6;
+    } else if (effect.op === "add_item") {
+      score += (state.inventory[effect.item] ?? 0) === 0 ? 9 : 3;
+    } else if (effect.op === "npc_spawn") {
+      score += 8;
+    } else if (effect.op === "set_flag" && !state.flags.includes(effect.flag)) {
+      score += 4;
+    } else if (effect.op === "add_milestone" && !state.milestones.includes(effect.milestoneId)) {
+      score += 5;
+    } else if (effect.op === "npc_delta") {
+      score += effect.affinityDelta * 0.3;
+    } else if (effect.op === "axis_delta") {
+      score += Math.abs(effect.delta) * 0.15;
+    }
+  }
+  return score;
+}
+
 function scoreExplorerNovelty(action: Action, state: GameState): number {
   let score = 0;
   for (const effect of action.effects) {
@@ -553,6 +738,9 @@ function pickActionForStrategy(
         break;
       case "explorer":
         score = scoreExplorerNovelty(action, state);
+        break;
+      case "smart_human":
+        score = scoreSmartHumanEffects(action.effects, state, globalChunk, false);
         break;
     }
     if (score > bestScore) {
@@ -634,6 +822,8 @@ function pickFocusModeForStrategy(
       score += (mode.interruptChance ?? focusLoop.defaultInterruptChance) * 10;
     } else if (strategy === "cautious") {
       score = scoreCautiousEffects(mode.effects, state, globalChunk);
+    } else if (strategy === "smart_human") {
+      score = scoreSmartHumanEffects(mode.effects, state, globalChunk, true);
     }
     if (score > bestScore) {
       bestScore = score;
@@ -1166,7 +1356,8 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
         const remainingInPhase = Math.max(1, globalChunk.ticksPerPhase - state.tick);
         stickyFocusId = chosenFocusId;
         stickyPhase = state.phase;
-        stickyRemaining = Math.max(0, Math.min(3, remainingInPhase) - 1);
+        stickyRemaining =
+          strategy === "smart_human" ? 0 : Math.max(0, Math.min(3, remainingInPhase) - 1);
       }
 
       const stage1 = advanceFocusTick(state, chosenFocusId, globalChunk);
@@ -1298,10 +1489,14 @@ export function runMonteCarlo(
   bundle: WorldBundleData,
   options: MonteCarloOptions = {},
 ): MonteCarloReport {
+  const activeStrategies: BotStrategy[] =
+    options.strategies && options.strategies.length > 0
+      ? [...new Set(options.strategies)]
+      : [...BOT_STRATEGIES];
   const runsPerStrategy =
     options.runsPerStrategy ??
     (options.totalRuns !== undefined
-      ? Math.max(1, Math.ceil(options.totalRuns / BOT_STRATEGIES.length))
+      ? Math.max(1, Math.ceil(options.totalRuns / activeStrategies.length))
       : 50);
   const maxStoryletTurns = options.maxStoryletTurns ?? options.maxTurns ?? 100;
   const maxFocusTicks = options.maxFocusTicks ?? 240;
@@ -1358,12 +1553,19 @@ export function runMonteCarlo(
   let repeatedSteps = 0;
   const diagnostics: HarnessDiagnostic[] = [];
   const sampleTraces: ReplayTrace[] = [];
+  const strategyBreakdown: Record<string, StrategyBreakdown> = {};
 
-  for (let sIdx = 0; sIdx < BOT_STRATEGIES.length; sIdx++) {
-    const strategy = BOT_STRATEGIES[sIdx] as BotStrategy;
+  for (let sIdx = 0; sIdx < activeStrategies.length; sIdx++) {
+    const strategy = activeStrategies[sIdx] as BotStrategy;
+    let stratRuns = 0;
+    let stratWins = 0;
+    let stratSoftLocks = 0;
+    let stratTurns = 0;
+    const stratEndingHits: Record<string, number> = {};
     for (let r = 0; r < runsPerStrategy; r++) {
       if (options.totalRuns !== undefined && totalRuns >= options.totalRuns) break;
       totalRuns++;
+      stratRuns++;
       const seed = baseSeed + sIdx * 100_000 + r;
       let state = createInitialState(globalChunk, manifest, seed);
       const botRng = new SeededRNG(seed ^ 0x9e3779b9);
@@ -1447,7 +1649,8 @@ export function runMonteCarlo(
             const remainingInPhase = Math.max(1, globalChunk.ticksPerPhase - state.tick);
             stickyFocusId = chosenFocusId;
             stickyPhase = state.phase;
-            stickyRemaining = Math.max(0, Math.min(3, remainingInPhase) - 1);
+            stickyRemaining =
+              strategy === "smart_human" ? 0 : Math.max(0, Math.min(3, remainingInPhase) - 1);
           }
 
           const stage1 = advanceFocusTick(state, chosenFocusId, globalChunk);
@@ -1535,8 +1738,10 @@ export function runMonteCarlo(
       }
 
       totalTurns += turnsTaken;
+      stratTurns += turnsTaken;
       if (!finishedEnding) {
         softLockCount++;
+        stratSoftLocks++;
         const trace: ReplayTrace = { seed, strategy, choiceTrace };
         if (sampleTraces.length < 10) sampleTraces.push(trace);
         if (softLockCount <= 3) {
@@ -1552,8 +1757,10 @@ export function runMonteCarlo(
           });
         }
       } else {
+        stratEndingHits[finishedEnding.id] = (stratEndingHits[finishedEnding.id] ?? 0) + 1;
         if (finishedEnding.category === "rescue" || finishedEnding.category === "secret") {
           winCount++;
+          stratWins++;
         } else if (finishedEnding.category === "death" && state.phase === 1) {
           phase1DeathTerminations++;
         }
@@ -1579,6 +1786,24 @@ export function runMonteCarlo(
         }
       }
     }
+    let topEndingId: string | undefined;
+    let topHits = -1;
+    for (const [eid, hits] of Object.entries(stratEndingHits)) {
+      if (hits > topHits) {
+        topHits = hits;
+        topEndingId = eid;
+      }
+    }
+    strategyBreakdown[strategy] = {
+      strategy,
+      runs: stratRuns,
+      winCount: stratWins,
+      winRate: stratRuns > 0 ? stratWins / stratRuns : 0,
+      softLockCount: stratSoftLocks,
+      avgTurns: stratRuns > 0 ? stratTurns / stratRuns : 0,
+      ...(topEndingId !== undefined ? { topEndingId } : {}),
+      endingHits: stratEndingHits,
+    };
   }
 
   for (const cov of Object.values(archetypeCoverage)) {
@@ -1592,6 +1817,7 @@ export function runMonteCarlo(
   const unreachableNonSecretEndings: string[] = [];
   const overRepresentedEndings: string[] = [];
   const bridgeBriefs: BridgeBrief[] = [];
+  const isFullStrategySweep = activeStrategies.length >= BOT_STRATEGIES.length;
   const chunkIds = Object.keys(chunks);
   const lastChunkId = chunkIds[chunkIds.length - 1] ?? manifest.initialChunkId;
 
@@ -1601,7 +1827,7 @@ export function runMonteCarlo(
     cov.share = totalRuns > 0 ? cov.hits / totalRuns : 0;
     if (cov.share > maxObservedEndingShare) maxObservedEndingShare = cov.share;
 
-    if (cov.hits === 0 && !ending.secret) {
+    if (isFullStrategySweep && cov.hits === 0 && !ending.secret) {
       unreachableNonSecretEndings.push(ending.id);
       const missingPredicates = extractMissingPredicates(
         ending.trigger,
@@ -1629,7 +1855,7 @@ export function runMonteCarlo(
       });
     }
 
-    if (cov.share > maxEndingShareCap) {
+    if (isFullStrategySweep && cov.share > maxEndingShareCap) {
       overRepresentedEndings.push(ending.id);
       diagnostics.push({
         severity: "warning",
@@ -1654,7 +1880,11 @@ export function runMonteCarlo(
   }
 
   const winRate = totalRuns > 0 ? winCount / totalRuns : 0;
-  if (winRateBand && (winRate < winRateBand.min || winRate > winRateBand.max)) {
+  if (
+    isFullStrategySweep &&
+    winRateBand &&
+    (winRate < winRateBand.min || winRate > winRateBand.max)
+  ) {
     diagnostics.push({
       severity: "warning",
       tier: 3,
@@ -1671,7 +1901,7 @@ export function runMonteCarlo(
     chunkVisits[chunkId] = visits;
   }
   for (const [chunkId, visits] of Object.entries(chunkVisits)) {
-    if (visits === 0) {
+    if (isFullStrategySweep && visits === 0) {
       diagnostics.push({
         severity: "warning",
         tier: 2,
@@ -1681,7 +1911,12 @@ export function runMonteCarlo(
       });
     }
   }
-  if (globalChunk.maxPhase >= 2 && totalRuns > 0 && phase1DeathTerminations / totalRuns > 0.8) {
+  if (
+    isFullStrategySweep &&
+    globalChunk.maxPhase >= 2 &&
+    totalRuns > 0 &&
+    phase1DeathTerminations / totalRuns > 0.8
+  ) {
     diagnostics.push({
       severity: "warning",
       tier: 2,
@@ -1693,6 +1928,8 @@ export function runMonteCarlo(
   return {
     totalRuns,
     runsPerStrategy,
+    strategies: activeStrategies,
+    strategyBreakdown,
     winCount,
     winRate,
     softLockCount,

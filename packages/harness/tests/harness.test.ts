@@ -806,4 +806,138 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(mc.softLockCount).toBe(0);
     expect(traces.length).toBeGreaterThan(0);
   });
+
+  test("smart_human strategy avoids compound death traps and reports per-strategy breakdown", () => {
+    const bundle = loadMiniIslandBundle();
+    const trapBundle: WorldBundleData = {
+      ...bundle,
+      globalChunk: {
+        ...bundle.globalChunk,
+        maxPhase: 2,
+        ticksPerPhase: 2,
+        focusLoop: undefined,
+        stats: [
+          {
+            id: "health",
+            labelKey: "stat.health",
+            initial: 50,
+            min: 0,
+            max: 100,
+            displayMode: "bar",
+          },
+          {
+            id: "paradox",
+            labelKey: "stat.paradox",
+            initial: 35,
+            min: 0,
+            max: 100,
+            displayMode: "bar",
+          },
+          {
+            id: "wealth",
+            labelKey: "stat.wealth",
+            initial: 550,
+            min: 0,
+            displayMode: "value",
+          },
+        ],
+        endings: [
+          {
+            id: "end_shatter",
+            category: "death",
+            priority: 1,
+            titleKey: "e.shatter",
+            epilogueKey: "e.shatter.s",
+            bgTag: "bg_dock",
+            trigger: { op: "cmp", target: "stat", id: "paradox", cmp: "gte", value: 90 },
+          },
+          {
+            id: "end_greed_trap",
+            category: "death",
+            priority: 2,
+            titleKey: "e.trap",
+            epilogueKey: "e.trap.s",
+            bgTag: "bg_dock",
+            trigger: {
+              op: "and",
+              predicates: [
+                { op: "cmp_phase", cmp: "gte", value: 2 },
+                { op: "cmp", target: "stat", id: "wealth", cmp: "gte", value: 600 },
+                { op: "cmp", target: "stat", id: "paradox", cmp: "gte", value: 40 },
+              ],
+            },
+          },
+          {
+            id: "end_safe_win",
+            category: "rescue",
+            priority: 3,
+            titleKey: "e.win",
+            epilogueKey: "e.win.s",
+            bgTag: "bg_dock",
+            trigger: { op: "cmp_phase", cmp: "gte", value: 2 },
+          },
+        ],
+        globalStorylets: [
+          {
+            id: "trap_choice",
+            chunkId: "global",
+            titleKey: "s.trap.t",
+            bodyKey: "s.trap.b",
+            bgTag: "bg_dock",
+            isBeatCheckpoint: false,
+            priority: 10,
+            weight: 10,
+            cooldownTurns: 0,
+            repeatable: true,
+            actions: [
+              {
+                id: "walk_into_trap",
+                labelKey: "s.trap.a1",
+                outcomeTextKey: "s.trap.o1",
+                timeCost: 2,
+                effects: [
+                  { op: "stat_delta", stat: "wealth", delta: 100 },
+                  { op: "stat_delta", stat: "paradox", delta: 10 },
+                ],
+              },
+              {
+                id: "stay_clean",
+                labelKey: "s.trap.a2",
+                outcomeTextKey: "s.trap.o2",
+                timeCost: 2,
+                effects: [{ op: "stat_delta", stat: "paradox", delta: -5 }],
+              },
+            ],
+          },
+        ],
+      },
+      chunks: {
+        [bundle.manifest.initialChunkId]: {
+          chunkId: bundle.manifest.initialChunkId,
+          storylets: [],
+        },
+      },
+    };
+
+    const smartOnly = runMonteCarlo(trapBundle, {
+      totalRuns: 40,
+      baseSeed: 1,
+      strategies: ["smart_human"],
+    });
+    expect(smartOnly.strategies).toEqual(["smart_human"]);
+    expect(smartOnly.strategyBreakdown.smart_human?.runs).toBe(40);
+    expect(smartOnly.strategyBreakdown.smart_human?.winRate).toBe(1);
+    expect(smartOnly.endingCoverage.end_greed_trap?.hits).toBe(0);
+    expect(smartOnly.diagnostics).toEqual([]);
+
+    const html = generateCoverageReportHtml({
+      worldTitle: "Trap Test",
+      bundle: trapBundle,
+      monteCarlo: smartOnly,
+      producerConsumerMap: { flags: {}, items: {} },
+      diagnostics: smartOnly.diagnostics,
+    });
+    expect(html).toContain("Bot Strategy Breakdown");
+    expect(html).toContain("Smart Human");
+  });
 });

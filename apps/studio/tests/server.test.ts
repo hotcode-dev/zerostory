@@ -250,6 +250,30 @@ describe("@zerostory/studio v2 server", () => {
       });
       expect(simRes.status).toBe(200);
 
+      // Simulate with invalid strategy -> 400
+      const badStrategy = await fetch(`${srv.url}/api/projects/lighthouse-test/simulate`, {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: srv.url, "Content-Type": "application/json" },
+        body: JSON.stringify({ runs: 20, seed: 1, strategy: "not_a_bot" }),
+      });
+      expect(badStrategy.status).toBe(400);
+
+      // Simulate with smart_human strategy -> 200 with strategyBreakdown
+      const smartSimRes = await fetch(`${srv.url}/api/projects/lighthouse-test/simulate`, {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: srv.url, "Content-Type": "application/json" },
+        body: JSON.stringify({ runs: 30, seed: 1, strategy: "smart_human" }),
+      });
+      expect(smartSimRes.status).toBe(200);
+      const smartSimBody = (await smartSimRes.json()) as {
+        data?: {
+          strategies?: string[];
+          strategyBreakdown?: Record<string, { runs: number }>;
+        };
+      };
+      expect(smartSimBody.data?.strategies).toEqual(["smart_human"]);
+      expect(smartSimBody.data?.strategyBreakdown?.smart_human?.runs).toBe(30);
+
       // Export pack zip
       const zipRes = await fetch(`${srv.url}/api/projects/lighthouse-test/export?target=pack`, {
         headers: { Cookie: cookie },
