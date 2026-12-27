@@ -227,3 +227,96 @@ export function buildEffectChipsEl(
   }
   return row;
 }
+
+export interface AxisRenderItem {
+  id: string;
+  label: string;
+  description?: string;
+  value: number;
+  min: number;
+  max?: number;
+}
+
+export function buildAxesSectionEl(
+  axes: ReadonlyArray<AxisRenderItem> | undefined,
+  opts: { heading: string; balancedLabel: string; compact?: boolean },
+): HTMLElement | null {
+  if (!axes || axes.length === 0) return null;
+  const sec = createEl("div", opts.compact ? "axes-section is-compact" : "axes-section");
+  sec.dataset.axesSection = opts.compact ? "ending" : "dossier";
+
+  const head = createEl("div", "axes-section-head");
+  head.appendChild(createEl("span", "axes-section-title", opts.heading));
+  sec.appendChild(head);
+
+  const list = createEl("div", "axes-list");
+  for (const axis of axes) {
+    const parts = axis.label.split(/\s+vs\.?\s+/i);
+    const hasSplit = parts.length === 2 && Boolean(parts[0]?.trim()) && Boolean(parts[1]?.trim());
+    const posPole = hasSplit ? (parts[0]?.trim() ?? axis.label) : axis.label;
+    const negPole = hasSplit ? (parts[1]?.trim() ?? "") : "";
+    const halfSpan = Math.max(1, Math.max(Math.abs(axis.min), Math.abs(axis.max ?? 20)));
+    const pct = Math.min(50, (Math.abs(axis.value) / halfSpan) * 50);
+
+    const row = createEl("div", "axis-row");
+    row.dataset.axisId = axis.id;
+    row.dataset.axisValue = String(axis.value);
+
+    const poles = createEl("div", "axis-poles");
+    const leftSpan = createEl(
+      "span",
+      axis.value > 0 ? "axis-pole is-pos is-active" : "axis-pole is-pos",
+      posPole,
+    );
+    const leanText =
+      axis.value === 0
+        ? opts.balancedLabel
+        : axis.value > 0
+          ? `${posPole} +${axis.value}`
+          : hasSplit
+            ? `${negPole} +${Math.abs(axis.value)}`
+            : String(axis.value);
+    const leanBadge = createEl(
+      "span",
+      axis.value > 0
+        ? "axis-lean-pill is-pos"
+        : axis.value < 0
+          ? "axis-lean-pill is-neg"
+          : "axis-lean-pill is-neutral",
+      leanText,
+    );
+    poles.appendChild(leftSpan);
+    poles.appendChild(leanBadge);
+    if (hasSplit) {
+      poles.appendChild(
+        createEl(
+          "span",
+          axis.value < 0 ? "axis-pole is-neg is-active" : "axis-pole is-neg",
+          negPole,
+        ),
+      );
+    }
+    row.appendChild(poles);
+
+    const track = createEl("div", "axis-track");
+    track.setAttribute("role", "meter");
+    track.setAttribute("aria-label", axis.label);
+    track.setAttribute("aria-valuemin", String(axis.min));
+    track.setAttribute("aria-valuemax", String(axis.max ?? 20));
+    track.setAttribute("aria-valuenow", String(axis.value));
+    track.appendChild(createEl("span", "axis-center-tick"));
+    if (axis.value !== 0) {
+      const fill = createEl("span", axis.value > 0 ? "axis-fill is-pos" : "axis-fill is-neg");
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+    }
+    row.appendChild(track);
+
+    if (!opts.compact && axis.description) {
+      row.appendChild(createEl("p", "axis-desc", axis.description));
+    }
+    list.appendChild(row);
+  }
+  sec.appendChild(list);
+  return sec;
+}

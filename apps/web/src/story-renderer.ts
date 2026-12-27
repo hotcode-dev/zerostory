@@ -11,6 +11,7 @@ import {
   ICON_AUDIO_ON,
   ICON_CHEVRON,
   type RigRendererDeps,
+  buildAxesSectionEl,
   buildCharacterRigEl,
   buildEffectChipsEl,
   createEl,
@@ -560,6 +561,12 @@ export function renderStorySheet(view: SessionView, ctx: StoryRenderContext): HT
       });
       sheet.appendChild(list);
     }
+    const endingAxesEl = buildAxesSectionEl(view.axes, {
+      heading: ctx.logText(view.locale, "ui.axes_heading", "Personality Compass", "เข็มทิศบุคลิก"),
+      balancedLabel: ctx.logText(view.locale, "ui.axis_balanced", "Balanced", "สมดุล"),
+      compact: true,
+    });
+    if (endingAxesEl) sheet.appendChild(endingAxesEl);
     const cardUrl = ctx.cardShare.getUrl();
     if (cardUrl) {
       const preview = createEl("img", "card-preview");

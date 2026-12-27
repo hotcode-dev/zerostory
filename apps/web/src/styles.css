@@ -2680,3 +2680,148 @@ button:focus-visible {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* ── Bipolar Personality Axes ───────────────────────────────────────────── */
+.axes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.axes-section.is-compact {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--paper-sunk);
+  gap: 8px;
+}
+
+.axes-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.axes-section-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--ink-muted);
+}
+
+.axes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.axes-section.is-compact .axes-list {
+  gap: 8px;
+}
+
+.axis-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.axis-poles {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.76rem;
+}
+
+.axis-pole {
+  color: var(--ink-muted);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.axis-pole.is-pos.is-active {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.axis-pole.is-neg.is-active {
+  color: var(--secondary, var(--accent-ink));
+  font-weight: 700;
+}
+
+.axis-lean-pill {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper-sunk);
+  color: var(--ink-muted);
+}
+
+.axes-section.is-compact .axis-lean-pill {
+  background: var(--paper-elevated);
+}
+
+.axis-lean-pill.is-pos {
+  color: var(--accent-ink);
+}
+
+.axis-lean-pill.is-neg {
+  color: var(--secondary, var(--accent-ink));
+}
+
+.axis-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.axes-section.is-compact .axis-track {
+  background: var(--paper-elevated);
+}
+
+.axis-center-tick {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--rule-strong, var(--rule));
+  z-index: 2;
+}
+
+.axis-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  transition: width 180ms ease;
+}
+
+.axis-fill.is-pos {
+  right: 50%;
+  background: var(--accent);
+  border-radius: 999px 0 0 999px;
+}
+
+.axis-fill.is-neg {
+  left: 50%;
+  background: var(--secondary, var(--accent));
+  border-radius: 0 999px 999px 0;
+}
+
+.axis-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}

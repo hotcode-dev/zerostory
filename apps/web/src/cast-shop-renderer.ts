@@ -4,6 +4,7 @@ import {
   CATEGORY_ICONS,
   ICON_USER,
   type RigRendererDeps,
+  buildAxesSectionEl,
   buildCharacterRigEl,
   buildEffectChipsEl,
   createEl,
@@ -303,6 +304,15 @@ export function renderCharacterView(view: SessionView, ctx: CastShopContext): HT
     statsList.appendChild(row);
   }
   inner.appendChild(statsList);
+
+  const axesEl = buildAxesSectionEl(view.axes, {
+    heading: ctx.logText(view.locale, "ui.axes_heading", "Personality Compass", "เข็มทิศบุคลิก"),
+    balancedLabel: ctx.logText(view.locale, "ui.axis_balanced", "Balanced", "สมดุล"),
+  });
+  if (axesEl) {
+    inner.appendChild(createEl("hr", "dossier-divider"));
+    inner.appendChild(axesEl);
+  }
 
   const hasItemsFeature = view.inventoryItems.length > 0 || view.shopItems.length > 0;
   if (hasItemsFeature) {
