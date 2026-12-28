@@ -776,6 +776,8 @@ export function loadWorldSource(
             })),
           }
         : {}),
+      ...(s.partitionByStat !== undefined ? { partitionByStat: s.partitionByStat } : {}),
+      ...(s.partitionInitials !== undefined ? { partitionInitials: s.partitionInitials } : {}),
     })),
     axes: world.axes.map((a) => ({
       id: a.id,
@@ -905,6 +907,8 @@ export function loadWorldSource(
               : {}),
             ...(it.giftEffects ? { giftEffects: it.giftEffects } : {}),
             ...(it.onAcquire ? { onAcquire: it.onAcquire } : {}),
+            ...(it.passiveCondition ? { passiveCondition: it.passiveCondition } : {}),
+            ...(it.passiveEffects ? { passiveEffects: it.passiveEffects } : {}),
           })),
         }
       : {}),

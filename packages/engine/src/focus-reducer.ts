@@ -1,4 +1,11 @@
-import type { Ending, GameState, GlobalChunk, JournalEntry, Storylet } from "@zerostory/schema";
+import type {
+  AtomicEffect,
+  Ending,
+  GameState,
+  GlobalChunk,
+  JournalEntry,
+  Storylet,
+} from "@zerostory/schema";
 import { clampAge, rollNaturalMortality } from "./age.ts";
 import {
   evaluateEnding,
@@ -86,9 +93,21 @@ export function advanceFocusTick(
     return { ok: false, reason: "focus_condition_failed" };
   }
 
+  const passiveEffects: AtomicEffect[] = [];
+  for (const item of globalChunk.items ?? []) {
+    const qty = state.inventory[item.id] ?? 0;
+    if (qty <= 0 || !item.passiveEffects || item.passiveEffects.length === 0) continue;
+    if (item.passiveCondition !== undefined && !evaluatePredicate(item.passiveCondition, state)) {
+      continue;
+    }
+    for (let i = 0; i < qty; i++) {
+      passiveEffects.push(...item.passiveEffects);
+    }
+  }
+
   const { nextState: afterEffects, turnDelta } = applyOffStoryletMutation(
     state,
-    { atomicEffects: mode.effects },
+    { atomicEffects: [...mode.effects, ...passiveEffects] },
     globalChunk,
   );
 

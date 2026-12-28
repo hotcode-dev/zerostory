@@ -1422,7 +1422,7 @@ export class GameSession {
         }
       }
       const statEffects = this.buildStatEffectPreviews(
-        def?.useEffects ?? def?.giftEffects,
+        def?.useEffects ?? def?.giftEffects ?? def?.passiveEffects,
         state,
         globalChunk,
       );
@@ -1462,7 +1462,7 @@ export class GameSession {
         ? this.loader.tryTranslate(item.descriptionKey, state)
         : undefined;
       const statEffects = this.buildStatEffectPreviews(
-        item.useEffects ?? item.giftEffects ?? item.onAcquire,
+        item.useEffects ?? item.giftEffects ?? item.passiveEffects ?? item.onAcquire,
         state,
         globalChunk,
       );

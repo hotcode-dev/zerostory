@@ -2102,4 +2102,151 @@ describe("@zerostory/engine", () => {
       { itemId: "vow_egg", label: "Boiled Egg", delta: -2 },
     ]);
   });
+
+  test("partitionByStat isolates era stats, stat_delta_random is deterministic, and passiveEffects apply per focus tick", () => {
+    const manifest: WorldManifest = {
+      schemaVersion: 5,
+      worldHash: "era-passive-test",
+      slug: "era-passive-test",
+      defaultLocale: "en",
+      locales: ["en"],
+      chunkStrategy: "single",
+      initialChunkId: "c1",
+      allowFreeText: false,
+      enableProseTokens: false,
+      defaultSceneAspect: { width: 1, height: 1 },
+      chunks: {
+        c1: {
+          chunkId: "c1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: [],
+        },
+      },
+      assets: {},
+    };
+    const globalChunk: GlobalChunk = {
+      schemaVersion: 5,
+      worldHash: "era-passive-test",
+      ticksPerPhase: 4,
+      maxPhase: 10,
+      stats: [
+        { id: "era", labelKey: "stat.era", initial: 2, min: 1, max: 3, displayMode: "badge" },
+        {
+          id: "wealth",
+          labelKey: "stat.wealth",
+          initial: 200,
+          min: 0,
+          displayMode: "value",
+          partitionByStat: "era",
+          partitionInitials: { "1": 100, "2": 200, "3": 150 },
+        },
+      ],
+      axes: [],
+      milestones: [],
+      items: [
+        {
+          id: "inv_condo",
+          labelKey: "item.inv_condo",
+          kind: "keepsake",
+          passiveCondition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 2 },
+          passiveEffects: [{ op: "stat_delta", stat: "wealth", delta: 25 }],
+        },
+      ],
+      focusLoop: {
+        defaultFocusId: "idle",
+        defaultInterruptChance: 0,
+        minTicksBetweenInterrupts: 1,
+        maxTicksWithoutInterrupt: 99,
+        maxJournalEntries: 10,
+        modes: [
+          {
+            id: "idle",
+            labelKey: "focus.idle",
+            timeCost: 1,
+            effects: [{ op: "stat_delta", stat: "wealth", delta: 10 }],
+            logTextKeys: ["focus.idle.log"],
+          },
+        ],
+      },
+      endings: [
+        {
+          id: "end_ok",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 10 },
+          titleKey: "e.t",
+          epilogueKey: "e.e",
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_ok",
+      archetypes: [],
+      globalStorylets: [],
+    };
+
+    const s0 = createInitialState(globalChunk, manifest, 42);
+    expect(s0.stats.wealth).toBe(200);
+
+    // Earn in Era 2, then jump to Era 1: Era 1 starts fresh at 100
+    const { nextState: sEarned } = applyEffects(
+      s0,
+      [
+        { op: "stat_delta", stat: "wealth", delta: 150 },
+        { op: "add_item", item: "inv_condo", qty: 1 },
+      ],
+      0,
+      globalChunk,
+    );
+    expect(sEarned.stats.wealth).toBe(350);
+
+    const { nextState: sEra1 } = applyEffects(
+      sEarned,
+      [{ op: "stat_set", stat: "era", value: 1 }],
+      0,
+      globalChunk,
+    );
+    expect(sEra1.stats.era).toBe(1);
+    expect(sEra1.stats.wealth).toBe(100);
+
+    // Focus tick in Era 1 does NOT fire Era 2 passive condo income (+10 only)
+    const tickEra1 = advanceFocusTick(sEra1, "idle", globalChunk);
+    expect(tickEra1.ok).toBe(true);
+    if (!tickEra1.ok) throw new Error("expected ok");
+    expect(tickEra1.candidateState.stats.wealth).toBe(110);
+
+    // Jump back to Era 2 restores 350 Baht, and Era 2 focus tick applies +10 + 25 passive = 385
+    const { nextState: sBackEra2 } = applyEffects(
+      tickEra1.candidateState,
+      [{ op: "stat_set", stat: "era", value: 2 }],
+      0,
+      globalChunk,
+    );
+    expect(sBackEra2.stats.wealth).toBe(350);
+    const tickEra2 = advanceFocusTick(sBackEra2, "idle", globalChunk);
+    expect(tickEra2.ok).toBe(true);
+    if (!tickEra2.ok) throw new Error("expected ok");
+    expect(tickEra2.candidateState.stats.wealth).toBe(385);
+
+    // stat_delta_random is deterministic for identical seed/turn and within [min, max]
+    const r1 = applyEffects(
+      sBackEra2,
+      [{ op: "stat_delta_random", stat: "wealth", min: -50, max: 80 }],
+      0,
+      globalChunk,
+    );
+    const r2 = applyEffects(
+      sBackEra2,
+      [{ op: "stat_delta_random", stat: "wealth", min: -50, max: 80 }],
+      0,
+      globalChunk,
+    );
+    expect(r1.nextState.stats.wealth).toBe(r2.nextState.stats.wealth);
+    expect(r1.nextState.stats.wealth).toBeGreaterThanOrEqual(300);
+    expect(r1.nextState.stats.wealth).toBeLessThanOrEqual(430);
+
+    // State with statPartitions round-trips cleanly through serialize/deserialize
+    const restored = deserializeState(serializeState(sBackEra2), globalChunk, manifest, 42);
+    expect(restored.wasReset).toBe(false);
+    expect(restored.state.statPartitions?.wealth?.["1"]).toBe(110);
+  });
 });

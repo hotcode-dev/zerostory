@@ -774,6 +774,15 @@ function formatEffect(e: Effect): {
       const sign = e.delta > 0 ? "+" : "";
       return { label: `${name} ${sign}${e.delta}`, tone: e.delta >= 0 ? "pos" : "neg" };
     }
+    case "stat_delta_random": {
+      const name = statLabels[e.stat] ?? e.stat;
+      const minSign = e.min > 0 ? "+" : "";
+      const maxSign = e.max > 0 ? "+" : "";
+      return {
+        label: `${name} ${minSign}${e.min}..${maxSign}${e.max}`,
+        tone: e.min >= 0 ? "pos" : e.max <= 0 ? "neg" : "neutral",
+      };
+    }
     case "stat_set": {
       const name = statLabels[e.stat] ?? e.stat;
       return { label: `${name} = ${e.value}`, tone: "neutral" };

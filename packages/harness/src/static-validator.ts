@@ -152,6 +152,7 @@ export function collectEffectRefs(effects: ReadonlyArray<Effect>): {
   for (const e of effects) {
     switch (e.op) {
       case "stat_delta":
+      case "stat_delta_random":
         stats.push(e.stat);
         break;
       case "stat_set":
@@ -609,8 +610,23 @@ export function validateWorldStatic(
     }
   });
 
-  // Stat labelRules[] validation
+  // Stat labelRules[] and partitionByStat validation
   for (const statDef of bundle.globalChunk.stats) {
+    if (statDef.partitionByStat !== undefined && !statIds.has(statDef.partitionByStat)) {
+      diagnostics.push(
+        attachProv(
+          {
+            severity: "error",
+            tier: 2,
+            code: "UNKNOWN_STAT",
+            entityId: statDef.id,
+            message: `Stat "${statDef.id}" partitionByStat references unknown stat "${statDef.partitionByStat}".`,
+          },
+          `stat:${statDef.id}`,
+          provenance,
+        ),
+      );
+    }
     for (const rule of statDef.labelRules ?? []) {
       validateOffStoryletPredicate(
         rule.condition,
@@ -1068,9 +1084,18 @@ export function validateWorldStatic(
         `item:${item.id}`,
       );
     }
+    if (item.passiveCondition) {
+      validateOffStoryletPredicate(
+        item.passiveCondition,
+        `item.passive:${item.id}`,
+        item.id,
+        `item:${item.id}`,
+      );
+    }
     for (const [slotName, effects] of [
       ["useEffects", item.useEffects],
       ["onAcquire", item.onAcquire],
+      ["passiveEffects", item.passiveEffects],
     ] as const) {
       if (!effects) continue;
       const eRefs = collectEffectRefs(effects);

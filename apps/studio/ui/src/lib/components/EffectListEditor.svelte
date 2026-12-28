@@ -28,6 +28,7 @@ const NPC_STATUSES: NpcStatus[] = ["alive", "departed", "deceased"];
 
 const OP_OPTIONS: ReadonlyArray<{ op: Effect["op"]; label: string }> = [
   { op: "stat_delta", label: "Stat delta (+/-)" },
+  { op: "stat_delta_random", label: "Stat delta random (min..max)" },
   { op: "stat_set", label: "Stat set (=)" },
   { op: "axis_delta", label: "Axis delta (+/-)" },
   { op: "set_flag", label: "Set flag" },
@@ -46,6 +47,8 @@ function defaultEffectForOp(op: Effect["op"]): Effect {
   switch (op) {
     case "stat_delta":
       return { op: "stat_delta", stat: stats[0]?.id ?? "health", delta: 5 };
+    case "stat_delta_random":
+      return { op: "stat_delta_random", stat: stats[0]?.id ?? "health", min: -10, max: 10 };
     case "stat_set":
       return { op: "stat_set", stat: stats[0]?.id ?? "health", value: 0 };
     case "axis_delta":
@@ -166,6 +169,56 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
                   updateAt(idx, {
                     ...eff,
                     delta: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
+                  })}
+              />
+            {:else if eff.op === "stat_delta_random"}
+              {#if stats.length > 0}
+                <select
+                  class="select eff-target"
+                  aria-label="Stat"
+                  value={eff.stat}
+                  onchange={(e) =>
+                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLSelectElement).value })}
+                >
+                  {#if !stats.some((s) => s.id === eff.stat)}
+                    <option value={eff.stat}>{eff.stat} (unknown)</option>
+                  {/if}
+                  {#each stats as s}
+                    <option value={s.id}>{s.label} ({s.id})</option>
+                  {/each}
+                </select>
+              {:else}
+                <input
+                  type="text"
+                  class="input eff-target mono"
+                  aria-label="Stat ID"
+                  value={eff.stat}
+                  oninput={(e) =>
+                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLInputElement).value })}
+                />
+              {/if}
+              <input
+                type="number"
+                step="any"
+                class="input eff-num mono tabular"
+                aria-label="Min delta"
+                value={eff.min}
+                oninput={(e) =>
+                  updateAt(idx, {
+                    ...eff,
+                    min: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
+                  })}
+              />
+              <input
+                type="number"
+                step="any"
+                class="input eff-num mono tabular"
+                aria-label="Max delta"
+                value={eff.max}
+                oninput={(e) =>
+                  updateAt(idx, {
+                    ...eff,
+                    max: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
                   })}
               />
             {:else if eff.op === "stat_set"}

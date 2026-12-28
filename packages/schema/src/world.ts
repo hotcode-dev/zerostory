@@ -119,6 +119,8 @@ export const StatDefinitionSchema = z
     max: z.number().finite().optional(),
     displayMode: StatDisplayModeSchema.optional(),
     labelRules: z.array(StatLabelRuleSchema).optional(),
+    partitionByStat: EntityIdSchema.optional(),
+    partitionInitials: z.record(z.string(), z.number().finite()).optional(),
   })
   .superRefine((val, ctx) => {
     if (val.max !== undefined && val.min > val.max) {

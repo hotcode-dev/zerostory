@@ -25,6 +25,8 @@ export const ItemDefinitionSchema = z.object({
   giftAffinityDelta: z.number().finite().optional(),
   giftEffects: z.array(AtomicEffectSchema).optional(),
   onAcquire: z.array(AtomicEffectSchema).optional(),
+  passiveCondition: PredicateSchema.optional(),
+  passiveEffects: z.array(AtomicEffectSchema).optional(),
 });
 export type ItemDefinition = z.infer<typeof ItemDefinitionSchema>;
 
@@ -42,5 +44,7 @@ export const SourceItemDefinitionSchema = z.object({
   giftAffinityDelta: z.number().finite().optional(),
   giftEffects: z.array(AtomicEffectSchema).optional(),
   onAcquire: z.array(AtomicEffectSchema).optional(),
+  passiveCondition: PredicateSchema.optional(),
+  passiveEffects: z.array(AtomicEffectSchema).optional(),
 });
 export type SourceItemDefinition = z.infer<typeof SourceItemDefinitionSchema>;

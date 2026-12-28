@@ -419,13 +419,16 @@ function getEffectiveStatDelta(
   state: GameState,
   globalChunk: GlobalChunk,
 ): { stat: string; delta: number } | null {
-  if (effect.op === "stat_delta" || effect.op === "stat_set") {
+  if (effect.op === "stat_delta" || effect.op === "stat_delta_random" || effect.op === "stat_set") {
     const def = globalChunk.stats.find((s) => s.id === effect.stat);
     if (def && (def.displayMode === "badge" || def.displayMode === "hidden")) {
       return null;
     }
   }
   if (effect.op === "stat_delta") return { stat: effect.stat, delta: effect.delta };
+  if (effect.op === "stat_delta_random") {
+    return { stat: effect.stat, delta: (effect.min + effect.max) / 2 };
+  }
   if (effect.op === "stat_set") {
     const current = state.stats[effect.stat] ?? 0;
     return { stat: effect.stat, delta: effect.value - current };

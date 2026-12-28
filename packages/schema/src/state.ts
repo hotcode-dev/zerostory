@@ -39,6 +39,7 @@ export const GameStateSchema = z.object({
   age: z.number().int().nonnegative().optional(),
   startAge: z.number().int().nonnegative().optional(),
   mortalityEndingId: EntityIdSchema.optional(),
+  statPartitions: z.record(z.string(), z.record(z.string(), z.number().finite())).optional(),
 });
 
 export type GameState = z.infer<typeof GameStateSchema>;

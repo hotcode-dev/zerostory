@@ -113,6 +113,15 @@ export const StatDeltaEffectSchema = z.object({
   delta: z.number().finite(),
 });
 
+export const StatDeltaRandomEffectSchema = z
+  .object({
+    op: z.literal("stat_delta_random"),
+    stat: z.string().min(1),
+    min: z.number().finite(),
+    max: z.number().finite(),
+  })
+  .refine((v) => v.min <= v.max, "stat_delta_random min must be <= max");
+
 export const AxisDeltaEffectSchema = z.object({
   op: z.literal("axis_delta"),
   axis: z.string().min(1),
@@ -147,6 +156,7 @@ export const AgeDeltaEffectSchema = z.object({
 
 export const AtomicEffectSchema = z.discriminatedUnion("op", [
   StatDeltaEffectSchema,
+  StatDeltaRandomEffectSchema,
   AxisDeltaEffectSchema,
   SetFlagEffectSchema,
   ClearFlagEffectSchema,
@@ -193,6 +203,7 @@ export const NpcStatusEffectSchema = z.object({
 
 export const EffectSchema = z.discriminatedUnion("op", [
   StatDeltaEffectSchema,
+  StatDeltaRandomEffectSchema,
   StatSetEffectSchema,
   AxisDeltaEffectSchema,
   SetFlagEffectSchema,

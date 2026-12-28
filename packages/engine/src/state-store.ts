@@ -201,6 +201,7 @@ export function projectTurnDelta(
   for (const entry of diffLog) {
     switch (entry.op) {
       case "stat_delta":
+      case "stat_delta_random":
       case "stat_set": {
         if (typeof entry.before === "number" && typeof entry.after === "number") {
           const def = statDefs?.get(entry.target);
@@ -403,7 +404,45 @@ interface MutableDraft {
   cast?: Record<string, NpcRecord>;
   castSpawnCount?: number;
   age?: number;
+  statPartitions?: Record<string, Record<string, number>>;
   diffLog: StateDiffEntry[];
+}
+
+function cloneStatPartitions(
+  partitions: Record<string, Record<string, number>> | undefined,
+): Record<string, Record<string, number>> | undefined {
+  if (!partitions) return undefined;
+  const copy: Record<string, Record<string, number>> = {};
+  for (const [statId, map] of Object.entries(partitions)) {
+    copy[statId] = { ...map };
+  }
+  return copy;
+}
+
+function syncPartitionedStatsOnChange(
+  draft: MutableDraft,
+  changedStatId: string,
+  oldValue: number,
+  newValue: number,
+  globalChunk: GlobalChunk,
+): void {
+  if (oldValue === newValue) return;
+  const oldKey = String(oldValue);
+  const newKey = String(newValue);
+  for (const def of globalChunk.stats) {
+    if (def.partitionByStat !== changedStatId) continue;
+    if (!draft.statPartitions) draft.statPartitions = {};
+    const buckets = draft.statPartitions[def.id] ?? {};
+    draft.statPartitions[def.id] = buckets;
+    buckets[oldKey] = draft.stats[def.id] ?? def.initial;
+    const saved = buckets[newKey];
+    const nextVal =
+      saved !== undefined
+        ? clamp(saved, def.min, def.max)
+        : clamp(def.partitionInitials?.[newKey] ?? def.initial, def.min, def.max);
+    buckets[newKey] = nextVal;
+    draft.stats[def.id] = nextVal;
+  }
 }
 
 function applyAtomicEffectToDraft(
@@ -423,6 +462,24 @@ function applyAtomicEffectToDraft(
       const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
       draft.stats[effect.stat] = after;
       draft.diffLog.push({ op: effect.op, target: effect.stat, before, after });
+      syncPartitionedStatsOnChange(draft, effect.stat, before, after, globalChunk);
+      break;
+    }
+    case "stat_delta_random": {
+      const def = statBounds.get(effect.stat);
+      const before = draft.stats[effect.stat] ?? def?.initial ?? 0;
+      const lo = Math.trunc(Math.min(effect.min, effect.max));
+      const hi = Math.trunc(Math.max(effect.min, effect.max));
+      const span = hi - lo + 1;
+      const h = fnv1a32(
+        `${baseState.seed}:${baseState.turn}:${baseState.focusTicks ?? 0}:${effect.stat}:${draft.diffLog.length}`,
+      );
+      const rolled = lo + (span > 1 ? h % span : 0);
+      const rawAfter = before + rolled;
+      const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
+      draft.stats[effect.stat] = after;
+      draft.diffLog.push({ op: effect.op, target: effect.stat, before, after });
+      syncPartitionedStatsOnChange(draft, effect.stat, before, after, globalChunk);
       break;
     }
     case "axis_delta": {
@@ -552,6 +609,7 @@ export function applyOffStoryletMutation(
     cast: cloneCast(state.cast),
     castSpawnCount: state.castSpawnCount,
     age: state.age,
+    statPartitions: cloneStatPartitions(state.statPartitions),
     diffLog: [],
   };
 
@@ -632,6 +690,7 @@ export function applyOffStoryletMutation(
     ...(draft.cast !== undefined ? { cast: draft.cast } : {}),
     ...(draft.castSpawnCount !== undefined ? { castSpawnCount: draft.castSpawnCount } : {}),
     ...(draft.age !== undefined ? { age: draft.age } : {}),
+    ...(draft.statPartitions !== undefined ? { statPartitions: draft.statPartitions } : {}),
     ...(nextPhaseActionCounts !== undefined ? { phaseActionCounts: nextPhaseActionCounts } : {}),
     ...(nextRunActionCounts !== undefined ? { runActionCounts: nextRunActionCounts } : {}),
   };
@@ -665,6 +724,7 @@ export function applyEffects(
     cast: cloneCast(state.cast),
     castSpawnCount: state.castSpawnCount,
     age: state.age,
+    statPartitions: cloneStatPartitions(state.statPartitions),
     diffLog: [],
   };
 
@@ -678,6 +738,7 @@ export function applyEffects(
   for (const effect of effects) {
     switch (effect.op) {
       case "stat_delta":
+      case "stat_delta_random":
       case "axis_delta":
       case "set_flag":
       case "clear_flag":
@@ -692,6 +753,7 @@ export function applyEffects(
         const after = def ? clamp(effect.value, def.min, def.max) : effect.value;
         draft.stats[effect.stat] = after;
         draft.diffLog.push({ op: "stat_set", target: effect.stat, before, after });
+        syncPartitionedStatsOnChange(draft, effect.stat, before, after, globalChunk);
         break;
       }
       case "add_item":
@@ -787,6 +849,7 @@ export function applyEffects(
     ...(draft.cast !== undefined ? { cast: draft.cast } : {}),
     ...(draft.castSpawnCount !== undefined ? { castSpawnCount: draft.castSpawnCount } : {}),
     ...(nextAge !== undefined ? { age: nextAge } : {}),
+    ...(draft.statPartitions !== undefined ? { statPartitions: draft.statPartitions } : {}),
     ...(clock.nextPhaseActionCounts !== undefined
       ? { phaseActionCounts: clock.nextPhaseActionCounts }
       : {}),
@@ -965,6 +1028,14 @@ export function isValidGameState(value: unknown): value is GameState {
     (typeof value.mortalityEndingId !== "string" || value.mortalityEndingId.length === 0)
   ) {
     return false;
+  }
+  if (value.statPartitions !== undefined) {
+    if (!isRecord(value.statPartitions)) return false;
+    for (const statKey of Object.keys(value.statPartitions)) {
+      if (UNSAFE_KEYS.has(statKey) || !isNumberRecord(value.statPartitions[statKey])) {
+        return false;
+      }
+    }
   }
   return (
     value.schemaVersion === ENGINE_SCHEMA_VERSION &&
