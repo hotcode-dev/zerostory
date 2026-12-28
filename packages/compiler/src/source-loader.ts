@@ -478,6 +478,7 @@ export function loadWorldSource(
             isBeatCheckpoint: src.isBeatCheckpoint,
             priority: src.priority,
             weight: src.weight,
+            ...(src.weightModifiers?.length ? { weightModifiers: src.weightModifiers } : {}),
             cooldownTurns: src.cooldownTurns,
             repeatable: src.repeatable,
             actions: compiledActions,
@@ -915,6 +916,9 @@ export function loadWorldSource(
     ...(compiledCast ? { cast: compiledCast } : {}),
     ...(world.maxItemActionsPerPhase !== undefined
       ? { maxItemActionsPerPhase: world.maxItemActionsPerPhase }
+      : {}),
+    ...(world.itemStoryletBoost !== undefined
+      ? { itemStoryletBoost: world.itemStoryletBoost }
       : {}),
   };
 

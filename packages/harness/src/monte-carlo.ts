@@ -160,7 +160,9 @@ function bindInitialStorylet(
   const loaded = collectLoadedStorylets(globalChunk, chunks, state.loadedChunkIds);
   const match = globalChunk.focusLoop
     ? selectBeatCheckpointOnly(state, loaded, engineRng, globalChunk.cast)
-    : selectNextStorylet(state, loaded, engineRng, globalChunk.cast);
+    : selectNextStorylet(state, loaded, engineRng, globalChunk.cast, {
+        itemStoryletBoost: globalChunk.itemStoryletBoost,
+      });
   const nextState = withActiveStorylet(
     { ...state, rngState: match.nextRngState },
     match.storylet?.id,
@@ -180,6 +182,7 @@ function bindNextStoryletClassic(
     collectLoadedStorylets(globalChunk, chunks, state.loadedChunkIds),
     engineRng,
     globalChunk.cast,
+    { itemStoryletBoost: globalChunk.itemStoryletBoost },
   );
   const nextState = withActiveStorylet(
     { ...state, rngState: match.nextRngState },

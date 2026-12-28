@@ -1,17 +1,24 @@
 import type {
+  Action,
   ArchetypeRule,
   CastConfig,
+  Effect,
   Ending,
   GameState,
   GlobalChunk,
   MilestoneDefinition,
   NpcRecord,
+  Predicate,
   Storylet,
   StoryletTargetNpc,
 } from "@zerostory/schema";
 import { findAvailableMatchingNpcs } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { SeededRNG } from "./rng.ts";
+
+export interface StoryletSelectionOptions {
+  itemStoryletBoost?: number;
+}
 
 export interface MatchStoryletResult {
   storylet: Storylet | null;
@@ -260,11 +267,105 @@ export function selectBeatCheckpointOnly(
   return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
 }
 
+function predicateMatchesPositiveHeldItem(predicate: Predicate, state: GameState): boolean {
+  switch (predicate.op) {
+    case "has_item":
+      return (state.inventory[predicate.item] ?? 0) >= (predicate.minQty ?? 1);
+    case "and":
+      return predicate.predicates.some((p) => predicateMatchesPositiveHeldItem(p, state));
+    case "or":
+      return predicate.predicates.some(
+        (p) => evaluatePredicate(p, state) && predicateMatchesPositiveHeldItem(p, state),
+      );
+    case "not":
+      return false;
+    default:
+      return false;
+  }
+}
+
+function effectsContainRemoveItem(effects: ReadonlyArray<Effect>): boolean {
+  return effects.some((eff) => eff.op === "remove_item");
+}
+
+function actionHasPositiveHeldItem(action: Action, state: GameState): boolean {
+  if (!action.condition) return false;
+  if (!evaluatePredicate(action.condition, state)) return false;
+  return predicateMatchesPositiveHeldItem(action.condition, state);
+}
+
+export function computeEffectiveStoryletWeight(
+  storylet: Storylet,
+  state: GameState,
+  options?: StoryletSelectionOptions,
+  eligibleNpcs?: ReadonlyArray<NpcRecord>,
+): number {
+  let effective = storylet.weight;
+
+  const itemBoost = options?.itemStoryletBoost ?? 1;
+  if (itemBoost > 1) {
+    const evalStates: GameState[] =
+      eligibleNpcs && eligibleNpcs.length > 0
+        ? eligibleNpcs.map((npc) => ({ ...state, activeNpcId: npc.id }))
+        : [state];
+
+    const gateItemMatch =
+      storylet.condition !== undefined &&
+      evalStates.some(
+        (s) =>
+          evaluatePredicate(storylet.condition as Predicate, s) &&
+          predicateMatchesPositiveHeldItem(storylet.condition as Predicate, s),
+      );
+
+    let actionItemMatch = false;
+    let consumesItem = false;
+
+    for (const s of evalStates) {
+      for (const action of storylet.actions) {
+        if (actionHasPositiveHeldItem(action, s)) {
+          actionItemMatch = true;
+          if (effectsContainRemoveItem(action.effects)) {
+            consumesItem = true;
+          }
+        } else if (
+          gateItemMatch &&
+          (action.condition === undefined || evaluatePredicate(action.condition, s)) &&
+          effectsContainRemoveItem(action.effects)
+        ) {
+          consumesItem = true;
+        }
+      }
+    }
+
+    if (gateItemMatch || actionItemMatch) {
+      const hasVisited = state.visitedStorylets[storylet.id] !== undefined;
+      if (!hasVisited || !storylet.repeatable || consumesItem) {
+        effective *= itemBoost;
+      }
+    }
+  }
+
+  if (storylet.weightModifiers && storylet.weightModifiers.length > 0) {
+    const evalState =
+      eligibleNpcs && eligibleNpcs.length > 0 && eligibleNpcs[0]
+        ? { ...state, activeNpcId: eligibleNpcs[0].id }
+        : state;
+    for (const mod of storylet.weightModifiers) {
+      if (evaluatePredicate(mod.condition, evalState)) {
+        effective *= mod.multiplier;
+      }
+    }
+  }
+
+  return effective > 0 && Number.isFinite(effective) ? effective : storylet.weight;
+}
+
 export function selectNonBeatStorylet(
   state: GameState,
   storylets: ReadonlyArray<Storylet>,
   rng: SeededRNG = SeededRNG.fromState(state.rngState),
   castConfig?: CastConfig,
+  options?: StoryletSelectionOptions,
 ): MatchStoryletResult {
   const nonBeats = storylets.filter((s) => !s.isBeatCheckpoint);
   const { eligible, eligibleNpcsByStorylet } = collectEligibleStorylets(
@@ -276,7 +377,17 @@ export function selectNonBeatStorylet(
     return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
   }
   const pool = splitReadyPool(state, eligible);
-  const picked = rng.pickWeighted(pool.map((item) => ({ item, weight: item.weight })));
+  const picked = rng.pickWeighted(
+    pool.map((item) => ({
+      item,
+      weight: computeEffectiveStoryletWeight(
+        item,
+        state,
+        options,
+        eligibleNpcsByStorylet.get(item.id),
+      ),
+    })),
+  );
   if (!picked) {
     return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
   }
@@ -293,6 +404,7 @@ export function selectNextStorylet(
   storylets: ReadonlyArray<Storylet>,
   rng: SeededRNG = SeededRNG.fromState(state.rngState),
   castConfig?: CastConfig,
+  options?: StoryletSelectionOptions,
 ): MatchStoryletResult {
   const { eligible, eligibleNpcsByStorylet } = collectEligibleStorylets(
     state,
@@ -309,7 +421,17 @@ export function selectNextStorylet(
   const picked =
     beatCheckpoints.length > 0
       ? pickFromBeatCheckpoints(beatCheckpoints, rng)
-      : rng.pickWeighted(pool.map((item) => ({ item, weight: item.weight })));
+      : rng.pickWeighted(
+          pool.map((item) => ({
+            item,
+            weight: computeEffectiveStoryletWeight(
+              item,
+              state,
+              options,
+              eligibleNpcsByStorylet.get(item.id),
+            ),
+          })),
+        );
 
   if (!picked) {
     return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };

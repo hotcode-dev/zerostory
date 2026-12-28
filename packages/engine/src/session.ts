@@ -799,7 +799,9 @@ export class GameSession {
       }
 
       const rng = SeededRNG.fromState(state.rngState);
-      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast);
+      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast, {
+        itemStoryletBoost: globalChunk.itemStoryletBoost,
+      });
       state = withActiveStoryletFields(
         { ...state, rngState: match.nextRngState },
         match.storylet?.id,
@@ -862,7 +864,9 @@ export class GameSession {
         return this.getView();
       }
 
-      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast);
+      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast, {
+        itemStoryletBoost: globalChunk.itemStoryletBoost,
+      });
       state = withActiveStoryletFields(
         { ...state, rngState: match.nextRngState },
         match.storylet?.id,
@@ -964,6 +968,7 @@ export class GameSession {
         this.loader.getAllLoadedStorylets(nextState.loadedChunkIds),
         rng,
         globalChunk.cast,
+        { itemStoryletBoost: globalChunk.itemStoryletBoost },
       );
       nextState = withActiveStoryletFields(
         { ...nextState, rngState: match.nextRngState },

@@ -1480,6 +1480,67 @@ export function validateWorldStatic(
         addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
     }
 
+    for (const mod of storylet.weightModifiers ?? []) {
+      const refs = collectPredicateRefs(mod.condition);
+      for (const tplId of refs.npcTemplates) {
+        if (!npcTemplateIds.has(tplId)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 1,
+                code: "UNKNOWN_NPC_TEMPLATE",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Storylet "${storylet.id}" weightModifier references unknown NPC template "${tplId}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const s of refs.stats) {
+        if (!statIds.has(s)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_STAT",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Storylet "${storylet.id}" weightModifier references unknown stat "${s}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const a of refs.axes) {
+        if (!axisIds.has(a)) {
+          diagnostics.push(
+            attachProv(
+              {
+                severity: "error",
+                tier: 2,
+                code: "UNKNOWN_AXIS",
+                storyletId: storylet.id,
+                chunkId: storylet.chunkId,
+                message: `Storylet "${storylet.id}" weightModifier references unknown axis "${a}".`,
+              },
+              pKey,
+              provenance,
+            ),
+          );
+        }
+      }
+      for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", storylet.id);
+      for (const item of refs.items)
+        addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
+    }
+
     for (const action of storylet.actions) {
       if (!defaultKeys.has(action.labelKey)) {
         diagnostics.push(

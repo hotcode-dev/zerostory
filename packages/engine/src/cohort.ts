@@ -82,7 +82,9 @@ export function simulateDeterministicLife(
     if (ending) break;
 
     const rng = SeededRNG.fromState(state.rngState);
-    const match = selectNextStorylet(state, allStorylets, rng, globalChunk.cast);
+    const match = selectNextStorylet(state, allStorylets, rng, globalChunk.cast, {
+      itemStoryletBoost: globalChunk.itemStoryletBoost,
+    });
     state = { ...state, rngState: match.nextRngState };
     if (!match.storylet) {
       ending = getFallbackEnding(globalChunk);

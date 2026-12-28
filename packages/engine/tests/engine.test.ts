@@ -20,6 +20,7 @@ import {
   SeededRNG,
   advanceFocusTick,
   applyEffects,
+  computeEffectiveStoryletWeight,
   createGameSession,
   createInitialState,
   deriveCharacterSeed,
@@ -2248,5 +2249,211 @@ describe("@zerostory/engine", () => {
     const restored = deserializeState(serializeState(sBackEra2), globalChunk, manifest, 42);
     expect(restored.wasReset).toBe(false);
     expect(restored.state.statPartitions?.wealth?.["1"]).toBe(110);
+  });
+
+  test("itemStoryletBoost and weightModifiers prioritize item-matching storylets safely", () => {
+    const baseState: GameState = {
+      schemaVersion: SCHEMA_VERSION,
+      worldHash: "h",
+      seed: 1,
+      rngState: 12345,
+      phase: 1,
+      tick: 1,
+      turn: 5,
+      stats: { wealth: 100 },
+      axes: {},
+      flags: {},
+      inventory: { future_lottery: 1, car_sedan: 1 },
+      milestones: [],
+      visitedStorylets: {},
+      loadedChunkIds: ["c1"],
+      history: [],
+    };
+
+    const makeStorylet = (overrides: Partial<Storylet>): Storylet => ({
+      id: "s_base",
+      chunkId: "c1",
+      titleKey: "t",
+      bodyKey: "b",
+      bgTag: "bg",
+      isBeatCheckpoint: false,
+      priority: 0,
+      weight: 4,
+      cooldownTurns: 0,
+      repeatable: false,
+      actions: [
+        {
+          id: "a_default",
+          labelKey: "l",
+          outcomeTextKey: "o",
+          timeCost: 1,
+          effects: [],
+        },
+      ],
+      ...overrides,
+    });
+
+    // 1. Positive has_item inside eligible action condition triggers itemStoryletBoost
+    const lotteryStorylet = makeStorylet({
+      id: "s_lottery",
+      actions: [
+        {
+          id: "a_default",
+          labelKey: "l",
+          outcomeTextKey: "o",
+          timeCost: 1,
+          effects: [],
+        },
+        {
+          id: "a_redeem",
+          labelKey: "l2",
+          outcomeTextKey: "o2",
+          timeCost: 1,
+          condition: { op: "has_item", item: "future_lottery", minQty: 1 },
+          effects: [{ op: "remove_item", item: "future_lottery", qty: 1 }],
+        },
+      ],
+    });
+    expect(
+      computeEffectiveStoryletWeight(lotteryStorylet, baseState, { itemStoryletBoost: 10 }),
+    ).toBe(40);
+    expect(
+      computeEffectiveStoryletWeight(
+        lotteryStorylet,
+        { ...baseState, inventory: {} },
+        { itemStoryletBoost: 10 },
+      ),
+    ).toBe(4);
+    expect(computeEffectiveStoryletWeight(lotteryStorylet, baseState)).toBe(4);
+
+    // 2. Negated not(has_item) must NEVER trigger itemStoryletBoost
+    const buyCarStorylet = makeStorylet({
+      id: "s_buy_car",
+      repeatable: true,
+      actions: [
+        {
+          id: "a_buy_sedan",
+          labelKey: "l",
+          outcomeTextKey: "o",
+          timeCost: 1,
+          condition: { op: "not", predicate: { op: "has_item", item: "car_sedan", minQty: 1 } },
+          effects: [{ op: "add_item", item: "car_sedan", qty: 1 }],
+        },
+        {
+          id: "a_skip",
+          labelKey: "l2",
+          outcomeTextKey: "o2",
+          timeCost: 1,
+          effects: [],
+        },
+      ],
+    });
+    expect(
+      computeEffectiveStoryletWeight(buyCarStorylet, baseState, { itemStoryletBoost: 10 }),
+    ).toBe(4);
+    expect(
+      computeEffectiveStoryletWeight(
+        buyCarStorylet,
+        { ...baseState, inventory: {} },
+        { itemStoryletBoost: 10 },
+      ),
+    ).toBe(4);
+
+    // 3. Compound action condition must evaluate true as a whole to trigger boost
+    const gatedActionStorylet = makeStorylet({
+      id: "s_gated_action",
+      actions: [
+        {
+          id: "a_rich_lottery",
+          labelKey: "l",
+          outcomeTextKey: "o",
+          timeCost: 1,
+          condition: {
+            op: "and",
+            predicates: [
+              { op: "has_item", item: "future_lottery", minQty: 1 },
+              { op: "cmp", target: "stat", id: "wealth", cmp: "gte", value: 500 },
+            ],
+          },
+          effects: [],
+        },
+        { id: "a_fallback", labelKey: "l2", outcomeTextKey: "o2", timeCost: 1, effects: [] },
+      ],
+    });
+    expect(
+      computeEffectiveStoryletWeight(gatedActionStorylet, baseState, { itemStoryletBoost: 10 }),
+    ).toBe(4);
+    expect(
+      computeEffectiveStoryletWeight(
+        gatedActionStorylet,
+        { ...baseState, stats: { wealth: 600 } },
+        { itemStoryletBoost: 10 },
+      ),
+    ).toBe(40);
+
+    // 4. Repeatable guard: visited permanent-item storylet stops boosting; consuming-item storylet still boosts
+    const repeatablePermanent = makeStorylet({
+      id: "s_rep_perm",
+      repeatable: true,
+      actions: [
+        {
+          id: "a_use",
+          labelKey: "l",
+          outcomeTextKey: "o",
+          timeCost: 1,
+          condition: { op: "has_item", item: "future_lottery", minQty: 1 },
+          effects: [{ op: "stat_delta", stat: "wealth", delta: 10 }],
+        },
+      ],
+    });
+    const visitedState: GameState = {
+      ...baseState,
+      visitedStorylets: { s_rep_perm: 1, s_lottery_rep: 1 },
+    };
+    expect(
+      computeEffectiveStoryletWeight(repeatablePermanent, baseState, { itemStoryletBoost: 9 }),
+    ).toBe(36);
+    expect(
+      computeEffectiveStoryletWeight(repeatablePermanent, visitedState, { itemStoryletBoost: 9 }),
+    ).toBe(4);
+
+    const repeatableConsumable = makeStorylet({
+      ...lotteryStorylet,
+      id: "s_lottery_rep",
+      repeatable: true,
+    });
+    expect(
+      computeEffectiveStoryletWeight(repeatableConsumable, visitedState, { itemStoryletBoost: 9 }),
+    ).toBe(36);
+
+    // 5. Explicit weightModifiers stack multiplicatively
+    const modifiedStorylet = makeStorylet({
+      ...lotteryStorylet,
+      id: "s_modified",
+      weightModifiers: [
+        {
+          condition: { op: "has_item", item: "future_lottery", minQty: 1 },
+          multiplier: 2,
+        },
+      ],
+    });
+    expect(
+      computeEffectiveStoryletWeight(modifiedStorylet, baseState, { itemStoryletBoost: 5 }),
+    ).toBe(40);
+
+    // 6. selectNextStorylet dramatically favors item-boosted storylet over filler pool
+    const fillers = Array.from({ length: 9 }, (_, i) =>
+      makeStorylet({ id: `s_filler_${i}`, weight: 4 }),
+    );
+    const pool = [lotteryStorylet, ...fillers];
+    let lotteryHits = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const pick = selectNextStorylet(baseState, pool, new SeededRNG(seed), undefined, {
+        itemStoryletBoost: 10,
+      });
+      if (pick.storylet?.id === "s_lottery") lotteryHits++;
+    }
+    // Without boost: 4 / 40 = 10% (~20 hits). With 10x boost: 40 / 76 = 52.6% (~105 hits).
+    expect(lotteryHits).toBeGreaterThan(75);
   });
 });

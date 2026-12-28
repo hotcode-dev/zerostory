@@ -264,7 +264,9 @@ export function resolveFocusInterrupt(
     };
   }
 
-  const match = selectNonBeatStorylet(candidateState, loadedStorylets, rng, globalChunk.cast);
+  const match = selectNonBeatStorylet(candidateState, loadedStorylets, rng, globalChunk.cast, {
+    itemStoryletBoost: globalChunk.itemStoryletBoost,
+  });
   if (match.storylet) {
     return attachStorylet(candidateState, match.nextRngState, match.storylet, match.activeNpcId);
   }

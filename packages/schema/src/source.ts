@@ -10,7 +10,12 @@ import { EffectSchema, PredicateSchema } from "./predicate.ts";
 import { EntityIdSchema, LocaleTagSchema } from "./primitives.ts";
 import { SceneMediaConfigSchema } from "./scene.ts";
 import { SourceResultCardConfigSchema, ThemeRuleSchema, ThemeTokensSchema } from "./theme.ts";
-import { ChunkStrategySchema, EndingCategorySchema, StatDisplayModeSchema } from "./world.ts";
+import {
+  ChunkStrategySchema,
+  EndingCategorySchema,
+  StatDisplayModeSchema,
+  StoryletWeightModifierSchema,
+} from "./world.ts";
 
 export const SOURCE_SCHEMA_VERSION = 3;
 
@@ -231,6 +236,7 @@ export const WorldSourceConfigSchema = z
     items: z.array(SourceItemDefinitionSchema).optional(),
     cast: SourceCastConfigSchema.optional(),
     maxItemActionsPerPhase: z.number().int().min(0).max(20).optional(),
+    itemStoryletBoost: z.number().min(1).optional(),
     endings: z.array(SourceEndingSchema).min(1),
     fallbackEndingId: EntityIdSchema,
     archetypes: z.array(SourceArchetypeSchema).default([]),
@@ -317,6 +323,7 @@ export const StoryletSourceSchema = z.object({
   isBeatCheckpoint: z.boolean().default(false),
   priority: z.number().int().default(0),
   weight: z.number().positive().default(1),
+  weightModifiers: z.array(StoryletWeightModifierSchema).optional(),
   cooldownTurns: z.number().int().min(0).default(0),
   repeatable: z.boolean().default(false),
   title: z.string().min(1),

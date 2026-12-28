@@ -37,6 +37,12 @@ export const ActionSchema = z.object({
 });
 export type Action = z.infer<typeof ActionSchema>;
 
+export const StoryletWeightModifierSchema = z.object({
+  condition: PredicateSchema,
+  multiplier: z.number().positive(),
+});
+export type StoryletWeightModifier = z.infer<typeof StoryletWeightModifierSchema>;
+
 export const StoryletSchema = z.object({
   id: EntityIdSchema,
   chunkId: EntityIdSchema,
@@ -50,6 +56,7 @@ export const StoryletSchema = z.object({
   isBeatCheckpoint: z.boolean(),
   priority: z.number().int(),
   weight: z.number().positive(),
+  weightModifiers: z.array(StoryletWeightModifierSchema).optional(),
   cooldownTurns: z.number().int().min(0).default(0),
   repeatable: z.boolean(),
   allowFreeText: z.boolean().optional(),
@@ -226,6 +233,7 @@ export const GlobalChunkSchema = z.object({
   items: z.array(ItemDefinitionSchema).optional(),
   cast: CastConfigSchema.optional(),
   maxItemActionsPerPhase: z.number().int().min(0).max(20).optional(),
+  itemStoryletBoost: z.number().min(1).optional(),
 });
 export type GlobalChunk = z.infer<typeof GlobalChunkSchema>;
 
