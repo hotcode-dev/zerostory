@@ -28,6 +28,7 @@ export type ChunkStrategy = z.infer<typeof ChunkStrategySchema>;
 export const ActionSchema = z.object({
   id: EntityIdSchema,
   labelKey: z.string().min(1),
+  descriptionKey: z.string().min(1).optional(),
   outcomeTextKey: z.string().min(1),
   timeCost: z.number().int().min(0),
   sfxTag: EntityIdSchema.optional(),

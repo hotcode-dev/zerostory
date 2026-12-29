@@ -156,6 +156,7 @@ export interface NpcView {
 export interface ActionView {
   id: string;
   label: string;
+  description?: string;
   timeCost: number;
   statEffects?: StatEffectPreview[];
   itemEffects?: ItemEffectPreview[];
@@ -1573,9 +1574,13 @@ export class GameSession {
         .map((a) => {
           const statEffects = this.buildStatEffectPreviews(a.effects, state, globalChunk);
           const itemEffects = this.buildItemEffectPreviews(a.effects, state, globalChunk);
+          const description = a.descriptionKey
+            ? this.loader.tryTranslate(a.descriptionKey, state, ctx)
+            : undefined;
           return {
             id: a.id,
             label: this.loader.translate(a.labelKey, state, ctx),
+            ...(description !== undefined ? { description } : {}),
             timeCost: a.timeCost,
             ...(statEffects ? { statEffects } : {}),
             ...(itemEffects ? { itemEffects } : {}),

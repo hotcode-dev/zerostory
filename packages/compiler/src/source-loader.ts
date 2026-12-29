@@ -434,8 +434,18 @@ export function loadWorldSource(
 
           const compiledActions = src.actions.map((a, idx) => {
             const labelKey = `storylet.${src.id}.action.${a.id}.label`;
+            const descriptionKey = a.description
+              ? `storylet.${src.id}.action.${a.id}.desc`
+              : undefined;
             const outcomeTextKey = `storylet.${src.id}.action.${a.id}.outcome`;
             targetLocChunk[labelKey] = a.label;
+            if (descriptionKey && a.description) {
+              targetLocChunk[descriptionKey] = a.description;
+              provenance.set(`locale:${descriptionKey}`, {
+                file: relFile,
+                pointer: `/actions/${idx}/description`,
+              });
+            }
             targetLocChunk[outcomeTextKey] = a.outcomeText;
             provenance.set(`locale:${labelKey}`, {
               file: relFile,
@@ -448,6 +458,7 @@ export function loadWorldSource(
             return {
               id: a.id,
               labelKey,
+              ...(descriptionKey ? { descriptionKey } : {}),
               outcomeTextKey,
               timeCost: a.timeCost,
               ...(a.sfxTag ? { sfxTag: a.sfxTag } : {}),

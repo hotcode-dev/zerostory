@@ -300,6 +300,7 @@ export type WorldSourceConfig = z.infer<typeof WorldSourceConfigSchema>;
 export const StoryletActionSourceSchema = z.object({
   id: EntityIdSchema,
   label: z.string().min(1),
+  description: z.string().min(1).optional(),
   outcomeText: z.string().min(1),
   timeCost: z.number().int().min(0).default(1),
   sfxTag: EntityIdSchema.optional(),
