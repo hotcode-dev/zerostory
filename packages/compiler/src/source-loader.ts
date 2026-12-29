@@ -190,10 +190,9 @@ export function loadWorldSource(
 
   // Build default-locale global strings
   const defaultGlobalLocale: LocaleChunk = {
-    "ui.world_title": world.title,
-    ...(world.uiLabels ?? {}),
+    "world.title": world.title,
   };
-  provenance.set("locale:ui.world_title", { file: "world.json", pointer: "/title" });
+  provenance.set("locale:world.title", { file: "world.json", pointer: "/title" });
   world.stats.forEach((s, i) => {
     defaultGlobalLocale[`stat.${s.id}`] = s.label;
     provenance.set(`locale:stat.${s.id}`, provenance.get(`stat:${s.id}`) ?? { file: "world.json" });
@@ -252,14 +251,6 @@ export function loadWorldSource(
         pointer: `/milestones/${i}/hint`,
       });
     }
-  });
-  world.resultCard?.stampRules?.forEach((rule, i) => {
-    const key = `card.stamp.${rule.id}`;
-    defaultGlobalLocale[key] = rule.label;
-    provenance.set(`locale:${key}`, {
-      file: "world.json",
-      pointer: `/resultCard/stampRules/${i}/label`,
-    });
   });
   if (world.focusLoop) {
     provenance.set("focusLoop", { file: "world.json", pointer: "/focusLoop" });
@@ -685,7 +676,6 @@ export function loadWorldSource(
     initialChunkId: world.chunks[0]?.id ?? "",
     allowFreeText: world.allowFreeText,
     enableProseTokens: world.identity?.enableProseTokens ?? false,
-    ...(world.identity?.birthReveal ? { birthReveal: true } : {}),
     defaultSceneAspect: { width: sceneAspect.width, height: sceneAspect.height },
     chunks: chunkEntries,
     assets: mediaRes.assets,
@@ -821,23 +811,6 @@ export function loadWorldSource(
       ...(a.hint ? { hintKey: `arch.${a.id}.hint` } : {}),
     })),
     globalStorylets,
-    ...(world.theme ? { theme: world.theme } : {}),
-    ...(world.themeRules && world.themeRules.length > 0 ? { themeRules: world.themeRules } : {}),
-    ...(world.resultCard
-      ? {
-          resultCard: {
-            ...(world.resultCard.stampRules && world.resultCard.stampRules.length > 0
-              ? {
-                  stampRules: world.resultCard.stampRules.map((rule) => ({
-                    id: rule.id,
-                    condition: rule.condition,
-                    labelKey: `card.stamp.${rule.id}`,
-                  })),
-                }
-              : {}),
-          },
-        }
-      : {}),
     ...(world.focusLoop
       ? {
           focusLoop: {

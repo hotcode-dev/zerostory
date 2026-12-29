@@ -1,22 +1,24 @@
-import type { ChunkLoader } from "@zerostory/engine";
 import { createEl } from "./dom.ts";
+import { tPreview } from "./preview-i18n.ts";
 
 export function promptSeedOverwrite(
   root: HTMLElement,
-  loader: ChunkLoader,
+  locale: string,
   existingSeed: number,
   incomingSeed: number,
 ): Promise<boolean> {
   return new Promise((resolve) => {
-    const title = loader.tryTranslate("ui.seed.promptTitle") ?? "Start shared seed?";
-    const bodyTemplate =
-      loader.tryTranslate("ui.seed.promptBody") ??
-      `You have an active run (#${existingSeed}). Start new run with seed #${incomingSeed}?`;
+    const title = tPreview(locale, "ui.seed.promptTitle", "Start shared seed?");
+    const bodyTemplate = tPreview(
+      locale,
+      "ui.seed.promptBody",
+      `You have an active run (#${existingSeed}). Start new run with seed #${incomingSeed}?`,
+    );
     const bodyText = bodyTemplate
       .replace(/\{\{\s*existingSeed\s*\}\}/g, String(existingSeed))
       .replace(/\{\{\s*seed\s*\}\}/g, String(incomingSeed));
-    const confirmLabel = loader.tryTranslate("ui.seed.confirm") ?? "Start new run";
-    const cancelLabel = loader.tryTranslate("ui.seed.cancel") ?? "Keep current run";
+    const confirmLabel = tPreview(locale, "ui.seed.confirm", "Start new run");
+    const cancelLabel = tPreview(locale, "ui.seed.cancel", "Keep current run");
 
     const backdrop = createEl("div", "npc-detail-backdrop seed-modal-backdrop");
     backdrop.dataset.seedModal = "true";

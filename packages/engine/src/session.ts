@@ -3,6 +3,7 @@ import type {
   AssetManifestEntry,
   AudioAssetManifestEntry,
   CharacterResolvedState,
+  DeflectionReason,
   Ending,
   GameState,
   GlobalChunk,
@@ -77,7 +78,6 @@ import {
   resolveStatPresentation,
   serializeState,
 } from "./state-store.ts";
-import { type ResolvedThemeTokens, resolveThemeTokens } from "./theme.ts";
 
 export interface StatEffectPreview {
   statId: string;
@@ -184,9 +184,12 @@ export interface StoryletView {
 export interface EndingView {
   id: string;
   category: Ending["category"];
-  categoryLabel: string;
   title: string;
   epilogue: string;
+  archetype?: { id: string; title: string };
+  milestoneIds: string[];
+  topMilestoneIds: string[];
+  topMilestones: string[];
   bgTag: string;
   bgUrl: string;
   bgAsset?: AssetManifestEntry;
@@ -226,41 +229,6 @@ export interface JournalEntryView {
   statDeltas?: Record<string, number>;
 }
 
-export interface ResultCardPayload {
-  seed: number;
-  seedPrefix: string;
-  dailyDate?: string;
-  dailyBadgeLabel?: string;
-  worldTitle: string;
-  endingId: string;
-  endingCategory: Ending["category"];
-  endingCategoryLabel: string;
-  endingTitle: string;
-  endingEpilogue: string;
-  archetypeId?: string;
-  archetypeTitle: string;
-  milestoneIds: string[];
-  topMilestones: string[];
-  stamps: string[];
-  stats: StatView[];
-  phase: number;
-  maxPhase: number;
-  turn: number;
-  age?: number;
-  startAge?: number;
-  yearsTraveled?: number;
-  bgTag: string;
-  bgUrl: string;
-  bgAsset?: AssetManifestEntry;
-  theme: ResolvedThemeTokens;
-  phaseLabel: string;
-  milestonesHeading: string;
-  locale: string;
-  characterState?: CharacterResolvedState;
-  characterLayers?: ResolvedCharacterLayer[];
-  persona?: ResolvedPersonaView;
-}
-
 export interface SessionView {
   state: GameState;
   hydrationStatus: HydrationStatus;
@@ -277,8 +245,6 @@ export interface SessionView {
   startAge?: number;
   yearsTraveled?: number;
   mortalityRisk?: number;
-  uiPhaseLabel: string;
-  theme: ResolvedThemeTokens;
   stats: StatView[];
   axes: StatView[];
   inventoryItems: InventoryItemView[];
@@ -290,10 +256,10 @@ export interface SessionView {
   milestones: string[];
   currentStorylet: StoryletView | null;
   lastOutcomeText: string | null;
+  lastDeflectionReason: DeflectionReason | null;
   ending: EndingView | null;
   isGameOver: boolean;
   hasAudioAssets: boolean;
-  resultCardPayload: ResultCardPayload | null;
   characterState?: CharacterResolvedState;
   characterLayers?: ResolvedCharacterLayer[];
   persona?: ResolvedPersonaView;
@@ -301,7 +267,6 @@ export interface SessionView {
   activeFocusId?: string;
   journal: JournalEntryView[];
   chronicle: LifeChronicleEntry[];
-  birthReveal?: boolean;
   idleBgUrl?: string;
   idleBgAsset?: AssetManifestEntry;
   idleAudioUrl?: string;
@@ -346,17 +311,6 @@ export interface CreateGameSessionOptions {
   savedState?: GameState | string | null;
   storage?: StateStorage;
   now?: number | (() => number);
-}
-
-export function resolveTheme(globalChunk: GlobalChunk, state: GameState): ResolvedThemeTokens {
-  if (globalChunk.themeRules && globalChunk.themeRules.length > 0) {
-    for (const rule of globalChunk.themeRules) {
-      if (evaluatePredicate(rule.condition, state)) {
-        return resolveThemeTokens(rule.theme);
-      }
-    }
-  }
-  return resolveThemeTokens(globalChunk.theme);
 }
 
 function withActiveStoryletFields(
@@ -406,6 +360,7 @@ export class GameSession {
   private currentStorylet: Storylet | null = null;
   private currentEnding: Ending | null = null;
   private lastOutcomeTextKey: string | null = null;
+  private lastDeflectionReason: DeflectionReason | null = null;
   private lastOutcomeNpcId: string | null = null;
   private journal: JournalEntry[] = [];
   private chronicle: LifeChronicleEntry[] = [];
@@ -730,6 +685,7 @@ export class GameSession {
       const hydratedIds = await this.loader.ensureChunksForState(state);
       state = { ...state, loadedChunkIds: hydratedIds };
       this.lastOutcomeTextKey = null;
+      this.lastDeflectionReason = null;
       this.lastOutcomeNpcId = null;
 
       let ending = evaluateEnding(state, globalChunk);
@@ -838,6 +794,7 @@ export class GameSession {
       const hydratedIds = await this.loader.ensureChunksForState(fresh);
       let state: GameState = { ...fresh, loadedChunkIds: hydratedIds };
       this.lastOutcomeTextKey = null;
+      this.lastDeflectionReason = null;
       this.lastOutcomeNpcId = null;
       this.hydrationStatus = "fresh";
       this.turnDelta = null;
@@ -902,7 +859,8 @@ export class GameSession {
       const routeResult = await this.router.route(this.state, this.currentStorylet, input);
 
       if (routeResult.kind === "deflect") {
-        this.lastOutcomeTextKey = routeResult.deflectionTextKey;
+        this.lastOutcomeTextKey = routeResult.deflectionTextKey ?? null;
+        this.lastDeflectionReason = routeResult.reason ?? null;
         this.lastOutcomeNpcId = null;
         this.turnDelta = null;
         return this.getView();
@@ -925,6 +883,7 @@ export class GameSession {
           : rawAfterEffects;
 
       this.lastOutcomeTextKey = routeResult.outcomeTextKey;
+      this.lastDeflectionReason = null;
       this.turnDelta = projectTurnDelta(diffLog, globalChunk, afterEffects);
       this.choiceTraceLength += 1;
       this.recordChoiceChronicle(
@@ -1025,6 +984,7 @@ export class GameSession {
         this.currentStorylet = null;
         this.turnDelta = stage1.turnDelta;
         this.lastOutcomeTextKey = null;
+        this.lastDeflectionReason = null;
         this.lastOutcomeNpcId = null;
         this.choiceTraceLength += 1;
         this.pushJournalEntry(stage1.journalEntry, globalChunk);
@@ -1063,6 +1023,7 @@ export class GameSession {
       this.currentEnding = null;
       this.turnDelta = stage1.turnDelta;
       this.lastOutcomeTextKey = null;
+      this.lastDeflectionReason = null;
       this.lastOutcomeNpcId = null;
       this.choiceTraceLength += 1;
       this.pushJournalEntry(stage1.journalEntry, globalChunk);
@@ -1110,6 +1071,7 @@ export class GameSession {
 
       this.turnDelta = res.turnDelta;
       this.lastOutcomeTextKey = res.outcomeTextKey ?? null;
+      this.lastDeflectionReason = null;
       this.lastOutcomeNpcId =
         command.kind === "cast_action" || command.kind === "gift_item" ? command.npcId : null;
       this.choiceTraceLength += 1;
@@ -1154,11 +1116,6 @@ export class GameSession {
     return this.loader;
   }
 
-  translateUi(key: string): string {
-    if (!this.state) return key;
-    return this.loader.tryTranslate(key, this.state) ?? key;
-  }
-
   async getAssetSvg(bgTag: string): Promise<string> {
     return this.loader.getAssetSvg(bgTag);
   }
@@ -1185,12 +1142,6 @@ export class GameSession {
     });
   }
 
-  private translateEndingCategory(category: Ending["category"], state: GameState): string {
-    const key = `ui.ending.${category}`;
-    const translated = this.loader.tryTranslate(key, state);
-    return translated ?? category.toUpperCase();
-  }
-
   private translateMilestoneId(
     id: string,
     globalChunk: GlobalChunk,
@@ -1202,102 +1153,6 @@ export class GameSession {
       return this.loader.translate(def.labelKey, state, persona);
     }
     return this.loader.tryTranslate(`m.${id}`, state, persona) ?? id;
-  }
-
-  private resolveResultCardStamps(
-    state: GameState,
-    globalChunk: GlobalChunk,
-    persona?: ResolvedPersonaView,
-  ): string[] {
-    const rules = globalChunk.resultCard?.stampRules;
-    if (!rules || rules.length === 0) return [];
-    const stamps: string[] = [];
-    for (const rule of rules) {
-      if (evaluatePredicate(rule.condition, state)) {
-        stamps.push(this.loader.translate(rule.labelKey, state, persona));
-        if (stamps.length >= 3) break;
-      }
-    }
-    return stamps;
-  }
-
-  getResultCardPayload(): ResultCardPayload | null {
-    const state = this.state;
-    const ending = this.currentEnding;
-    if (!state || !ending) {
-      return null;
-    }
-    const globalChunk = this.loader.getGlobalChunk();
-    const archetype = evaluateArchetype(state, globalChunk);
-    const milestoneIds = selectTopMilestones(state.milestones, 3, globalChunk.milestones);
-    const allStats = this.buildStatViews(state);
-    const cardStats = allStats.filter((s) => s.displayMode === "bar" || s.displayMode === "value");
-    const locale = this.loader.getLocale();
-    const charPack = this.loader.getCharacterPack();
-    const characterState = globalChunk.character
-      ? resolveCharacterState(state, globalChunk.character, ending.category)
-      : undefined;
-    const characterLayers =
-      globalChunk.character && charPack
-        ? resolveCharacterRig(state, globalChunk.character, charPack, ending.category)
-        : undefined;
-    const persona = this.resolvePersona(state, locale);
-    const theme = resolveTheme(globalChunk, state);
-
-    return {
-      seed: state.seed,
-      seedPrefix: this.loader.tryTranslate("ui.card.seedPrefix", state) ?? "#",
-      ...(this.activeDailyDate
-        ? {
-            dailyDate: this.activeDailyDate,
-            dailyBadgeLabel: this.loader.tryTranslate("ui.daily.badge", state) ?? "Daily",
-          }
-        : {}),
-      worldTitle: this.loader.translate("ui.world_title", state, persona),
-      endingId: ending.id,
-      endingCategory: ending.category,
-      endingCategoryLabel: this.translateEndingCategory(ending.category, state),
-      endingTitle: this.loader.translate(ending.titleKey, state, persona),
-      endingEpilogue: this.loader.translate(ending.epilogueKey, state, persona),
-      ...(archetype ? { archetypeId: archetype.id } : {}),
-      archetypeTitle: archetype
-        ? this.loader.translate(archetype.titleKey, state, persona)
-        : this.loader.translate("ui.default_archetype", state, persona),
-      milestoneIds,
-      topMilestones: milestoneIds.map((id) =>
-        this.translateMilestoneId(id, globalChunk, state, persona),
-      ),
-      stamps: this.resolveResultCardStamps(state, globalChunk, persona),
-      stats: cardStats,
-      phase: state.phase,
-      maxPhase: globalChunk.maxPhase,
-      turn: state.turn,
-      ...(state.age !== undefined ? { age: state.age } : {}),
-      ...(state.startAge !== undefined ? { startAge: state.startAge } : {}),
-      ...(state.age !== undefined && state.startAge !== undefined
-        ? { yearsTraveled: Math.max(0, state.age - state.startAge) }
-        : {}),
-      bgTag: ending.bgTag,
-      bgUrl: this.loader.getAssetUrl(ending.bgTag),
-      bgAsset: this.loader.getAssetEntry(ending.bgTag),
-      theme,
-      phaseLabel: this.formatPhaseLabel(state, globalChunk),
-      milestonesHeading: this.getMilestonesHeading(state),
-      locale,
-      characterState,
-      characterLayers,
-      persona,
-    };
-  }
-
-  private formatPhaseLabel(state: GameState, globalChunk: GlobalChunk): string {
-    const phaseWord = this.loader.tryTranslate("ui.phase_label", state) ?? "ui.phase_label";
-    const turnWord = this.loader.tryTranslate("ui.turn_label", state) ?? "ui.turn_label";
-    return `${phaseWord} ${state.phase}/${globalChunk.maxPhase} • ${turnWord} ${state.turn}`;
-  }
-
-  private getMilestonesHeading(state: GameState): string {
-    return this.loader.tryTranslate("ui.key_milestones", state) ?? "ui.key_milestones";
   }
 
   private buildStatViews(state: GameState): StatView[] {
@@ -1700,7 +1555,6 @@ export class GameSession {
     const milestones = state.milestones.map((id) =>
       this.translateMilestoneId(id, globalChunk, state, persona),
     );
-    const theme = resolveTheme(globalChunk, state);
     const focusInfo = this.buildFocusModeViews(state, globalChunk);
     const journal = this.buildJournalViews(state, globalChunk, persona);
 
@@ -1763,12 +1617,26 @@ export class GameSession {
 
     let endingView: EndingView | null = null;
     if (this.currentEnding) {
+      const archetype = evaluateArchetype(state, globalChunk);
+      const topMilestoneIds = selectTopMilestones(state.milestones, 3, globalChunk.milestones);
       endingView = {
         id: this.currentEnding.id,
         category: this.currentEnding.category,
-        categoryLabel: this.translateEndingCategory(this.currentEnding.category, state),
         title: this.loader.translate(this.currentEnding.titleKey, state, persona),
         epilogue: this.loader.translate(this.currentEnding.epilogueKey, state, persona),
+        ...(archetype
+          ? {
+              archetype: {
+                id: archetype.id,
+                title: this.loader.translate(archetype.titleKey, state, persona),
+              },
+            }
+          : {}),
+        milestoneIds: [...state.milestones],
+        topMilestoneIds,
+        topMilestones: topMilestoneIds.map((id) =>
+          this.translateMilestoneId(id, globalChunk, state, persona),
+        ),
         bgTag: this.currentEnding.bgTag,
         bgUrl: this.loader.getAssetUrl(this.currentEnding.bgTag),
         bgAsset: this.loader.getAssetEntry(this.currentEnding.bgTag),
@@ -1807,7 +1675,7 @@ export class GameSession {
       turnDelta: this.turnDelta,
       locale,
       availableLocales: [...manifest.locales],
-      worldTitle: this.loader.translate("ui.world_title", state, persona),
+      worldTitle: this.loader.translate("world.title", state, persona),
       phase: state.phase,
       tick: state.tick,
       ticksPerPhase: globalChunk.ticksPerPhase,
@@ -1821,8 +1689,6 @@ export class GameSession {
       ...(globalChunk.age?.mortality && state.age !== undefined
         ? { mortalityRisk: computeMortalityChance(state, globalChunk.age) }
         : {}),
-      uiPhaseLabel: this.formatPhaseLabel(state, globalChunk),
-      theme,
       stats,
       axes,
       inventoryItems,
@@ -1839,10 +1705,10 @@ export class GameSession {
             activeNpc: outcomeNpc ?? activeNpc,
           })
         : null,
+      lastDeflectionReason: this.lastDeflectionReason,
       ending: endingView,
       isGameOver: this.currentEnding !== null,
       hasAudioAssets,
-      resultCardPayload: this.getResultCardPayload(),
       characterState,
       characterLayers,
       persona,
@@ -1850,7 +1716,6 @@ export class GameSession {
       ...(focusInfo.activeFocusId ? { activeFocusId: focusInfo.activeFocusId } : {}),
       journal,
       chronicle: [...this.chronicle],
-      ...(manifest.birthReveal ? { birthReveal: true } : {}),
       ...(focusInfo.idleBgUrl ? { idleBgUrl: focusInfo.idleBgUrl } : {}),
       ...(focusInfo.idleBgAsset ? { idleBgAsset: focusInfo.idleBgAsset } : {}),
       ...(focusInfo.idleAudioUrl ? { idleAudioUrl: focusInfo.idleAudioUrl } : {}),

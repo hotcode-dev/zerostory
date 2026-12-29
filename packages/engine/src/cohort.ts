@@ -25,7 +25,8 @@ export interface ParallelLifeSummary {
   endingId: string;
   endingTitle: string;
   endingCategory: Ending["category"];
-  archetypeTitle: string;
+  archetypeId?: string;
+  archetypeTitle?: string;
   age?: number;
   startAge?: number;
   turn: number;
@@ -134,9 +135,9 @@ export function simulateDeterministicLife(
     endingId: finalEnding.id,
     endingTitle: resolveText(finalEnding.titleKey),
     endingCategory: finalEnding.category,
-    archetypeTitle: archetype
-      ? resolveText(archetype.titleKey)
-      : resolveText("ui.default_archetype"),
+    ...(archetype
+      ? { archetypeId: archetype.id, archetypeTitle: resolveText(archetype.titleKey) }
+      : {}),
     ...(state.age !== undefined ? { age: state.age } : {}),
     ...(state.startAge !== undefined ? { startAge: state.startAge } : {}),
     turn: state.turn,

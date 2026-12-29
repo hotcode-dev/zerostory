@@ -1,10 +1,10 @@
 export type {
   AnyCharacterAssetManifest,
+  DeflectionReason,
   GameState,
   NpcCategory,
   OffStoryletCommand,
   ResolvedCharacterLayer,
-  ThemeTokens,
   WorldManifest,
 } from "@zerostory/schema";
 export * from "./age.ts";
@@ -28,4 +28,4 @@ export * from "./rng.ts";
 export * from "./router.ts";
 export * from "./session.ts";
 export * from "./state-store.ts";
-export * from "./theme.ts";
+export * from "./constants.ts";

@@ -29,7 +29,6 @@ import {
   PredicateSchema,
   ReplayTraceSchema,
   ReplayTurnSchema,
-  ResultCardConfigSchema,
   RouteResultSchema,
   SCHEMA_REGISTRY,
   SCHEMA_VERSION,
@@ -41,7 +40,6 @@ import {
   StoryletChunkSchema,
   StoryletSourceSchema,
   StudioEventSchema,
-  ThemeTokensSchema,
   WorldManifestSchema,
   WorldSourceConfigSchema,
 } from "../src/index.ts";
@@ -106,7 +104,6 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
       locales: ["en", "th"],
       title: "Storm at the Lighthouse",
       allowFreeText: false,
-      uiLabels: { "ui.phase_label": "Night" },
       chunkStrategy: "by_phase",
       ticksPerPhase: 4,
       maxPhase: 2,
@@ -166,14 +163,6 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
       WorldSourceConfigSchema.safeParse({
         ...validWorld,
         fallbackEndingId: "missing",
-      }).success,
-    ).toBe(false);
-
-    // Reject non-ui.* uiLabels key
-    expect(
-      WorldSourceConfigSchema.safeParse({
-        ...validWorld,
-        uiLabels: { phase_label: "Night" },
       }).success,
     ).toBe(false);
   });
@@ -374,7 +363,6 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
     expect(IdentityConfigSchema.parse({})).toEqual({
       weighting: "population",
       enableProseTokens: false,
-      birthReveal: false,
     });
 
     // Locale-agnostic: ja + th without requiring "en"
@@ -1000,28 +988,7 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
     expect(reservedMc.success).toBe(false);
   });
 
-  test("validates v3/v5 theme, resultCard, focusLoop, initialRange, displayMode, and focus_tick replay turns", () => {
-    expect(
-      ThemeTokensSchema.safeParse({
-        surface: "#F6F1E7",
-        ink: "#1B1712",
-        accent: "#9E3E16",
-        secondary: "#1B5E63",
-      }).success,
-    ).toBe(true);
-
-    expect(
-      ResultCardConfigSchema.safeParse({
-        stampRules: [
-          {
-            id: "route_a",
-            condition: { op: "has_flag", flag: "chose_a" },
-            labelKey: "card.stamp.route_a",
-          },
-        ],
-      }).success,
-    ).toBe(true);
-
+  test("validates v3/v5 focusLoop, initialRange, displayMode, and focus_tick replay turns", () => {
     expect(
       SourceFocusLoopSchema.safeParse({
         defaultFocusId: "rest",

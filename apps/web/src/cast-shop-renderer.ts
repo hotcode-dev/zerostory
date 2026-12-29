@@ -16,6 +16,7 @@ import {
   type GameLogKind,
   formatLogsPlainText,
 } from "./event-log.ts";
+import { formatPhaseLabel } from "./preview-i18n.ts";
 import { copyTextToClipboard } from "./share-controller.ts";
 
 export interface CastShopContext {
@@ -205,7 +206,9 @@ export function renderCharacterView(view: SessionView, ctx: CastShopContext): HT
 
   const idCol = createEl("div", "dossier-id");
   idCol.appendChild(createEl("h1", "dossier-name", view.persona?.displayName ?? view.worldTitle));
-  idCol.appendChild(createEl("p", "dossier-subtitle", view.persona?.subtitle ?? view.uiPhaseLabel));
+  idCol.appendChild(
+    createEl("p", "dossier-subtitle", view.persona?.subtitle ?? formatPhaseLabel(view)),
+  );
   const tags = createEl("div", "dossier-tags");
   if (view.persona?.badge)
     tags.appendChild(createEl("span", "dossier-tag accent", view.persona.badge));

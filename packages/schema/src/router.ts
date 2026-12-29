@@ -15,6 +15,9 @@ export const PlayerInputSchema = z.discriminatedUnion("kind", [
 ]);
 export type PlayerInput = z.infer<typeof PlayerInputSchema>;
 
+export const DeflectionReasonSchema = z.enum(["free_text_disabled", "invalid_action"]);
+export type DeflectionReason = z.infer<typeof DeflectionReasonSchema>;
+
 export const RouteResultSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("apply"),
@@ -24,7 +27,8 @@ export const RouteResultSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("deflect"),
-    deflectionTextKey: z.string().min(1),
+    reason: DeflectionReasonSchema.optional(),
+    deflectionTextKey: z.string().min(1).optional(),
   }),
 ]);
 export type RouteResult = z.infer<typeof RouteResultSchema>;

@@ -9,7 +9,6 @@ import { SourceItemDefinitionSchema } from "./item.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
 import { EntityIdSchema, LocaleTagSchema } from "./primitives.ts";
 import { SceneMediaConfigSchema } from "./scene.ts";
-import { SourceResultCardConfigSchema, ThemeRuleSchema, ThemeTokensSchema } from "./theme.ts";
 import {
   ChunkStrategySchema,
   EndingCategorySchema,
@@ -224,7 +223,6 @@ export const WorldSourceConfigSchema = z
     locales: z.array(LocaleTagSchema).min(1),
     title: z.string().min(1),
     allowFreeText: z.boolean().default(false),
-    uiLabels: z.record(z.string().regex(/^ui\.[a-zA-Z0-9_.-]+$/), z.string().min(1)).optional(),
     chunkStrategy: ChunkStrategySchema,
     ticksPerPhase: z.number().int().min(1),
     maxPhase: z.number().int().min(1),
@@ -240,9 +238,6 @@ export const WorldSourceConfigSchema = z
     endings: z.array(SourceEndingSchema).min(1),
     fallbackEndingId: EntityIdSchema,
     archetypes: z.array(SourceArchetypeSchema).default([]),
-    theme: ThemeTokensSchema.optional(),
-    themeRules: z.array(ThemeRuleSchema).optional(),
-    resultCard: SourceResultCardConfigSchema.optional(),
     focusLoop: SourceFocusLoopSchema.optional(),
     media: SceneMediaConfigSchema.optional(),
     audio: AudioConfigSchema.optional(),

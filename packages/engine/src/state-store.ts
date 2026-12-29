@@ -16,6 +16,7 @@ import type {
 } from "@zerostory/schema";
 import { clampAge, rollInitialAge, rollNaturalMortality } from "./age.ts";
 import { rollInitialCast, spawnNpcFromTemplate } from "./cast-resolver.ts";
+import { ENGINE_SCHEMA_VERSION } from "./constants.ts";
 import {
   UNSAFE_KEYS,
   isNonNegativeInt,
@@ -26,7 +27,6 @@ import {
 import { evaluateEnding } from "./matcher.ts";
 import { resolveAvailableNpcTarget } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
-import { ENGINE_SCHEMA_VERSION } from "./theme.ts";
 
 export type HydrationStatus = "fresh" | "restored" | "reset_world_changed" | "invalid";
 

@@ -20,7 +20,6 @@ const MANIFEST: WorldManifest = {
   initialChunkId: "c1",
   allowFreeText: false,
   enableProseTokens: true,
-  birthReveal: true,
   defaultSceneAspect: { width: 1, height: 1 },
   chunks: {
     c1: { chunkId: "c1", loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 }, prefetchNext: [] },

@@ -54,7 +54,6 @@ export function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
         "strict",
         "report",
         "include-traces",
-        "with-web",
         "force",
         "no-open",
         "update-lock",

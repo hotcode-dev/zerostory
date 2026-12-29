@@ -598,14 +598,8 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(explicit.turns?.[0]?.commandToken).toBe("shop:buy:sedan_car");
   });
 
-  test("validates v3/v5 static diagnostics (theme contrast, focusLoop, stat_set, bare milestoneId), focus prose QA, and focus-loop Monte Carlo + transcripts", () => {
+  test("validates v3/v5 static diagnostics (focusLoop, stat_set, bare milestoneId), focus prose QA, and focus-loop Monte Carlo + transcripts", () => {
     const badBundle = loadMiniIslandBundle();
-    badBundle.globalChunk.theme = {
-      surface: "#F6F1E7",
-      ink: "#E5DFD3",
-      accent: "#EFECE4",
-      secondary: "#EAE4D8",
-    };
     badBundle.globalChunk.focusLoop = {
       defaultFocusId: "gated_only",
       defaultInterruptChance: 0.3,
@@ -633,21 +627,18 @@ describe("@zerostory/harness (v2 headless)", () => {
     }
     const staticRes = validateWorldStatic(badBundle);
     const codes = new Set(staticRes.diagnostics.map((d) => d.code));
-    expect(codes.has("THEME_CONTRAST_LOW")).toBe(true);
     expect(codes.has("NO_UNCONDITIONAL_FOCUS_MODE")).toBe(true);
     expect(codes.has("UNKNOWN_MILESTONE_ID")).toBe(true);
     expect(codes.has("STAT_SET_OUT_OF_BOUNDS")).toBe(true);
 
-    // focus.*.log.* stays under Thai prose QA, while card.stamp.* and *.hint are short labels
+    // focus.*.log.* stays under Thai prose QA, while *.hint and focus.*.label are short labels
     const qaRes = validateLocalePair(
       {
-        "card.stamp.era1": "Era I",
         "ending.win.hint": "Survive",
         "focus.rest.label": "Rest",
         "focus.rest.log.0": "You rest quietly.",
       },
       {
-        "card.stamp.era1": "ยุค ๑",
         "ending.win.hint": "รอดชีวิต",
         "focus.rest.label": "พักผ่อน",
         "focus.rest.log.0": "Mostly English focus log prose",
@@ -658,7 +649,6 @@ describe("@zerostory/harness (v2 headless)", () => {
     );
     expect(qaRes.passed).toBe(false);
     expect(qaRes.failedKeys).toContain("focus.rest.log.0");
-    expect(qaRes.failedKeys).not.toContain("card.stamp.era1");
     expect(qaRes.failedKeys).not.toContain("ending.win.hint");
     expect(qaRes.failedKeys).not.toContain("focus.rest.label");
 

@@ -12,7 +12,6 @@ import {
 } from "@zerostory/schema";
 import {
   ChunkLoader,
-  DEFAULT_THEME,
   DeterministicButtonRouter,
   ENGINE_SCHEMA_VERSION,
   type Fetcher,
@@ -47,15 +46,12 @@ import {
   resolveNpcStrings,
   resolvePersonaView,
   resolveStatPresentation,
-  resolveTheme,
-  resolveThemeTokens,
   rollInitialCast,
   rollPersonaIndices,
   selectNextStorylet,
   selectTopMilestones,
   serializeState,
   spawnNpcFromTemplate,
-  validateThemeContrast,
 } from "../src/index.ts";
 
 const FIXTURE_DIR = resolve(import.meta.dir, "fixtures/mini-island");
@@ -335,7 +331,9 @@ describe("@zerostory/engine", () => {
     });
     expect(view.hydrationStatus).toBe("fresh");
     expect(view.turnDelta).toBeNull();
-    expect(view.uiPhaseLabel).toBe("ui.phase_label 1/2 • ui.turn_label 1");
+    expect(view.phase).toBe(1);
+    expect(view.maxPhase).toBe(2);
+    expect(view.turn).toBe(1);
     expect(view.axes.length).toBe(1);
     expect(view.hasAudioAssets).toBe(true);
     expect(view.currentStorylet?.audioTag).toBe("rain_loop");
@@ -423,7 +421,7 @@ describe("@zerostory/engine", () => {
     const router = new DeterministicButtonRouter();
     expect(await router.route(state, lockedStorylet, { kind: "free_text", text: "hi" })).toEqual({
       kind: "deflect",
-      deflectionTextKey: "ui.free_text_disabled",
+      reason: "free_text_disabled",
     });
   });
 
@@ -1129,31 +1127,9 @@ describe("@zerostory/engine", () => {
     expect(bothChunks.some((s) => s.chunkId === "chunk-2")).toBe(true);
   });
 
-  test("ENGINE_SCHEMA_VERSION equals SCHEMA_VERSION and theme contrast helpers enforce WCAG AA", () => {
+  test("ENGINE_SCHEMA_VERSION equals SCHEMA_VERSION", () => {
     expect(ENGINE_SCHEMA_VERSION).toBe(SCHEMA_VERSION);
     expect(ENGINE_SCHEMA_VERSION).toBe(5);
-
-    const lightResolved = resolveThemeTokens(DEFAULT_THEME);
-    expect(lightResolved.isDark).toBe(false);
-    expect(lightResolved.cardSurface).toBe(DEFAULT_THEME.surface);
-    expect(validateThemeContrast(lightResolved)).toEqual([]);
-
-    const darkResolved = resolveThemeTokens({
-      surface: "#0B132B",
-      ink: "#F8FAFC",
-      accent: "#F4A261",
-      secondary: "#5BC0BE",
-    });
-    expect(darkResolved.isDark).toBe(true);
-    expect(validateThemeContrast(darkResolved)).toEqual([]);
-
-    const badContrast = resolveThemeTokens({
-      surface: "#F6F1E7",
-      ink: "#E5DFD3",
-      accent: "#EFECE4",
-      secondary: "#EAE4D8",
-    });
-    expect(validateThemeContrast(badContrast).length).toBeGreaterThanOrEqual(3);
   });
 
   test("initialRange rolls deterministically without consuming rngState, stat_set clamps & filters TurnDelta, and era-gated NPCs/items work cleanly", () => {
@@ -1274,19 +1250,6 @@ describe("@zerostory/engine", () => {
       fallbackEndingId: "end_done",
       archetypes: [],
       globalStorylets: [],
-      theme: DEFAULT_THEME,
-      themeRules: [
-        {
-          id: "era2_dark",
-          condition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 2 },
-          theme: {
-            surface: "#0B132B",
-            ink: "#F8FAFC",
-            accent: "#F4A261",
-            secondary: "#5BC0BE",
-          },
-        },
-      ],
     };
 
     const sA = createInitialState(globalChunk, manifest, 12345);
@@ -1312,11 +1275,10 @@ describe("@zerostory/engine", () => {
     expect(td.stats.era).toBeUndefined(); // badge omitted
     expect(td.stats.hp).toBe(20);
 
-    // labelRules & themeRules react to era 2
+    // labelRules react to era 2
     const eraStat = globalChunk.stats[0];
     if (!eraStat) throw new Error("expected era stat");
     expect(resolveStatPresentation(eraStat, era2State).labelKey).toBe("stat.era.label.e2");
-    expect(resolveTheme(globalChunk, era2State).isDark).toBe(true);
 
     // Global npc_exists stays true in era 2, while isNpcAvailable returns false
     expect(evaluatePredicate({ op: "npc_exists", templateId: "era1_npc" }, era2State)).toBe(true);
@@ -1500,7 +1462,7 @@ describe("@zerostory/engine", () => {
       ],
     };
     const locGlobal = {
-      "ui.world_title": "Focus World",
+      "world.title": "Focus World",
       "stat.hp": "HP",
       "m.m_secret": "Secret Milestone",
       "ending.end_ok.title": "Safe Return",

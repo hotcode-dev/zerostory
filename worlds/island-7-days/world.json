@@ -2,87 +2,51 @@
   "sourceSchemaVersion": 3,
   "slug": "island-7-days",
   "defaultLocale": "en",
-  "locales": ["en", "th"],
+  "locales": [
+    "en",
+    "th"
+  ],
   "title": "7-Day Deserted Island Survival",
   "allowFreeText": false,
-  "uiLabels": {
-    "ui.phase_label": "Day",
-    "ui.turn_label": "Watch",
-    "ui.key_milestones": "Survival Log",
-    "ui.default_archetype": "Castaway",
-    "ui.free_text_disabled": "Choose one of the survival actions below.",
-    "ui.invalid_action": "That action is not available right now.",
-    "ui.character_btn": "Survivor",
-    "ui.retry_btn": "Retry",
-    "ui.share_btn": "Save Card",
-    "ui.play_again_btn": "Play Again",
-    "ui.dossier_heading": "Survivor Dossier",
-    "ui.empty_notes": "No milestones logged yet.",
-    "ui.nav_story": "Story",
-    "ui.nav_cast": "Cast",
-    "ui.nav_character": "Survivor",
-    "ui.cast_heading": "Island Companions",
-    "ui.cast_budget": "Social",
-    "ui.cooldown_label": "Cooldown",
-    "ui.mood.neutral": "Steady",
-    "ui.mood.happy": "Hopeful",
-    "ui.mood.stressed": "Weary",
-    "ui.mood.distressed": "Strained",
-    "ui.mood.triumphant": "Rescued",
-    "ui.mood.dead": "Lost",
-    "ui.age.young": "Fresh",
-    "ui.age.adult": "Hardened",
-    "ui.age.elder": "Weathered",
-    "ui.ending.rescue": "Rescued",
-    "ui.ending.secret": "Secret",
-    "ui.ending.death": "Lost",
-    "ui.item.unavailable": "Unavailable right now",
-    "ui.cast.empty": "No companions available right now.",
-    "ui.compendium.title": "Compendium",
-    "ui.compendium.endings": "Endings",
-    "ui.compendium.archetypes": "Archetypes",
-    "ui.compendium.milestones": "Milestones",
-    "ui.compendium.memorial": "Past Voyages",
-    "ui.compendium.lockedSecret": "???",
-    "ui.compendium.newBadge": "NEW!",
-    "ui.daily.play": "Daily Voyage",
-    "ui.daily.badge": "Daily",
-    "ui.daily.completed": "Completed",
-    "ui.share.copyCaption": "Copy Share Text",
-    "ui.share.captionCopied": "Copied Share Text!",
-    "ui.seed.promptTitle": "Start shared seed?",
-    "ui.seed.promptBody": "You have an active run (#{{existingSeed}}). Start a new run with seed #{{seed}}?",
-    "ui.seed.confirm": "Start new run",
-    "ui.seed.cancel": "Keep current run",
-    "ui.card.seedPrefix": "#"
-  },
   "chunkStrategy": "by_day",
   "ticksPerPhase": 4,
   "maxPhase": 7,
   "chunks": [
     {
       "id": "day_1",
-      "prefetchNext": ["day_2"]
+      "prefetchNext": [
+        "day_2"
+      ]
     },
     {
       "id": "day_2",
-      "prefetchNext": ["day_3"]
+      "prefetchNext": [
+        "day_3"
+      ]
     },
     {
       "id": "day_3",
-      "prefetchNext": ["day_4"]
+      "prefetchNext": [
+        "day_4"
+      ]
     },
     {
       "id": "day_4",
-      "prefetchNext": ["day_5"]
+      "prefetchNext": [
+        "day_5"
+      ]
     },
     {
       "id": "day_5",
-      "prefetchNext": ["day_6"]
+      "prefetchNext": [
+        "day_6"
+      ]
     },
     {
       "id": "day_6",
-      "prefetchNext": ["day_7"]
+      "prefetchNext": [
+        "day_7"
+      ]
     },
     {
       "id": "day_7",
@@ -126,17 +90,41 @@
     "maxSocialActionsPerPhase": 2,
     "namePools": {
       "survivors": {
-        "en": ["Maya", "Kenji", "Tomas"],
-        "th": ["มายา", "เคนจิ", "โทมัส"]
+        "en": [
+          "Maya",
+          "Kenji",
+          "Tomas"
+        ],
+        "th": [
+          "มายา",
+          "เคนจิ",
+          "โทมัส"
+        ]
       },
       "strays": {
-        "en": ["Drift", "Coral", "Patch"],
-        "th": ["ดริฟต์", "คอรัล", "แพตช์"]
+        "en": [
+          "Drift",
+          "Coral",
+          "Patch"
+        ],
+        "th": [
+          "ดริฟต์",
+          "คอรัล",
+          "แพตช์"
+        ]
       }
     },
     "traitPool": {
-      "en": ["Resourceful", "Steady", "Sharp-Eyed"],
-      "th": ["ช่างพลิกแพลง", "สุขุม", "สายตาคม"]
+      "en": [
+        "Resourceful",
+        "Steady",
+        "Sharp-Eyed"
+      ],
+      "th": [
+        "ช่างพลิกแพลง",
+        "สุขุม",
+        "สายตาคม"
+      ]
     },
     "templates": [
       {
@@ -163,28 +151,52 @@
         "id": "check_in",
         "label": "Check In",
         "outcomeText": "{{npc.name}} trades stories by the tide line and helps steady your resolve.",
-        "categories": ["friend"],
+        "categories": [
+          "friend"
+        ],
         "cooldownPhases": 1,
         "affinityDelta": 10,
-        "effects": [{ "op": "stat_delta", "stat": "health", "delta": 2 }]
+        "effects": [
+          {
+            "op": "stat_delta",
+            "stat": "health",
+            "delta": 2
+          }
+        ]
       },
       {
         "id": "tend_beacon",
         "label": "Tend Beacon Together",
         "outcomeText": "{{npc.name}} gathers dry driftwood for the signal stack.",
-        "categories": ["friend"],
+        "categories": [
+          "friend"
+        ],
         "cooldownPhases": 2,
         "affinityDelta": 8,
-        "effects": [{ "op": "stat_delta", "stat": "signal", "delta": 3 }]
+        "effects": [
+          {
+            "op": "stat_delta",
+            "stat": "signal",
+            "delta": 3
+          }
+        ]
       },
       {
         "id": "pat_stray",
         "label": "Share Water",
         "outcomeText": "{{npc.name}} curls beside your shelter and keeps quiet watch over the cove.",
-        "categories": ["pet"],
+        "categories": [
+          "pet"
+        ],
         "cooldownPhases": 1,
         "affinityDelta": 12,
-        "effects": [{ "op": "stat_delta", "stat": "health", "delta": 3 }]
+        "effects": [
+          {
+            "op": "stat_delta",
+            "stat": "health",
+            "delta": 3
+          }
+        ]
       }
     ]
   },
@@ -337,12 +349,6 @@
       "priority": 10
     }
   ],
-  "theme": {
-    "surface": "#0F2C3F",
-    "ink": "#F8FAFC",
-    "accent": "#FF9F1C",
-    "secondary": "#5BC0BE"
-  },
   "media": {
     "sceneAspect": {
       "width": 1,
@@ -358,7 +364,10 @@
     "maxAudioBytes": 5242880
   },
   "qa": {
-    "winRateBand": [0.15, 0.85],
+    "winRateBand": [
+      0.15,
+      0.85
+    ],
     "maxEndingShare": 0.85,
     "i18nProfile": "mobile-compact",
     "dedupThreshold": 0.78

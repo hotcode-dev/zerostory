@@ -301,7 +301,7 @@ export function projectCompendiumView(
   globalChunk: GlobalChunk,
   loader: ChunkLoader,
 ): CompendiumView {
-  const lockedSecretLabel = loader.tryTranslate("ui.compendium.lockedSecret") ?? "???";
+  const lockedSecretLabel = "???";
   const unlockedEndingSet = new Set(compendium.unlockedEndings);
   const unlockedArchSet = new Set(compendium.unlockedArchetypes);
   const unlockedMilestoneSet = new Set(compendium.unlockedMilestones);

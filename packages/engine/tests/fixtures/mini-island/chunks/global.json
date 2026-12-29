@@ -108,11 +108,5 @@
       "condition": { "op": "cmp_phase", "cmp": "gte", "value": 1 }
     }
   ],
-  "globalStorylets": [],
-  "theme": {
-    "surface": "#0B132B",
-    "ink": "#F8FAFC",
-    "accent": "#F4A261",
-    "secondary": "#5BC0BE"
-  }
+  "globalStorylets": []
 }

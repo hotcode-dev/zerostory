@@ -1,8 +1,5 @@
 {
-  "ui.world_title": "เอาชีวิตรอดบนเกาะร้าง",
-  "ui.default_archetype": "ผู้รอดชีวิตกลางเกาะ",
-  "ui.free_text_disabled": "กรุณาเลือกคำสั่งจากปุ่มที่มีให้",
-  "ui.invalid_action": "ไม่สามารถทำคำสั่งนี้ได้ในขณะนี้",
+  "world.title": "เอาชีวิตรอดบนเกาะร้าง",
   "stat.health": "พลังชีวิต",
   "stat.hydration": "น้ำในร่างกาย",
   "axis.cautious_bold": "ความกล้าเสี่ยง",

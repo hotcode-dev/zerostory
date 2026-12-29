@@ -1,4 +1,70 @@
-import { type ResultCardPayload, selectReadableTextColor } from "@zerostory/engine";
+import type { EndingView, SessionView, StatView } from "@zerostory/engine";
+import { formatEndingCategory, formatPhaseLabel, tPreview } from "./preview-i18n.ts";
+import {
+  PREVIEW_THEME,
+  type PreviewThemeTokens,
+  selectReadableTextColor,
+} from "./preview-theme.ts";
+
+export interface PreviewCardPayload {
+  seed: number;
+  seedPrefix: string;
+  dailyDate?: string;
+  dailyBadgeLabel?: string;
+  worldTitle: string;
+  endingId: string;
+  endingCategory: EndingView["category"];
+  endingCategoryLabel: string;
+  endingTitle: string;
+  archetypeTitle: string;
+  topMilestones: string[];
+  stamps: string[];
+  stats: StatView[];
+  age?: number;
+  bgTag: string;
+  bgUrl: string;
+  bgPixelated: boolean;
+  theme: PreviewThemeTokens;
+  phaseLabel: string;
+  milestonesHeading: string;
+  locale: string;
+  persona?: SessionView["persona"];
+}
+
+export function buildPreviewCardPayload(view: SessionView): PreviewCardPayload | null {
+  if (!view.ending) return null;
+  const stats = view.stats.filter((s) => s.displayMode === "bar" || s.displayMode === "value");
+  return {
+    seed: view.state.seed,
+    seedPrefix: tPreview(view.locale, "ui.card.seedPrefix", "#"),
+    ...(view.dailyDate
+      ? {
+          dailyDate: view.dailyDate,
+          dailyBadgeLabel: tPreview(view.locale, "ui.daily.badge", "Daily"),
+        }
+      : {}),
+    worldTitle: view.worldTitle,
+    endingId: view.ending.id,
+    endingCategory: view.ending.category,
+    endingCategoryLabel: formatEndingCategory(view.locale, view.ending.category),
+    endingTitle: view.ending.title,
+    archetypeTitle:
+      view.ending.archetype?.title ?? tPreview(view.locale, "ui.default_archetype", "Wanderer"),
+    topMilestones: view.ending.topMilestones,
+    stamps: [],
+    stats,
+    ...(view.age !== undefined ? { age: view.age } : {}),
+    bgTag: view.ending.bgTag,
+    bgUrl: view.ending.bgUrl,
+    bgPixelated:
+      view.ending.bgAsset?.kind === "image" ? Boolean(view.ending.bgAsset.pixelated) : false,
+    theme: PREVIEW_THEME,
+    phaseLabel: formatPhaseLabel(view),
+    milestonesHeading: tPreview(view.locale, "ui.key_milestones", "Key Milestones"),
+    locale: view.locale,
+    persona: view.persona,
+  };
+}
 
 export interface CharacterCardLayer {
   url: string;
@@ -250,7 +316,7 @@ async function drawCharacterSlot(
 }
 
 export async function renderResultCardPng(
-  payload: ResultCardPayload,
+  payload: PreviewCardPayload,
   characterSource?: CharacterCardSource,
 ): Promise<File> {
   const canvas = document.createElement("canvas");
@@ -268,8 +334,7 @@ export async function renderResultCardPng(
   ctx.fillStyle = surfaceColor;
   ctx.fillRect(0, 0, CARD_WIDTH, SCENE_STAGE_HEIGHT);
 
-  const bgPixelated =
-    payload.bgAsset?.kind === "image" ? Boolean(payload.bgAsset.pixelated) : false;
+  const bgPixelated = payload.bgPixelated;
   try {
     await drawSceneStage(ctx, payload.bgUrl, surfaceColor, bgPixelated);
   } catch (err) {

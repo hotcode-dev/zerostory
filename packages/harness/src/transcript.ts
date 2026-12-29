@@ -91,7 +91,7 @@ export function renderLocaleTranscript(
     });
   };
 
-  const worldTitle = t("ui.world_title", replayed.initialState, "global");
+  const worldTitle = t("world.title", replayed.initialState, "global");
   const lines: string[] = [
     `# ${worldTitle}`,
     "",

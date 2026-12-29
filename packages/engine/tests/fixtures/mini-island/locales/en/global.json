@@ -1,8 +1,5 @@
 {
-  "ui.world_title": "Mini Island Survival",
-  "ui.default_archetype": "Island Castaway",
-  "ui.free_text_disabled": "Choose one of the available actions.",
-  "ui.invalid_action": "That action is not available right now.",
+  "world.title": "Mini Island Survival",
   "stat.health": "Health",
   "stat.hydration": "Hydration",
   "axis.cautious_bold": "Boldness",

@@ -11,10 +11,10 @@ import type {
   StoryletChunk,
   WorldManifest,
 } from "@zerostory/schema";
+import { ENGINE_SCHEMA_VERSION } from "./constants.ts";
 import { type InterpolationContext, interpolateText } from "./interpolate.ts";
 import { isRecord } from "./json-guards.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
-import { ENGINE_SCHEMA_VERSION } from "./theme.ts";
 
 function assertWorldManifest(raw: unknown): WorldManifest {
   if (
@@ -48,9 +48,6 @@ function assertGlobalChunk(raw: unknown): GlobalChunk {
     throw new Error(
       `Invalid GlobalChunk payload (expected schemaVersion ${ENGINE_SCHEMA_VERSION} and milestones[])`,
     );
-  }
-  if (raw.theme !== undefined && !isRecord(raw.theme)) {
-    throw new Error("Invalid GlobalChunk payload (invalid theme)");
   }
   return raw as unknown as GlobalChunk;
 }

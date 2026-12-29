@@ -1,4 +1,3 @@
-import { resolveThemeTokens, validateThemeContrast } from "@zerostory/engine";
 import {
   type AnyCharacterAssetManifest,
   type CoherenceRule,
@@ -580,36 +579,6 @@ export function validateWorldStatic(
     }
   };
 
-  // Theme WCAG AA contrast validation
-  if (bundle.globalChunk.theme) {
-    const resolved = resolveThemeTokens(bundle.globalChunk.theme);
-    for (const v of validateThemeContrast(resolved)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 1,
-        code: "THEME_CONTRAST_LOW",
-        file: "world.json",
-        pointer: "/theme",
-        message: `World theme contrast failed for ${v.pair} (${v.foreground} on ${v.background}): ${v.ratio.toFixed(2)}:1 < ${v.required}:1.`,
-      });
-    }
-  }
-  bundle.globalChunk.themeRules?.forEach((rule, idx) => {
-    validateOffStoryletPredicate(rule.condition, `themeRule:${rule.id}`, rule.id);
-    const resolved = resolveThemeTokens(rule.theme);
-    for (const v of validateThemeContrast(resolved)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 1,
-        code: "THEME_CONTRAST_LOW",
-        entityId: rule.id,
-        file: "world.json",
-        pointer: `/themeRules/${idx}/theme`,
-        message: `Theme rule "${rule.id}" contrast failed for ${v.pair} (${v.foreground} on ${v.background}): ${v.ratio.toFixed(2)}:1 < ${v.required}:1.`,
-      });
-    }
-  });
-
   // Stat labelRules[] and partitionByStat validation
   for (const statDef of bundle.globalChunk.stats) {
     if (statDef.partitionByStat !== undefined && !statIds.has(statDef.partitionByStat)) {
@@ -650,21 +619,6 @@ export function validateWorldStatic(
           ),
         );
       }
-    }
-  }
-
-  // ResultCard stampRules[] validation
-  for (const stamp of bundle.globalChunk.resultCard?.stampRules ?? []) {
-    validateOffStoryletPredicate(stamp.condition, `resultCard.stamp:${stamp.id}`, stamp.id);
-    if (!defaultKeys.has(stamp.labelKey)) {
-      diagnostics.push({
-        severity: "error",
-        tier: 2,
-        code: "MISSING_LOCALE_KEY",
-        entityId: stamp.id,
-        locale: bundle.manifest.defaultLocale,
-        message: `Missing locale key "${stamp.labelKey}" for resultCard stampRule "${stamp.id}".`,
-      });
     }
   }
 

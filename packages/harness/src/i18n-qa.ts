@@ -92,11 +92,9 @@ function isShortLabelKey(key: string): boolean {
     key.endsWith(".label") ||
     key.endsWith(".title") ||
     key.endsWith(".hint") ||
-    key.startsWith("card.stamp.") ||
     (key.startsWith("stat.") && !key.endsWith(".desc")) ||
     (key.startsWith("axis.") && !key.endsWith(".desc")) ||
     key.startsWith("arch.") ||
-    key.startsWith("ui.") ||
     key.startsWith("m.") ||
     (key.startsWith("item.") && !key.endsWith(".desc")) ||
     key.startsWith("cast.role.") ||
@@ -216,7 +214,7 @@ function checkThaiScriptEntry(
     });
   }
 
-  if (key !== "ui.world_title") {
+  if (key !== "world.title") {
     const leakedTokens = findLeakedLatinTokens(val, latinAllowlist);
     if (leakedTokens.length > 0) {
       failedKeySet.add(key);

@@ -25,7 +25,7 @@ Usage:
   zerostory replay [worldDir] --seed <n> [--strategy random|greedy|reckless|cautious|explorer|smart_human] [--choices <id,id,...>] [--json]
   zerostory inspect [worldDir] --id <id> [--kind <kind>] [--json]
   zerostory generate <characters|identity|sfx> [worldDir] [--preset <name> --tag <id> --seed <str>] [--json]
-  zerostory build [worldDir] [--out <dir>] [--with-web] [--web-out <dir>] [--force] [--strict] [--json]
+  zerostory build [worldDir] [--out <dir>] [--force] [--strict] [--json]
   zerostory preview [worldDir] [--port 4174] [--no-open]
   zerostory studio [dir] [--port 4173] [--no-open]
   zerostory skills install [--target <path>] [--harness agents|claude|codex|antigravity|pi|all] [--force] [--json]

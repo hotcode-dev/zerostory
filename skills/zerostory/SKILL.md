@@ -24,7 +24,7 @@ my-world/
 
 - Keep default-locale prose **inline** in `world.json` and `storylets/`. Do **not** create `locales/<defaultLocale>/`.
 - External world repos can be symlinked under `worlds/<name>-local` (ignored by `.gitignore` and safely discovered by Studio). Interior symlinks inside a world directory are always rejected.
-- Lower `priority` numbers evaluate **first** for endings, archetypes, milestones, and beat checkpoints. Higher `priority` numbers win for `character.moodRules[]` and `character.rules[]`. `labelRules[]` and `themeRules[]` are first-match-wins in array declaration order.
+- Lower `priority` numbers evaluate **first** for endings, archetypes, milestones, and beat checkpoints. Higher `priority` numbers win for `character.moodRules[]` and `character.rules[]`. `labelRules[]` are first-match-wins in array declaration order.
 - Use `--json` on CLI commands for structured `CliJsonEnvelope` output (`summary` holds pre-truncation counts; diagnostics cap at `--limit 50` unless `--all` is passed).
 - Exit codes: `0` pass, `1` validation/simulation failure, `2` usage/legacy/missing-dependency/IO error.
 
@@ -41,7 +41,7 @@ my-world/
    zerostory schema all --json
    ```
 3. **Edit small files**: update `world.json`, add/edit `storylets/<chunkId>/<id>.json`, and add scene assets under `assets/scenes/`.
-4. **Validate** structure, WCAG AA theme contrast, media, Unicode TF-IDF dedup (English + Thai stop-words), and bilingual i18n parity:
+4. **Validate** structure, media, Unicode TF-IDF dedup (English + Thai stop-words), and bilingual i18n parity:
    ```sh
    zerostory validate [worldDir] --json
    zerostory validate [worldDir] --only static,dedup --chunk chunk_day1 --json
@@ -67,15 +67,15 @@ my-world/
 8. **Build** the headless World Pack (`dist/`):
    ```sh
    zerostory build [worldDir] --json
-   zerostory build [worldDir] --with-web --json   # Emits dist/, dist-web/__pack__/, 1200x630 og-image.png, and manifest.webmanifest
    ```
+   Production websites (custom themes, UI chrome copy, birth reveals, OG cards, PWA manifests) live in each game's independent web app consuming `@zerostory/engine` and `dist/`.
 9. **Preview or open Studio**:
    ```sh
    zerostory preview [worldDir]
    zerostory studio [dir]
    ```
 
-## Multi-Era, Theme, Focus & Compendium Primitives (`sourceSchemaVersion: 3`, `schemaVersion: 5`)
+## Multi-Era, Focus & Compendium Primitives (`sourceSchemaVersion: 3`, `schemaVersion: 5`)
 
 - **Stats & Multi-Era Presentation (`world.json` → `stats[]`, `axes[]`):**
   - Omit `max` for unbounded currency stats; `axes[]` remain bounded with finite `max`.
@@ -83,13 +83,9 @@ my-world/
   - Set `displayMode` (`"bar" | "value" | "badge" | "hidden"`; `"bar"` requires `max`) and first-match-wins `labelRules: [{ id, condition, label, displayMode? }]` (compiled to `stat.<statId>.label.<ruleId>`).
   - Set `initialRange: [minInt, maxInt]` to deterministically roll starting integer values via FNV-1a `(seed, stat.id)` without consuming `rngState`.
   - Use `{ "op": "stat_set", "stat": "<id>", "value": <n> }` on interactive storylet actions (never in `AtomicEffect`) for era jumps or absolute resets.
-- **WCAG-Verified Light/Dark Themes & Result Card Stamps (`world.json` → `theme`, `themeRules[]`, `resultCard`):**
-  - Replace positional `palette` with optional `theme: { surface, ink, accent, secondary }` (all `#RRGGBB`) and first-match-wins `themeRules: [{ id, condition, theme }]`. Static validation enforces WCAG AA (`ink` on `surface`/`cardSurface` >= 4.5:1; `accent`/`secondary` on `surface` >= 3.0:1).
-  - Add optional `resultCard.stampRules: [{ id, condition, label }]` (compiled to `card.stamp.<ruleId>`, rendering up to 3 matching stamps on the `1080x1920` PNG card).
-- **Daily Deterministic Challenge & Viral Sharing:**
+- **Daily Deterministic Challenge:**
   - `@zerostory/engine` exports `deriveDailySeed(slug, YYYY-MM-DD)`, `getDailyDateString()`, and `isDailyCompleted()`, persisting compact `lastDailyDate` in `CompendiumState`.
-  - Pass `?daily=1` to launch today's deterministic Daily Challenge; localize with optional `uiLabels` (`ui.daily.play`, `ui.daily.badge`, `ui.daily.completed`, `ui.compendium.newBadge`, `ui.share.copyCaption`, `ui.share.captionCopied`).
-  - `zerostory build --with-web` auto-generates a `1200x630` `og-image.png` (or uses an optional `assets/og-image.png` / `assets/cover.png` cover) plus a standalone PWA `manifest.webmanifest`.
+  - Visual themes, UI chrome labels, birth reveal screens, ending stamps, and share cards belong in each game's independent web UI, not `world.json`.
 - **Milestones & Compendium Metadata (`world.json` → `milestones[]`, `endings[]`, `archetypes[]`):**
   - Declare milestones with `{ id, label, priority?, era?, rare?, secret?, hint? }` and emit bare `milestoneId` in `{ "op": "add_milestone", "milestoneId": "<id>" }` (validated by `UNKNOWN_MILESTONE_ID`).
   - Optional `hint` strings compile symmetrically to `ending.<id>.hint`, `arch.<id>.hint`, and `m.<id>.hint`. Locked `secret: true` entries count in the Compendium denominator and mask text + ARIA as `???`.

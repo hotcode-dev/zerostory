@@ -1,5 +1,11 @@
-import type { ResultCardPayload, SessionView } from "@zerostory/engine";
-import { type CharacterCardLayer, renderResultCardPng, shareResultCard } from "./card-renderer.ts";
+import type { SessionView } from "@zerostory/engine";
+import {
+  type CharacterCardLayer,
+  type PreviewCardPayload,
+  buildPreviewCardPayload,
+  renderResultCardPng,
+  shareResultCard,
+} from "./card-renderer.ts";
 
 export function buildSeedShareUrl(view: SessionView): string {
   const url = new URL(window.location.href);
@@ -15,7 +21,7 @@ export function buildSeedShareUrl(view: SessionView): string {
 }
 
 export function buildWordleShareCaption(view: SessionView, url: string): string {
-  const payload = view.resultCardPayload;
+  const payload = buildPreviewCardPayload(view);
   if (!payload) return `${view.worldTitle} ${url}`;
   const runTag = payload.dailyDate
     ? `${payload.dailyBadgeLabel ?? "Daily"} ${payload.dailyDate}`
@@ -75,7 +81,7 @@ export class CardShareController {
   }
 
   async prepare(
-    payload: ResultCardPayload,
+    payload: PreviewCardPayload,
     characterSource: CharacterCardLayer[] | undefined,
     onReady: () => void,
     onError: () => void,

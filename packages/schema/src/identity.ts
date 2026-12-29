@@ -38,7 +38,6 @@ export const IdentityConfigSchema = z.object({
   weighting: IdentityWeightingSchema.default("population"),
   countries: z.array(IdentityCountryCodeSchema).min(1).optional(),
   enableProseTokens: z.boolean().default(false),
-  birthReveal: z.boolean().default(false),
 });
 export type IdentityConfig = z.infer<typeof IdentityConfigSchema>;
 
@@ -52,8 +51,8 @@ export const IdentityPoolCountrySchema = z
         (labels) => Object.keys(labels).length > 0,
         "Country labels must include at least one locale.",
       ),
-    names: z.record(z.string().min(2), z.array(z.string().min(1).max(24)).min(1)),
-    cities: z.record(z.string().min(2), z.array(z.string().min(1).max(20)).min(1)),
+    names: z.record(z.string().min(2), z.array(z.string().min(1).max(40)).min(1)),
+    cities: z.record(z.string().min(2), z.array(z.string().min(1).max(32)).min(1)),
     cityWeights: z.array(z.number().positive()).min(1).optional(),
   })
   .superRefine((val, ctx) => {

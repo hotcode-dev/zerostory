@@ -27,7 +27,7 @@ export class DeterministicButtonRouter implements ActionRouter {
     if (input.kind === "free_text") {
       return {
         kind: "deflect",
-        deflectionTextKey: "ui.free_text_disabled",
+        reason: "free_text_disabled",
       };
     }
 
@@ -35,14 +35,14 @@ export class DeterministicButtonRouter implements ActionRouter {
     if (!action) {
       return {
         kind: "deflect",
-        deflectionTextKey: "ui.invalid_action",
+        reason: "invalid_action",
       };
     }
 
     if (action.condition !== undefined && !evaluatePredicate(action.condition, state)) {
       return {
         kind: "deflect",
-        deflectionTextKey: "ui.invalid_action",
+        reason: "invalid_action",
       };
     }
 

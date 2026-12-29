@@ -384,7 +384,6 @@ export async function generateIdentityPool(
   const config = world.identity ?? {
     weighting: "population" as const,
     enableProseTokens: false,
-    birthReveal: false,
   };
   const targetLocales = Array.from(new Set(world.locales));
   const selectedCodes: ReadonlyArray<IdentityCountryCode> =

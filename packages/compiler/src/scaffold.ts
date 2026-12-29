@@ -90,7 +90,7 @@ export function initWorld(
     ["world.json", `${JSON.stringify(worldJson, null, 2)}\n`],
     ["storylets/chapter_1/s01_start.json", `${JSON.stringify(storylet, null, 2)}\n`],
     ["assets/scenes/opening_scene.svg", MINIMAL_SCENE_SVG],
-    [".gitignore", "dist/\ndist-web/\nreport.html\nreport.json\n"],
+    [".gitignore", "dist/\nreport.html\nreport.json\n"],
   ];
 
   const createdFiles: string[] = [];

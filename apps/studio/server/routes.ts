@@ -1515,10 +1515,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           loaded &&
           !diagnostics.some((d) => d.severity === "error")
         ) {
-          const exported = exportWorld(loaded, {
-            withWebShell: false,
-            shellDir: ctx.shellDir,
-          });
+          const exported = exportWorld(loaded);
           rebuilt = true;
           ctx.hub.emit({
             type: "build_completed",
@@ -1558,7 +1555,6 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "Build or export already in progress." }, 409);
       }
-      const payload = (await req.json().catch(() => ({}))) as { withWeb?: boolean };
       ctx.activeWorldOps.add(opKey);
       ctx.hub.emit({ type: "build_started", slug: world.slug, timestamp: Date.now() });
       try {
@@ -1576,10 +1572,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           });
           return jsonResponse(env);
         }
-        const exported = exportWorld(loaded, {
-          withWebShell: Boolean(payload.withWeb),
-          shellDir: ctx.shellDir,
-        });
+        const exported = exportWorld(loaded);
         const env = buildEnvelope("build", world.dir, diagnostics, {
           worldHash: exported.worldHash,
           data: exported,

@@ -8,7 +8,6 @@ import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
-import { hexContrastRatio, resolveThemeTokens, validateThemeContrast } from "@zerostory/engine";
 import {
   type AnyCharacterAssetManifest,
   type AnyCharacterPackManifest,
@@ -75,44 +74,6 @@ let sseConnected = $state(false);
 
 let newLocale = $state("");
 let newChunkId = $state("");
-function formatContrastBadge(
-  fg: string,
-  bg: string,
-  required: number,
-): {
-  ratioText: string;
-  pass: boolean;
-} {
-  const ratio = hexContrastRatio(fg, bg);
-  return {
-    ratioText: `${ratio.toFixed(2)}:1`,
-    pass: ratio >= required,
-  };
-}
-
-function summarizeThemeWcag(theme: {
-  surface: string;
-  ink: string;
-  accent: string;
-  secondary: string;
-}) {
-  const resolved = resolveThemeTokens(theme);
-  const violations = validateThemeContrast(resolved);
-  return {
-    resolved,
-    passAll: violations.length === 0,
-    ink: formatContrastBadge(resolved.ink, resolved.surface, 4.5),
-    accent: formatContrastBadge(resolved.accent, resolved.surface, 3.0),
-    secondary: formatContrastBadge(resolved.secondary, resolved.surface, 3.0),
-  };
-}
-
-const DEFAULT_THEME_DRAFT = {
-  surface: "#F6F1E7",
-  ink: "#1B1712",
-  accent: "#9E3E16",
-  secondary: "#1B5E63",
-};
 let newNamePoolId = $state("");
 
 type SectionKey =
@@ -310,7 +271,7 @@ async function runOp(kind: "validate" | "simulate" | "build"): Promise<void> {
         ? await studioApi.validate(slug)
         : kind === "simulate"
           ? await studioApi.simulate(slug, 5000, 1)
-          : await studioApi.build(slug, false);
+          : await studioApi.build(slug);
     diagnostics = res.diagnostics;
     statusOk = res.ok;
     statusMsg = `${kind}: ${res.ok ? "OK" : "FAILED"} (${res.summary.errorCount} err, ${res.summary.warningCount} warn)`;
@@ -607,16 +568,6 @@ function removeArchetype(index: number): void {
   draft.archetypes = draft.archetypes.filter((_, i) => i !== index);
 }
 
-// Theme helpers
-function toggleTheme(enabled: boolean): void {
-  if (!draft) return;
-  if (enabled && !draft.theme) {
-    draft.theme = { ...DEFAULT_THEME_DRAFT };
-  } else if (!enabled) {
-    draft.theme = undefined;
-  }
-}
-
 // Optional section toggles
 function toggleQa(enabled: boolean): void {
   if (!draft) return;
@@ -858,7 +809,6 @@ function toggleIdentity(enabled: boolean): void {
     draft.identity = {
       weighting: "population",
       enableProseTokens: false,
-      birthReveal: false,
     };
     openSections.identityPool = true;
   } else if (!enabled) {
@@ -1615,17 +1565,10 @@ $effect(() => {
       </div>
     </CollapsibleSection>
 
-    <!-- 6. Theme, Media & Audio -->
-    <CollapsibleSection title="Theme, Media & Audio" bind:open={openSections.media}>
+    <!-- 6. Media & Audio -->
+    <CollapsibleSection title="Media & Audio" bind:open={openSections.media}>
       {#snippet summary()}
         {#if draft}
-          {#if draft.theme}
-            <span class="mini-swatches" aria-label="4 theme colors">
-              {#each [draft.theme.surface, draft.theme.ink, draft.theme.accent, draft.theme.secondary] as hex}
-                <span class="mini-swatch" style="background: {hex};" title={hex}></span>
-              {/each}
-            </span>
-          {/if}
           <span class="badge mono tabular">
             {draft.media ? `${draft.media.sceneAspect.width}:${draft.media.sceneAspect.height}` : "1:1 default"}
           </span>
@@ -1637,125 +1580,6 @@ $effect(() => {
         {/if}
       {/snippet}
       <div class="split-columns">
-        <div class="sub-section form-stack">
-          <div class="sub-section-header">
-            <h3>Color Theme</h3>
-            <label class="toggle-row compact">
-              <input
-                type="checkbox"
-                checked={Boolean(draft.theme)}
-                onchange={(e) => toggleTheme((e.currentTarget as HTMLInputElement).checked)}
-              />
-              <span>Custom theme</span>
-            </label>
-          </div>
-          {#if !draft.theme}
-            <p class="empty-note">Using built-in WCAG-verified default theme.</p>
-          {:else}
-            <div class="swatch-grid">
-              {#each (["surface", "ink", "accent", "secondary"] as const) as token}
-                <div class="swatch-item">
-                  <span class="field-label">{token}</span>
-                  <input
-                    class="color-picker"
-                    type="color"
-                    aria-label="Theme {token} color picker"
-                    value={draft.theme[token]}
-                    oninput={(e) => {
-                      if (draft?.theme) {
-                        draft.theme[token] = (e.currentTarget as HTMLInputElement).value.toUpperCase();
-                      }
-                    }}
-                  />
-                  <input
-                    class="input input-hex mono"
-                    type="text"
-                    aria-label="Theme {token} hex"
-                    value={draft.theme[token]}
-                    oninput={(e) => {
-                      if (draft?.theme) {
-                        draft.theme[token] = (e.currentTarget as HTMLInputElement).value;
-                      }
-                    }}
-                  />
-                </div>
-              {/each}
-            </div>
-            {@const baseWcag = summarizeThemeWcag(draft.theme)}
-            <div
-              class="wcag-card"
-              style="background: {baseWcag.resolved.surface}; color: {baseWcag.resolved.ink}; border-color: {baseWcag.resolved.rule};"
-            >
-              <div class="wcag-card-head">
-                <strong>Base Theme ({baseWcag.resolved.isDark ? "Dark" : "Light"})</strong>
-                <span class="wcag-pill" class:pass={baseWcag.passAll} class:fail={!baseWcag.passAll}>
-                  {baseWcag.passAll ? "WCAG AA Pass" : "WCAG Contrast Warning"}
-                </span>
-              </div>
-              <div class="wcag-metrics mono tabular">
-                <span class="wcag-metric" class:fail={!baseWcag.ink.pass}>
-                  Ink {baseWcag.ink.ratioText} {baseWcag.ink.pass ? "AA" : "<4.5"}
-                </span>
-                <span class="wcag-metric" class:fail={!baseWcag.accent.pass} style="color: {baseWcag.resolved.accent};">
-                  Accent {baseWcag.accent.ratioText} {baseWcag.accent.pass ? "AA" : "<3.0"}
-                </span>
-                <span class="wcag-metric" class:fail={!baseWcag.secondary.pass} style="color: {baseWcag.resolved.secondary};">
-                  Secondary {baseWcag.secondary.ratioText} {baseWcag.secondary.pass ? "AA" : "<3.0"}
-                </span>
-              </div>
-            </div>
-          {/if}
-          {#if draft.themeRules && draft.themeRules.length > 0}
-            <div class="theme-rules-wcag">
-              <div class="sub-section-header">
-                <span class="field-label">Dynamic Theme Rules ({draft.themeRules.length})</span>
-              </div>
-              {#each draft.themeRules as rule, rIdx}
-                {@const ruleWcag = summarizeThemeWcag(rule.theme)}
-                <div
-                  class="wcag-card compact"
-                  style="background: {ruleWcag.resolved.surface}; color: {ruleWcag.resolved.ink}; border-color: {ruleWcag.resolved.rule};"
-                >
-                  <div class="wcag-card-head">
-                    <span class="mono">{rule.id} · {ruleWcag.resolved.isDark ? "Dark" : "Light"}</span>
-                    <span class="wcag-pill" class:pass={ruleWcag.passAll} class:fail={!ruleWcag.passAll}>
-                      {ruleWcag.passAll ? "AA Pass" : "Check Contrast"}
-                    </span>
-                  </div>
-                  <div class="wcag-swatches-inline">
-                    {#each (["surface", "ink", "accent", "secondary"] as const) as tok}
-                      <label class="rule-swatch-mini">
-                        <input
-                          type="color"
-                          aria-label="Rule {rIdx + 1} {tok}"
-                          value={rule.theme[tok]}
-                          oninput={(e) => {
-                            if (draft?.themeRules?.[rIdx]) {
-                              draft.themeRules[rIdx].theme[tok] = (e.currentTarget as HTMLInputElement).value.toUpperCase();
-                            }
-                          }}
-                        />
-                        <span class="mono">{tok}</span>
-                      </label>
-                    {/each}
-                  </div>
-                  <div class="wcag-metrics mono tabular">
-                    <span class="wcag-metric" class:fail={!ruleWcag.ink.pass}>
-                      Ink {ruleWcag.ink.ratioText}
-                    </span>
-                    <span class="wcag-metric" class:fail={!ruleWcag.accent.pass} style="color: {ruleWcag.resolved.accent};">
-                      Accent {ruleWcag.accent.ratioText}
-                    </span>
-                    <span class="wcag-metric" class:fail={!ruleWcag.secondary.pass} style="color: {ruleWcag.resolved.secondary};">
-                      Sec {ruleWcag.secondary.ratioText}
-                    </span>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        </div>
-
         <div class="sub-section form-stack">
           <div class="sub-section-header">
             <h3>Scene Media &amp; Audio</h3>
@@ -2536,9 +2360,6 @@ $effect(() => {
         {#if draft?.identity}
           <span class="badge badge-success">On</span>
           <span class="badge mono">{draft.identity.weighting ?? "population"}</span>
-          {#if draft.identity.birthReveal}
-            <span class="badge mono">birth reveal</span>
-          {/if}
           <span class="badge mono">
             {draft.identity.countries?.length ? `${draft.identity.countries.length} countries` : "all countries"}
           </span>
@@ -2584,18 +2405,6 @@ $effect(() => {
             />
             <span>Enable prose tokens</span>
             <span class="field-hint"><code>{"{{persona.name}}"}</code></span>
-          </label>
-          <label class="toggle-row">
-            <input
-              type="checkbox"
-              checked={Boolean(draft.identity.birthReveal)}
-              onchange={(e) => {
-                if (!draft?.identity) return;
-                draft.identity.birthReveal = (e.currentTarget as HTMLInputElement).checked;
-              }}
-            />
-            <span>Show Birth Reveal card before Turn 1</span>
-            <span class="field-hint">Displays rolled origin, job odds &amp; Reroll Life button</span>
           </label>
           <div class="field">
             <span class="field-label">
@@ -3023,22 +2832,6 @@ $effect(() => {
     font-weight: 700;
     color: var(--ink-primary);
   }
-  .mini-swatches {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 2px 6px;
-    border-radius: 99px;
-    background: var(--bg-recessed);
-    border: 1px solid var(--border-subtle);
-  }
-  .mini-swatch {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    border: 1px solid rgba(24, 38, 46, 0.22);
-    display: inline-block;
-  }
   .chip-row {
     display: flex;
     align-items: center;
@@ -3079,11 +2872,6 @@ $effect(() => {
   }
   .input-num {
     width: 78px;
-  }
-  .input-hex {
-    width: 96px;
-    padding: 4px 8px;
-    font-size: 12.5px;
   }
   .select-compact {
     width: auto;
@@ -3230,29 +3018,6 @@ $effect(() => {
     gap: 8px;
     align-items: center;
   }
-  .swatch-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .swatch-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 6px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
-    background: var(--bg-recessed);
-  }
-  .color-picker {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--border-default);
-    border-radius: 4px;
-    background: transparent;
-    cursor: pointer;
-  }
   .audio-summary {
     display: flex;
     align-items: center;
@@ -3325,77 +3090,6 @@ $effect(() => {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
-  }
-
-  .wcag-card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid var(--border-subtle);
-    font-size: 12px;
-  }
-  .wcag-card.compact {
-    gap: 6px;
-    padding: 8px 10px;
-  }
-  .wcag-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .wcag-pill {
-    font-size: 11px;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 999px;
-  }
-  .wcag-pill.pass {
-    background: #15803d;
-    color: #ffffff;
-  }
-  .wcag-pill.fail {
-    background: #b91c1c;
-    color: #ffffff;
-  }
-  .wcag-metrics {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-    font-size: 11px;
-    font-weight: 700;
-  }
-  .wcag-metric.fail {
-    text-decoration: underline wavy #dc2626;
-  }
-  .theme-rules-wcag {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 6px;
-  }
-  .wcag-swatches-inline {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .rule-swatch-mini {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    cursor: pointer;
-  }
-  .rule-swatch-mini input[type="color"] {
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 1px solid currentColor;
-    border-radius: 4px;
-    background: transparent;
   }
 
   @media (max-width: 960px) {

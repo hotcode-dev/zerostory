@@ -241,10 +241,10 @@ export const studioApi = {
         ...(strategy !== "all" ? { strategy } : {}),
       }),
     }),
-  build: (slug: string, withWeb = false) =>
+  build: (slug: string) =>
     apiJson<CliEnvelope>(`/api/projects/${encodeURIComponent(slug)}/build`, {
       method: "POST",
-      body: JSON.stringify({ withWeb }),
+      body: JSON.stringify({}),
     }),
   generateCharacters: (slug: string, profileId?: string, rebuild = true) =>
     apiJson<GenerateCharactersResponse>(

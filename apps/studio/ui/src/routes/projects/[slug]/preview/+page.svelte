@@ -6,7 +6,7 @@ import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
-import { evaluatePredicate, hexContrastRatio, resolveThemeTokens } from "@zerostory/engine";
+import { evaluatePredicate } from "@zerostory/engine";
 import type {
   AnyCharacterAssetManifest,
   GameState,
@@ -124,18 +124,6 @@ const mockSimState = $derived.by(
     rngState: 42,
   }),
 );
-
-const activeSimTheme = $derived.by(() => {
-  if (!world) return resolveThemeTokens();
-  for (const rule of world.themeRules ?? []) {
-    if (evaluatePredicate(rule.condition, mockSimState)) {
-      return resolveThemeTokens(rule.theme);
-    }
-  }
-  return resolveThemeTokens(world.theme);
-});
-
-const simThemeInkRatio = $derived(hexContrastRatio(activeSimTheme.ink, activeSimTheme.surface));
 
 const availableSimFocusModes = $derived.by(() => {
   const modes = world?.focusLoop?.modes ?? [];
@@ -304,7 +292,7 @@ async function handleBuild(): Promise<void> {
   building = true;
   errorMsg = "";
   try {
-    const res = await studioApi.build(slug, false);
+    const res = await studioApi.build(slug);
     diagnostics = res.diagnostics;
     await workspace.refreshProjects();
     if (!res.ok) {
@@ -633,18 +621,6 @@ $effect(() => {
                       Reset
                     </button>
                   </div>
-                </div>
-
-                <div
-                  class="focus-theme-banner"
-                  style="background: {activeSimTheme.surface}; color: {activeSimTheme.ink}; border-color: {activeSimTheme.rule};"
-                >
-                  <span class="mono">
-                    {activeSimTheme.isDark ? "Dark" : "Light"} · P{simPhase}·T{simTick}
-                  </span>
-                  <span class="mono tabular">
-                    Ink {simThemeInkRatio.toFixed(2)}:1 {simThemeInkRatio >= 4.5 ? "AA" : "Warn"}
-                  </span>
                 </div>
 
                 <div class="meta-group">
@@ -1422,16 +1398,6 @@ $effect(() => {
   .focus-sandbox-actions {
     display: flex;
     gap: 6px;
-  }
-  .focus-theme-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border-subtle);
-    font-size: 12px;
-    font-weight: 700;
   }
   .sim-stat-grid {
     display: grid;

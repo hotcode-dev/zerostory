@@ -1,5 +1,4 @@
 import { exportWorld } from "@zerostory/compiler";
-import { resolveWebShellDir } from "../assets.ts";
 import {
   emitEnvelope,
   emitUsageOrRuntimeError,
@@ -16,8 +15,6 @@ export async function runBuild(argv: ReadonlyArray<string>): Promise<number> {
   const json = getFlagBool(flags, "json");
   const worldDir = resolveWorldDir(positionals[0]);
   const outDir = getFlagString(flags, "out");
-  const withWeb = getFlagBool(flags, "with-web");
-  const webOutDir = getFlagString(flags, "web-out");
   const force = getFlagBool(flags, "force");
   const strict = getFlagBool(flags, "strict");
 
@@ -39,9 +36,6 @@ export async function runBuild(argv: ReadonlyArray<string>): Promise<number> {
 
     const res = exportWorld(loaded, {
       outDir,
-      withWebShell: withWeb,
-      webOutDir,
-      shellDir: withWeb ? resolveWebShellDir() : undefined,
       force,
     });
 

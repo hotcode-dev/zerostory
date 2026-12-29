@@ -15,7 +15,7 @@ ZeroStory v2 contains **zero internal LLM code**: you author plain Git-tracked J
 | `@zerostory/studio` | `apps/studio` | Local read/inspect Studio (`127.0.0.1:<port>`) with cookie-free preview host (`localhost:<previewPort>`), `ETag`/`If-Match` `world.json` editor, SSE watcher, symlink-confined zip export (Bun `>= 1.2`) |
 | `@zerostory/cli` | `packages/cli` | `zerostory` CLI binary with `--json` envelopes and portable `SKILL.md` installer (Bun `>= 1.2`) |
 
-`apps/web` is the internal `9:16` mobile shell (`< 20 KB` gzipped JS) supporting `--scene-aspect`, `pixelated` art, `ui.*` localization, and `1080×1920` Canvas 2D result cards (with a `1080×1080` square scene stage).
+`apps/web` is the internal `9:16` mobile dev preview shell (`< 20 KB` gzipped JS) used by `zerostory preview` and Studio's preview iframe, with a built-in neutral preview theme, fallback EN/TH labels, `--scene-aspect`, `pixelated` art, and `1080×1920` Canvas 2D result card preview. Production games build their own independent web UI against `@zerostory/engine` and the compiled `dist/` World Pack.
 
 ## Prerequisites
 
@@ -64,7 +64,7 @@ zerostory simulate [worldDir] [--runs 250] [--seed 1] [--report] [--include-trac
 zerostory replay [worldDir] --seed <n> [--strategy random|greedy|reckless|cautious|explorer] [--choices <id,id,...>] [--json]
 zerostory inspect [worldDir] --id <id> [--kind <kind>] [--json]
 zerostory generate <avatars|identity> [worldDir] [--json]
-zerostory build [worldDir] [--out <dir>] [--with-web] [--web-out <dir>] [--force] [--strict] [--json]
+zerostory build [worldDir] [--out <dir>] [--force] [--strict] [--json]
 zerostory preview [worldDir] [--port 4174] [--no-open]
 zerostory studio [dir] [--port 4173] [--no-open]
 zerostory skills install [--target <path>] [--harness agents|claude|codex|antigravity|pi|all] [--force] [--json]

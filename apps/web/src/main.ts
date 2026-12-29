@@ -16,6 +16,7 @@ import {
 } from "@zerostory/engine";
 import type { AnyCharacterAssetManifest, OffStoryletCommand } from "@zerostory/schema";
 import { createAudioPlayer } from "./audio-player.ts";
+import { buildPreviewCardPayload } from "./card-renderer.ts";
 import {
   type CastShopContext,
   renderCastView,
@@ -42,6 +43,8 @@ import {
 } from "./dom.ts";
 import { GameEventLog, type GameLogFilter, extractTurnDeltaChips } from "./event-log.ts";
 import { CHOOSE_RESUME_GRACE_MS, FocusScheduler } from "./focus-scheduler.ts";
+import { tPreview } from "./preview-i18n.ts";
+import { PREVIEW_THEME } from "./preview-theme.ts";
 import { promptSeedOverwrite } from "./seed-modal.ts";
 import { CardShareController } from "./share-controller.ts";
 import {
@@ -102,7 +105,7 @@ async function boot(): Promise<void> {
       if (isActiveMidRun && inspected.state.seed !== requestedSeed) {
         const confirmed = await promptSeedOverwrite(
           root,
-          loader,
+          loader.getLocale(),
           inspected.state.seed,
           requestedSeed,
         );
@@ -182,7 +185,6 @@ async function boot(): Promise<void> {
   const newlyDiscoveredArchetypes = new Set<string>();
   const newlyDiscoveredMilestones = new Set<string>();
   let lastBadgeStatLabels = new Map<string, string>();
-  let lastThemeSignature: string | null = null;
   let transitionBannerText: string | null = null;
   let transitionBannerTimerId: number | null = null;
   let birthRevealPending = false;
@@ -216,10 +218,7 @@ async function boot(): Promise<void> {
       characterFailed = true;
     },
   };
-  const ui = (key: string, fallback?: string) => {
-    const val = session.translateUi(key);
-    return val === key && fallback !== undefined ? fallback : val;
-  };
+  const ui = (key: string, fallback?: string) => tPreview(session.getView().locale, key, fallback);
   const logText = (locale: string, key: string, en: string, th: string) =>
     ui(key, locale === "th" ? th : en);
   const audio = createAudioPlayer(storage);
@@ -387,7 +386,7 @@ async function boot(): Promise<void> {
   function logEndingReached(view: SessionView): void {
     if (!view.ending) return;
     const tags = [view.ending.id, view.ending.category];
-    const archetype = view.resultCardPayload?.archetypeTitle;
+    const archetype = view.ending.archetype?.title;
     eventLog.push({
       kind: "ending",
       phase: view.phase,
@@ -603,20 +602,13 @@ async function boot(): Promise<void> {
     }
     lastBadgeStatLabels = nextMap;
 
-    const themeSig = `${view.theme.surface}:${view.theme.accent}:${view.theme.secondary}`;
-    const themeChanged = announce && lastThemeSignature !== null && lastThemeSignature !== themeSig;
-    lastThemeSignature = themeSig;
-
     if (announcedBadge) {
       triggerTransitionBanner(announcedBadge);
-    } else if (themeChanged) {
-      const firstBadge = view.stats.find((s) => s.displayMode === "badge")?.label;
-      triggerTransitionBanner(firstBadge ?? view.uiPhaseLabel);
     }
   }
 
-  function applyThemeTokens(view: SessionView): void {
-    const t = view.theme;
+  function applyThemeTokens(): void {
+    const t = PREVIEW_THEME;
     root.dataset.themeMode = t.isDark ? "dark" : "light";
     root.style.setProperty("--surface", t.surface);
     root.style.setProperty("--paper", t.surface);
@@ -779,10 +771,11 @@ async function boot(): Promise<void> {
       onStartDaily: () => void handleStartDaily(),
       onPrepareCard: (view) => {
         ensureCohortComputed(view);
-        if (!view.resultCardPayload) return;
-        const source = toCardLayers(rigDeps, view.resultCardPayload.characterLayers);
+        const payload = buildPreviewCardPayload(view);
+        if (!payload) return;
+        const source = toCardLayers(rigDeps, view.characterLayers);
         void cardShare.prepare(
-          view.resultCardPayload,
+          payload,
           source,
           () => render(session.getView()),
           () => {
@@ -885,7 +878,7 @@ async function boot(): Promise<void> {
     else delete root.dataset.dailyDate;
     if (view.hasAudioAssets) root.dataset.audioBgm = audio.getActiveBgmUrl() ?? "";
     else delete root.dataset.audioBgm;
-    applyThemeTokens(view);
+    applyThemeTokens();
 
     const storyCtx = buildStoryCtx();
     const castCtx = buildCastCtx();
@@ -1177,9 +1170,7 @@ async function boot(): Promise<void> {
       storage.removeItem(saveKey);
       const nextView = await session.reset(seedOverride ?? randomSeed(), { dailyDate });
       busy = false;
-      birthRevealPending = Boolean(
-        showBirthReveal !== undefined ? showBirthReveal : nextView.birthReveal && !dailyDate,
-      );
+      birthRevealPending = Boolean(showBirthReveal);
       eventLog.clear();
       logsCopied = false;
       snapshotCompendiumKnown(nextView);
@@ -1201,12 +1192,7 @@ async function boot(): Promise<void> {
   }
 
   const initialView = session.getView();
-  birthRevealPending = Boolean(
-    initialView.birthReveal &&
-      initialView.hydrationStatus !== "restored" &&
-      initialView.turn === 1 &&
-      !initialView.isGameOver,
-  );
+  birthRevealPending = false;
   snapshotCompendiumKnown(initialView);
   trackThemeAndBadgeTransitions(initialView, false);
   recordInitialSession(initialView, false);

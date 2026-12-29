@@ -286,21 +286,6 @@ describe("source-loader", () => {
         archetypes: [
           { id: "keeper", title: "Keeper", priority: 1, secret: true, hint: "Secret path" },
         ],
-        theme: {
-          surface: "#F6F1E7",
-          ink: "#1B1712",
-          accent: "#9E3E16",
-          secondary: "#1B5E63",
-        },
-        resultCard: {
-          stampRules: [
-            {
-              id: "first_era_stamp",
-              condition: { op: "cmp", target: "stat", id: "era", cmp: "eq", value: 1 },
-              label: "Era I",
-            },
-          ],
-        },
         focusLoop: {
           defaultFocusId: "rest",
           defaultInterruptChance: 0.3,
@@ -328,11 +313,9 @@ describe("source-loader", () => {
     expect(g.endings[0]?.hintKey).toBe("ending.win.hint");
     expect(g.archetypes[0]?.hintKey).toBe("arch.keeper.hint");
     expect(g.archetypes[0]?.secret).toBe(true);
-    expect(g.resultCard?.stampRules?.[0]?.labelKey).toBe("card.stamp.first_era_stamp");
     expect(g.focusLoop?.modes[0]?.labelKey).toBe("focus.rest.label");
     expect(g.focusLoop?.modes[0]?.logTextKeys).toEqual(["focus.rest.log.0", "focus.rest.log.1"]);
     expect(loc["stat.era.label.era_1"]).toBe("First Era");
-    expect(loc["card.stamp.first_era_stamp"]).toBe("Era I");
     expect(loc["ending.win.hint"]).toBe("Stay healthy.");
     expect(loc["arch.keeper.hint"]).toBe("Secret path");
     expect(loc["m.first_step.hint"]).toBe("Take the opening step.");

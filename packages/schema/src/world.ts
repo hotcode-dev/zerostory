@@ -11,7 +11,6 @@ import {
   LOCALE_TAG_REGEX,
   LocaleTagSchema,
 } from "./primitives.ts";
-import { ResultCardConfigSchema, ThemeRuleSchema, ThemeTokensSchema } from "./theme.ts";
 
 export { ENTITY_ID_REGEX, LOCALE_TAG_REGEX, EntityIdSchema, LocaleTagSchema };
 
@@ -224,9 +223,6 @@ export const GlobalChunkSchema = z.object({
   fallbackEndingId: EntityIdSchema,
   archetypes: z.array(ArchetypeRuleSchema),
   globalStorylets: z.array(StoryletSchema),
-  theme: ThemeTokensSchema.optional(),
-  themeRules: z.array(ThemeRuleSchema).optional(),
-  resultCard: ResultCardConfigSchema.optional(),
   focusLoop: FocusLoopConfigSchema.optional(),
   character: GlobalCharacterConfigSchema.optional(),
   characterProfiles: z.record(EntityIdSchema, GlobalCharacterConfigSchema).optional(),
@@ -299,7 +295,6 @@ export const WorldManifestSchema = z.object({
   initialChunkId: EntityIdSchema,
   allowFreeText: z.boolean(),
   enableProseTokens: z.boolean().default(false),
-  birthReveal: z.boolean().optional(),
   defaultSceneAspect: DefaultSceneAspectSchema.default({ width: 1, height: 1 }),
   chunks: z.record(z.string(), ChunkManifestEntrySchema),
   assets: z.record(z.string(), AssetManifestEntrySchema),

@@ -3,13 +3,9 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createVirtualPreviewServer } from "@zerostory/compiler";
-import {
-  resolveThemeTokens,
-  selectReadableTextColor,
-  validateThemeContrast,
-} from "@zerostory/engine";
 import { type Browser, chromium } from "playwright";
 import { truncateMilestonesToHeight } from "../src/card-renderer.ts";
+import { PREVIEW_THEME, selectReadableTextColor } from "../src/preview-theme.ts";
 
 const DIST_SHELL_DIR = resolve(import.meta.dir, "../dist-shell");
 const LIGHTHOUSE_DIST_DIR = resolve(import.meta.dir, "../../../worlds/lighthouse-test/dist");
@@ -244,29 +240,10 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     }
   }, 30_000);
 
-  test("theme contrast helpers preserve light/dark surfaces and truncate milestones", () => {
-    const light = resolveThemeTokens({
-      surface: "#F5EDD8",
-      ink: "#201A14",
-      accent: "#8A3B12",
-      secondary: "#2F5E5B",
-    });
-    expect(light.isDark).toBe(false);
-    expect(light.surface).toBe("#F5EDD8");
-    expect(light.cardSurface).toBe("#F5EDD8");
-    expect(validateThemeContrast(light)).toEqual([]);
-    expect(selectReadableTextColor("#F5EDD8")).toBe("#0B132B");
-    expect(selectReadableTextColor("#0B132B")).toBe("#F8FAFC");
-
-    const lowContrast = validateThemeContrast(
-      resolveThemeTokens({
-        surface: "#FFFFFF",
-        ink: "#E5E7EB",
-        accent: "#3B82F6",
-        secondary: "#10B981",
-      }),
-    );
-    expect(lowContrast.length).toBeGreaterThan(0);
+  test("preview theme helpers select readable text and truncate milestones", () => {
+    expect(PREVIEW_THEME.isDark).toBe(false);
+    expect(selectReadableTextColor("#F5EDD8")).toBe("#111111");
+    expect(selectReadableTextColor("#0B132B")).toBe("#FFFFFF");
 
     const truncated = truncateMilestonesToHeight(["a", "b", "c", "d"], 42, 1300, 1400);
     expect(truncated.length).toBe(3);
@@ -433,7 +410,7 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     }
   }, 30_000);
 
-  test("Focus Auto-Tick with fake clock, 2-zone stable media stage, badge stat, light/dark themeRules, and 360x640 Thai zero-overflow", async () => {
+  test("Focus Auto-Tick with fake clock, 2-zone stable media stage, badge stat, and 360x640 Thai zero-overflow", async () => {
     if (!browser) throw new Error("Browser missing");
     const tmpDist = mkdtempSync(join(tmpdir(), "zs-focus-e2e-"));
     cpSync(LIGHTHOUSE_DIST_DIR, tmpDist, { recursive: true });
@@ -461,24 +438,6 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
         },
       ],
     });
-    globalChunk.theme = {
-      surface: "#F5EDD8",
-      ink: "#201A14",
-      accent: "#8A3B12",
-      secondary: "#2F5E5B",
-    };
-    globalChunk.themeRules = [
-      {
-        priority: 10,
-        condition: { op: "cmp_phase", cmp: "gte", value: 2 },
-        theme: {
-          surface: "#0F172A",
-          ink: "#F8FAFC",
-          accent: "#F4A261",
-          secondary: "#5BC0BE",
-        },
-      },
-    ];
     globalChunk.ticksPerPhase = 6;
     globalChunk.focusLoop = {
       defaultFocusId: "patrol",
@@ -922,54 +881,10 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
     }
   }, 30_000);
 
-  test("verifies NEW! discovery badge, Copy Seed Link, Compendium progress bar, dynamic theme-color, and 360x640 Thai zero overflow across Story, Ending, and Compendium", async () => {
+  test("verifies NEW! discovery badge, Copy Seed Link, Compendium progress bar, and 360x640 Thai zero overflow across Story, Ending, and Compendium", async () => {
     if (!browser) throw new Error("Browser missing");
     const tmpDist = mkdtempSync(join(tmpdir(), "zs-polish-e2e-"));
     cpSync(LIGHTHOUSE_DIST_DIR, tmpDist, { recursive: true });
-
-    const globalPath = join(tmpDist, "chunks/global.json");
-    const globalChunk = JSON.parse(readFileSync(globalPath, "utf8")) as Record<string, unknown>;
-    globalChunk.theme = {
-      surface: "#F5EDD8",
-      ink: "#201A14",
-      accent: "#8A3B12",
-      secondary: "#2F5E5B",
-    };
-    globalChunk.themeRules = [
-      {
-        id: "dark_watch",
-        condition: { op: "cmp_phase", cmp: "gte", value: 2 },
-        theme: {
-          surface: "#0F172A",
-          ink: "#F8FAFC",
-          accent: "#F4A261",
-          secondary: "#5BC0BE",
-        },
-      },
-    ];
-    globalChunk.resultCard = {
-      stampRules: [
-        {
-          id: "stamp_keeper",
-          condition: { op: "cmp_phase", cmp: "gte", value: 1 },
-          labelKey: "card.stamp.keeper",
-        },
-        {
-          id: "stamp_storm",
-          condition: { op: "cmp_phase", cmp: "gte", value: 1 },
-          labelKey: "card.stamp.storm",
-        },
-      ],
-    };
-    writeFileSync(globalPath, JSON.stringify(globalChunk), "utf8");
-
-    const thLocPath = join(tmpDist, "locales/th/global.json");
-    const thLoc = JSON.parse(readFileSync(thLocPath, "utf8")) as Record<string, string>;
-    Object.assign(thLoc, {
-      "card.stamp.keeper": "ผู้พิทักษ์ตะเกียงแห่งประภาคารอันยาวนานไร้ที่สิ้นสุด",
-      "card.stamp.storm": "ผู้ฝ่าพายุมรสุมกลางทะเลคลั่งอย่างไม่หวั่นเกรง",
-    });
-    writeFileSync(thLocPath, JSON.stringify(thLoc), "utf8");
 
     const polishPreview = createVirtualPreviewServer({
       distDir: tmpDist,
@@ -1002,28 +917,19 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await page.goto(`${polishPreview.url}/?lang=th&seed=42`, { waitUntil: "networkidle" });
       await page.waitForSelector(".story-title");
 
-      // Phase 1: light theme + matching <meta name="theme-color"> + Story view 360x640 Thai zero overflow
+      // Phase 1: built-in preview light theme + matching <meta name="theme-color"> + Story view 360x640 Thai zero overflow
       expect(await page.locator("#app").getAttribute("data-theme-mode")).toBe("light");
       expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe(
-        "#F5EDD8",
+        PREVIEW_THEME.surface,
       );
       await assertZeroHorizontalOverflow();
 
-      // Play through to ending, verifying dark theme + dynamic <meta name="theme-color"> transition along the way
-      let sawDarkTheme = false;
+      // Play through to ending
       for (let step = 0; step < 12; step++) {
         if ((await page.locator('[data-action="play-again"]').count()) > 0) break;
         await page.locator(".action-btn[data-action-id]").first().click();
         await page.waitForTimeout(80);
-        const mode = await page.locator("#app").getAttribute("data-theme-mode");
-        if (mode === "dark") {
-          sawDarkTheme = true;
-          expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe(
-            "#0F172A",
-          );
-        }
       }
-      expect(sawDarkTheme).toBe(true);
 
       // Ending screen: NEW! discovery badge, Copy Share Text + Copy ?seed= Challenge Link toggles, 1080x1920 card, zero overflow
       await page.locator('[data-new-discovery="ending"]').waitFor({ state: "visible" });
@@ -1070,7 +976,7 @@ describe("apps/web Playwright smoke test (lighthouse-test v2)", () => {
       await page.waitForSelector(".story-title");
       expect(await page.locator("#app").getAttribute("data-theme-mode")).toBe("light");
       expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe(
-        "#F5EDD8",
+        PREVIEW_THEME.surface,
       );
 
       // Launch ?daily=1 deterministic challenge mode and verify Daily badge + completion tracking

@@ -25,6 +25,7 @@ import {
   renderCohortAndParallelLives,
   renderLifeChronicleAccordion,
 } from "./life-sim-ui.ts";
+import { formatEndingCategory, formatPhaseLabel } from "./preview-i18n.ts";
 import {
   type CardShareController,
   buildSeedShareUrl,
@@ -143,7 +144,7 @@ export function renderTopLedger(view: SessionView, ctx: StoryRenderContext): HTM
     agePill.dataset.ageValue = String(view.age);
     phaseRow.appendChild(agePill);
   } else {
-    phaseRow.appendChild(createEl("div", "phase-pill", view.uiPhaseLabel));
+    phaseRow.appendChild(createEl("div", "phase-pill", formatPhaseLabel(view)));
   }
   const arcTrack = createEl("div", "arc-track");
   const arcFill = createEl("div", "arc-fill");
@@ -512,13 +513,24 @@ export function renderStorySheet(view: SessionView, ctx: StoryRenderContext): HT
     }
     sheet.appendChild(banner);
   }
-  if (view.lastOutcomeText) sheet.appendChild(createEl("p", "outcome-note", view.lastOutcomeText));
+  const outcomeText =
+    view.lastOutcomeText ??
+    (view.lastDeflectionReason === "free_text_disabled"
+      ? ctx.ui("ui.free_text_disabled")
+      : view.lastDeflectionReason === "invalid_action"
+        ? ctx.ui("ui.invalid_action")
+        : null);
+  if (outcomeText) sheet.appendChild(createEl("p", "outcome-note", outcomeText));
 
-  if (view.isGameOver && view.ending && view.resultCardPayload) {
+  if (view.isGameOver && view.ending) {
     const newBadgeText = ctx.logText(view.locale, "ui.compendium.newBadge", "NEW!", "ใหม่!");
     const badgeRow = createEl("div", "ending-badge-row");
     badgeRow.appendChild(
-      createEl("span", `ending-badge ${view.ending.category}`, view.ending.categoryLabel),
+      createEl(
+        "span",
+        `ending-badge ${view.ending.category}`,
+        formatEndingCategory(view.locale, view.ending.category),
+      ),
     );
     if (view.dailyDate) {
       const dailyBadge = createEl(
@@ -536,22 +548,20 @@ export function renderStorySheet(view: SessionView, ctx: StoryRenderContext): HT
     }
     sheet.appendChild(badgeRow);
     sheet.appendChild(createEl("h1", "story-title", view.ending.title));
-    const archLine = createEl("p", "archetype-line", view.resultCardPayload.archetypeTitle);
-    if (
-      view.resultCardPayload.archetypeId &&
-      ctx.newlyDiscoveredArchetypes.has(view.resultCardPayload.archetypeId)
-    ) {
+    const archTitle = view.ending.archetype?.title ?? ctx.ui("ui.default_archetype");
+    const archLine = createEl("p", "archetype-line", archTitle);
+    if (view.ending.archetype?.id && ctx.newlyDiscoveredArchetypes.has(view.ending.archetype.id)) {
       const archNew = createEl("span", "new-discovery-badge inline", newBadgeText);
       archNew.dataset.newDiscovery = "archetype";
       archLine.appendChild(archNew);
     }
     sheet.appendChild(archLine);
     sheet.appendChild(createEl("p", "story-body", view.ending.epilogue));
-    if (view.resultCardPayload.topMilestones.length > 0) {
+    if (view.ending.topMilestones.length > 0) {
       const list = createEl("ul", "milestones-list");
-      view.resultCardPayload.topMilestones.forEach((m, i) => {
+      view.ending.topMilestones.forEach((m, i) => {
         const li = createEl("li", undefined, m);
-        const msId = view.resultCardPayload?.milestoneIds[i];
+        const msId = view.ending?.topMilestoneIds[i];
         if (msId && ctx.newlyDiscoveredMilestones.has(msId)) {
           const msNew = createEl("span", "new-discovery-badge inline", newBadgeText);
           msNew.dataset.newDiscovery = "milestone";

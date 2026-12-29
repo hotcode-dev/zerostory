@@ -12,7 +12,6 @@ export * from "./router.ts";
 export * from "./scene.ts";
 export * from "./source.ts";
 export * from "./state.ts";
-export * from "./theme.ts";
 export * from "./world.ts";
 
 import { CliJsonEnvelopeSchema, HarnessDiagnosticSchema } from "./events.ts";
