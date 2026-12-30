@@ -13,6 +13,7 @@ import type {
   NpcStatus,
   OffStoryletCommand,
   PlayerInput,
+  Predicate,
   ResolvedCharacterLayer,
   ResolvedPersonaView,
   StatDisplayMode,
@@ -165,6 +166,21 @@ export interface ActionView {
   sfxAsset?: AudioAssetManifestEntry;
 }
 
+export interface StatRequirementHint {
+  statId: string;
+  label: string;
+  required: number;
+  current: number;
+}
+
+export interface LockedActionView {
+  id: string;
+  label: string;
+  description?: string;
+  timeCost: number;
+  missingStats: StatRequirementHint[];
+}
+
 export interface StoryletView {
   id: string;
   chunkId: string;
@@ -180,6 +196,7 @@ export interface StoryletView {
   sfxUrl?: string;
   sfxAsset?: AudioAssetManifestEntry;
   actions: ActionView[];
+  lockedActions?: LockedActionView[];
 }
 
 export interface EndingView {
@@ -1566,6 +1583,36 @@ export class GameSession {
 
     const hasAudioAssets = Object.values(manifest.assets).some((a) => a.kind === "audio");
 
+    const extractMissingStatRequirements = (predicate: Predicate): StatRequirementHint[] | null => {
+      if (evaluatePredicate(predicate, state)) return [];
+      if (
+        predicate.op === "cmp" &&
+        predicate.target === "stat" &&
+        (predicate.cmp === "gte" || predicate.cmp === "gt")
+      ) {
+        const statDef = globalChunk.stats.find((s) => s.id === predicate.id);
+        if (!statDef || (statDef.displayMode !== "bar" && statDef.displayMode !== "value")) {
+          return null;
+        }
+        const pres = resolveStatPresentation(statDef, state);
+        const label = this.loader.translate(pres.labelKey, state, persona);
+        const required = predicate.cmp === "gt" ? predicate.value + 1 : predicate.value;
+        const current = state.stats[predicate.id] ?? 0;
+        return [{ statId: predicate.id, label, required, current }];
+      }
+      if (predicate.op === "and") {
+        const collected: StatRequirementHint[] = [];
+        for (const child of predicate.predicates) {
+          if (evaluatePredicate(child, state)) continue;
+          const sub = extractMissingStatRequirements(child);
+          if (sub === null) return null;
+          collected.push(...sub);
+        }
+        return collected.length > 0 ? collected : null;
+      }
+      return null;
+    };
+
     let storyletView: StoryletView | null = null;
     if (this.currentStorylet) {
       const ctx = { persona, activeNpc };
@@ -1594,6 +1641,23 @@ export class GameSession {
           };
         });
 
+      const lockedActions: LockedActionView[] = [];
+      for (const a of this.currentStorylet.actions) {
+        if (a.condition === undefined || evaluatePredicate(a.condition, state)) continue;
+        const missingStats = extractMissingStatRequirements(a.condition);
+        if (!missingStats || missingStats.length === 0) continue;
+        const description = a.descriptionKey
+          ? this.loader.tryTranslate(a.descriptionKey, state, ctx)
+          : undefined;
+        lockedActions.push({
+          id: a.id,
+          label: this.loader.translate(a.labelKey, state, ctx),
+          ...(description !== undefined ? { description } : {}),
+          timeCost: a.timeCost,
+          missingStats,
+        });
+      }
+
       storyletView = {
         id: this.currentStorylet.id,
         chunkId: this.currentStorylet.chunkId,
@@ -1617,6 +1681,7 @@ export class GameSession {
             }
           : {}),
         actions: visibleActions,
+        ...(lockedActions.length > 0 ? { lockedActions } : {}),
       };
     }
 
