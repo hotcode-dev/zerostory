@@ -2418,4 +2418,186 @@ describe("@zerostory/engine", () => {
     // Without boost: 4 / 40 = 10% (~20 hits). With 10x boost: 40 / 76 = 52.6% (~105 hits).
     expect(lotteryHits).toBeGreaterThan(75);
   });
+
+  // Builds a tiny world + session for the shared init()/reset() opening-tail tests.
+  function makeOpeningSession(options: {
+    seed: number;
+    storylets: Storylet[];
+    focusLoop?: GlobalChunk["focusLoop"];
+  }): { session: GameSession; loader: ChunkLoader; storage: Map<string, string> } {
+    const manifest: WorldManifest = {
+      schemaVersion: 5,
+      worldHash: "opening-tail",
+      slug: "opening-tail",
+      defaultLocale: "en",
+      locales: ["en"],
+      chunkStrategy: "single",
+      initialChunkId: "c1",
+      allowFreeText: false,
+      enableProseTokens: false,
+      defaultSceneAspect: { width: 1, height: 1 },
+      chunks: {
+        c1: {
+          chunkId: "c1",
+          loadTrigger: { op: "cmp_phase", cmp: "gte", value: 1 },
+          prefetchNext: [],
+        },
+      },
+      assets: {},
+    };
+    const globalChunk: GlobalChunk = {
+      schemaVersion: 5,
+      worldHash: "opening-tail",
+      ticksPerPhase: 2,
+      maxPhase: 10,
+      stats: [{ id: "hp", labelKey: "stat.hp", initial: 50, min: 0, max: 100 }],
+      axes: [],
+      milestones: [],
+      endings: [
+        {
+          id: "end_fallback",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 10 },
+          titleKey: "ending.fallback.title",
+          epilogueKey: "ending.fallback.epilogue",
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_fallback",
+      archetypes: [],
+      globalStorylets: [],
+      ...(options.focusLoop ? { focusLoop: options.focusLoop } : {}),
+    };
+    const files: Record<string, unknown> = {
+      "manifest.json": manifest,
+      "chunks/global.json": globalChunk,
+      "chunks/c1.json": { chunkId: "c1", storylets: options.storylets },
+      "locales/en/c1.json": {},
+      "locales/en/global.json": {
+        "world.title": "Opening Tail",
+        "stat.hp": "HP",
+        "ending.fallback.title": "The End",
+        "ending.fallback.epilogue": "Nothing left to do.",
+        "focus.rest.label": "Rest",
+        "focus.rest.log.0": "Quiet rest.",
+      },
+    };
+    const fetcher: Fetcher = async (rawUrl) => {
+      const clean = rawUrl.replace(/^\.\//, "").split("?")[0] ?? "";
+      const data = files[clean];
+      if (!data) {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => {
+            throw new Error("404");
+          },
+          text: async () => "404",
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => data,
+        text: async () => JSON.stringify(data),
+      };
+    };
+    const storage = new Map<string, string>();
+    const loader = new ChunkLoader({ fetcher, baseUrl: ".", retryDelaysMs: [] });
+    const session = new GameSession({
+      loader,
+      seed: options.seed,
+      now: 1700000000,
+      storage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v);
+        },
+      },
+    });
+    return { session, loader, storage };
+  }
+
+  const openingStorylet = (overrides: Partial<Storylet>): Storylet => ({
+    id: "s_open",
+    chunkId: "c1",
+    titleKey: "s_open.title",
+    bodyKey: "s_open.body",
+    bgTag: "bg",
+    isBeatCheckpoint: false,
+    priority: 0,
+    weight: 4,
+    cooldownTurns: 0,
+    repeatable: false,
+    actions: [
+      {
+        id: "a_open",
+        labelKey: "s_open.a.label",
+        outcomeTextKey: "s_open.a.outcome",
+        timeCost: 1,
+        effects: [],
+      },
+    ],
+    ...overrides,
+  });
+
+  test("init() and reset() open a fresh non-focus world through the same shared tail", async () => {
+    const a = makeOpeningSession({ seed: 11, storylets: [openingStorylet({})] });
+    const b = makeOpeningSession({ seed: 11, storylets: [openingStorylet({})] });
+    const initView = await a.session.init();
+    await b.loader.init("en"); // reset() requires an initialized loader (restart-after-init contract)
+    const resetView = await b.session.reset();
+    // Same seed + same world -> identical state and storylet via the shared helper
+    expect(resetView.state).toEqual(initView.state);
+    expect(initView.currentStorylet?.id).toBe("s_open");
+    expect(resetView.currentStorylet?.id).toBe("s_open");
+    expect(resetView.ending).toBeNull();
+    expect(resetView.isGameOver).toBe(false);
+  });
+
+  test("reset() and init() pop an eligible opening beat checkpoint in a focusLoop world", async () => {
+    const focusLoop: GlobalChunk["focusLoop"] = {
+      defaultFocusId: "rest",
+      defaultInterruptChance: 0,
+      minTicksBetweenInterrupts: 1,
+      maxTicksWithoutInterrupt: 99,
+      maxJournalEntries: 10,
+      modes: [
+        {
+          id: "rest",
+          labelKey: "focus.rest.label",
+          timeCost: 1,
+          effects: [],
+          logTextKeys: ["focus.rest.log.0"],
+        },
+      ],
+    };
+    const beat = openingStorylet({ id: "s_opening_beat", isBeatCheckpoint: true });
+    const a = makeOpeningSession({ seed: 11, storylets: [beat], focusLoop });
+    const b = makeOpeningSession({ seed: 11, storylets: [beat], focusLoop });
+    await a.loader.init("en"); // reset() requires an initialized loader (restart-after-init contract)
+    const resetView = await a.session.reset();
+    const initView = await b.session.init();
+    expect(resetView.currentStorylet?.id).toBe("s_opening_beat");
+    expect(resetView.state.currentStoryletId).toBe("s_opening_beat");
+    expect(resetView.ending).toBeNull();
+    expect(resetView.isGameOver).toBe(false);
+    expect(initView.currentStorylet?.id).toBe("s_opening_beat");
+    expect(initView.state).toEqual(resetView.state);
+  });
+
+  test("reset() and init() fall back to the terminal ending when no storylet is eligible", async () => {
+    const a = makeOpeningSession({ seed: 5, storylets: [] });
+    const b = makeOpeningSession({ seed: 5, storylets: [] });
+    await a.loader.init("en"); // reset() requires an initialized loader (restart-after-init contract)
+    const resetView = await a.session.reset();
+    const initView = await b.session.init();
+    for (const view of [resetView, initView]) {
+      expect(view.isGameOver).toBe(true);
+      expect(view.ending?.id).toBe("end_fallback");
+      expect(view.currentStorylet).toBeNull();
+      expect(view.compendium.endings.unlockedCount).toBe(1);
+    }
+  });
 });
