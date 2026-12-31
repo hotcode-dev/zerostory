@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -50,7 +51,8 @@ describe("fs-security", () => {
 
     expect(() => confinePath(worldDir, "../world-evil/secret.txt", "secret")).toThrow();
     const ok = confinePath(worldDir, "storylets/chunk1/a.json", "storylet");
-    expect(ok.startsWith(worldDir)).toBe(false); // realpath on macOS may add /private
+    // Compare against the realpath'd base: macOS /tmp resolves under /private, Linux does not.
+    expect(ok.startsWith(realpathSync(worldDir))).toBe(true);
     expect(ok.endsWith("world/storylets/chunk1/a.json")).toBe(true);
   });
 
