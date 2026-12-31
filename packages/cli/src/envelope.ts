@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { LegacyWorldError, OptionalDependencyError } from "@zerostory/compiler";
 import {
   type CliJsonEnvelope,
@@ -206,8 +206,4 @@ export function resolveWorldDir(positional: string | undefined): string {
     }
   }
   return abs;
-}
-
-export function checkWorldPathExists(worldDir: string): string {
-  return join(worldDir, "world.json");
 }
