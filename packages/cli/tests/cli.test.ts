@@ -324,4 +324,90 @@ describe("@zerostory/cli", () => {
     expect(buildRes.exitCode).toBe(0);
     expect(existsSync(join(realWorld, "dist/manifest.json"))).toBe(true);
   });
+
+  test("simulate emits the shared 12-field summary, caps traces, and writes report files", () => {
+    const tmp = makeTemp("zs-sim-");
+    const worldDir = join(tmp, "sim-world");
+    expect(runCli(["init", worldDir, "--template", "minimal", "--json"], tmp).exitCode).toBe(0);
+
+    const SUMMARY_KEYS = [
+      "totalRuns",
+      "strategies",
+      "strategyBreakdown",
+      "winRate",
+      "softLockCount",
+      "avgTurns",
+      "maxEndingShare",
+      "unreachableNonSecretEndings",
+      "archetypeCoverage",
+      "milestoneCoverage",
+      "focusVisits",
+      "bridgeBriefs",
+    ];
+
+    const res = runCli(
+      [
+        "simulate",
+        worldDir,
+        "--runs",
+        "20",
+        "--seed",
+        "3",
+        "--report",
+        "--include-traces",
+        "--max-traces",
+        "1",
+        "--json",
+      ],
+      tmp,
+    );
+    expect(res.exitCode).toBe(0);
+    const env = JSON.parse(res.stdout) as {
+      ok: boolean;
+      data: Record<string, unknown> & {
+        totalRuns: number;
+        strategies: string[];
+        strategyBreakdown: Record<string, { runs: number }>;
+        sampleTraces?: unknown[];
+        reportJsonPath?: string;
+        reportHtmlPath?: string;
+      };
+    };
+    expect(env.ok).toBe(true);
+    expect(env.data.totalRuns).toBe(20);
+    expect(Object.keys(env.data).sort()).toEqual(
+      [...SUMMARY_KEYS, "sampleTraces", "reportJsonPath", "reportHtmlPath"].sort(),
+    );
+    expect(env.data.sampleTraces?.length).toBeLessThanOrEqual(1);
+    expect(env.data.reportJsonPath).toBe(join(worldDir, "report.json"));
+    expect(env.data.reportHtmlPath).toBe(join(worldDir, "report.html"));
+
+    const reportJson = JSON.parse(readFileSync(join(worldDir, "report.json"), "utf8")) as {
+      worldTitle: string;
+      totalRuns: number;
+    };
+    expect(typeof reportJson.worldTitle).toBe("string");
+    expect(reportJson.totalRuns).toBe(20);
+    expect(readFileSync(join(worldDir, "report.html"), "utf8")).toContain("<html");
+
+    // Single strategy pass-through + determinism for a fixed seed; without
+    // --report/--include-traces the envelope carries exactly the 12 summary keys.
+    const single = runCli(
+      ["simulate", worldDir, "--runs", "20", "--seed", "3", "--strategy", "smart_human", "--json"],
+      tmp,
+    );
+    expect(single.exitCode).toBe(0);
+    const singleEnv = JSON.parse(single.stdout) as { data: Record<string, unknown> };
+    expect(Object.keys(singleEnv.data).sort()).toEqual([...SUMMARY_KEYS].sort());
+    expect(singleEnv.data.strategies).toEqual(["smart_human"]);
+    expect(
+      (singleEnv.data.strategyBreakdown as Record<string, { runs: number }>).smart_human?.runs,
+    ).toBe(20);
+
+    const singleAgain = runCli(
+      ["simulate", worldDir, "--runs", "20", "--seed", "3", "--strategy", "smart_human", "--json"],
+      tmp,
+    );
+    expect(JSON.parse(singleAgain.stdout)).toEqual(singleEnv);
+  });
 });
