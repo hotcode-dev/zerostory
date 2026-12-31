@@ -1,34 +1,69 @@
 ---
 name: zerostory
-description: Author, validate, translate, simulate, and build ZeroStory interactive fiction worlds using the deterministic `zerostory` CLI.
+description: Plan (via Grill-Me interview), author, validate, translate, simulate, and build ZeroStory interactive fiction worlds with the deterministic `zerostory` CLI. Always enters Grill-Me / Plan Mode first (asking the human in rounds before writing files) when starting a new world or major expansion.
 ---
 
 # ZeroStory World Authoring
 
-ZeroStory v3/v5 (`sourceSchemaVersion: 3`, compiled runtime `schemaVersion: 5`) is a fully deterministic, file-first toolchain. You author plain Git-tracked JSON files and media assets; the `zerostory` CLI validates, simulates, translates, and compiles them into a headless World Pack (`dist/`).
+ZeroStory v3/v5 (`sourceSchemaVersion: 3`, compiled runtime `schemaVersion: 5`) is a deterministic, file-first toolchain. You plan the world with the human, author plain Git-tracked JSON files and media assets, and use the `zerostory` CLI to validate, simulate, translate, and compile a headless World Pack (`dist/`).
 
-## Source Layout
+## Mode Routing
 
-```text
-my-world/
-  world.json                       # Rules, stats, axes, theme, focusLoop, milestones, endings, archetypes, media config
-  storylets/<chunkId>/<id>.json    # One storylet per file (id MUST match filename stem)
-  storylets/global/<id>.json       # Optional global storylets available in every chunk
-  locales/<lang>/<chunkId>.json    # Secondary locale flat key-value overlays (+ optional global_storylets.json merged into global)
-  .zerostory-i18n/<lang>.lock.json # Per-locale SHA-256 baseline for stale-key detection
-  identity-pool.json               # Optional persona pool (supports optional cityWeights[] and jobWeights[])
-  assets/scenes/<bgTag>.<ext>      # 1:1 scene art (.svg, .png, .webp, .jpeg)
-  assets/characters/pack.json      # Character manifest (v1 flat entries or v2 layered rig)
-  assets/audio/<audioTag>.<ext>    # Audio assets (.mp3, .ogg, .wav) for BGM/SFX
+Pick one branch before taking any action:
+
+- **New world, open-ended concept, or major expansion** (new era/chunk, new pacing/focus system, new stat/cast/ending arc) → Run **Phase 1: Grill-Me / Plan Mode** first. Do **not** run `zerostory init`, create or edit `world.json`, author storylets, or generate assets until the design frontier is empty and the human explicitly approves the compiled **World Plan**.
+- **Targeted edit or CLI maintenance on an existing world** (fixing `validate` diagnostics, updating `locales/`, running `simulate`/`replay`/`inspect`/`build`, or implementing a storylet/item whose spec is already settled) → Skip Phase 1 and run **Phase 2: Authoring & CLI Loop** (pause to ask only if an unsettled design choice blocks the edit).
+
+## Phase 1: Grill-Me / Plan Mode (Ask Human First)
+
+Interview the human relentlessly until you reach a shared, unambiguous **World Plan**. Map every unsettled choice as a **design tree** and work it in **rounds**.
+
+Before asking Round 1 on a new world or major expansion, read [`examples/siam-chronos-qa.md`](examples/siam-chronos-qa.md) for a complete worked 3-round Q&A and World Plan calibrated on `siam-chronos` (*ข้ามเวลา ป่วนสยาม*).
+
+### Interview Rules
+
+1. **Ask the whole frontier per round.** The **frontier** is every unsettled decision whose prerequisites are already answered. Hold downstream questions that depend on an open answer for the next round.
+2. **Recommend concrete defaults.** Format each question with a numbered header and a recommended answer worded so "yes" accepts it, then stop and wait for the human's reply:
+
+```markdown
+❓ **Q1** - **<decision title>**: <concise question with concrete options>
+
+➡️ <recommended answer>
+
+---
+
+❓ **Q2** - **<decision title>**: <concise question with concrete options>
+
+➡️ <recommended answer>
 ```
 
-- Keep default-locale prose **inline** in `world.json` and `storylets/`. Do **not** create `locales/<defaultLocale>/`.
-- External world repos can be symlinked under `worlds/<name>-local` (ignored by `.gitignore` and safely discovered by Studio). Interior symlinks inside a world directory are always rejected.
-- Lower `priority` numbers evaluate **first** for endings, archetypes, milestones, and beat checkpoints. Higher `priority` numbers win for `character.moodRules[]` and `character.rules[]`. `labelRules[]` are first-match-wins in array declaration order.
-- Use `--json` on CLI commands for structured `CliJsonEnvelope` output (`summary` holds pre-truncation counts; diagnostics cap at `--limit 50` unless `--all` is passed).
-- Exit codes: `0` pass, `1` validation/simulation failure, `2` usage/legacy/missing-dependency/IO error.
+3. **Look up facts; ask only decisions.** Check existing files, git layout, assets, and live schemas (`zerostory schema world --json`, `zerostory schema storylet --json`) yourself. Never ask the human facts you can inspect from the workspace or CLI.
+4. **Skip settled branches.** Prune any branch the human's prompt already decided; confirm ambiguous edges instead of re-asking settled details.
 
-## Authoring Loop
+### World Design Tree
+
+Walk these five branches across rounds (unlocking deeper questions only after upstream decisions settle):
+
+1. **Premise, Tone & Languages** — core hook/setting, tone (satire, survival, cozy, noir, drama), `defaultLocale` (inline prose) + secondary `locales[]`, `qa.i18nProfile` (`generic` vs `mobile-compact`), domain `latinAllowlist` (for non-Latin default locales), and persona `identity` (`countries`, `enableProseTokens`).
+2. **Structure, Pacing & Lifecycle** — classic turn-by-turn QBN vs `focusLoop` auto-tick life-sim; `chunkStrategy` (`by_region` / `by_phase` / `by_day` / `by_chapter` / `single`) and chunk triggers; clock (`ticksPerPhase`, `maxPhase`); optional Traveler `age` and health-modulated natural `mortality`.
+3. **Core Mechanics (Stats, Axes, Focus, Cast & Items)** — bounded `bar` vs unbounded currency `value` vs `badge` vs `hidden` stats, `initialRange`, era/state-adaptive `labelRules[]` or `partitionByStat`; bipolar `axes[]`; unconditional default + gated `focusLoop.modes[]`; era/state-gated `cast.templates[]` (`availableCondition`) and `items[]` (`useCondition`, consumables, shop/collectibles, `itemStoryletBoost`).
+4. **Replayability, Endings & Compendium** — ending mix (`rescue` / `secret` / `death` + required `fallbackEndingId`), target `qa.winRateBand` & `maxEndingShare`, collectible `archetypes[]` and `milestones[]` (`era`, `rare`, `secret`, `hint`), cross-chunk butterfly flags, and `qa.coherenceRules[]` to prevent cross-era asset leaks.
+5. **Media, Character Rig & Delivery** — scene art style & `media.sceneAspect` (default `1:1`, `pixelated`), character presentation (`schemaVersion: 2` layered rig + `character.rules[]` vs `schemaVersion: 1` flat pack vs DiceBear pre-gen), audio (`assets/audio/` synth presets vs ElevenLabs vs silent), and delivery target (headless `dist/` + `zerostory preview` vs independent custom web app owning themes, UI chrome, birth reveals, stamps, and OG cards).
+
+### Plan Approval Gate
+
+The interview ends only when the frontier is empty and nothing is silently assumed. Present a concise **World Plan** covering:
+
+- Identity (`slug`, `defaultLocale`, `locales[]`, `identity`)
+- Structure & pacing (`chunkStrategy`, chunks + triggers, clock, optional `age` / `focusLoop`)
+- Mechanics (stats + `displayMode`/`labelRules`, axes, focus modes, cast, items)
+- Endings, archetypes, milestones, butterfly flags, and QA gates (`winRateBand`, `coherenceRules`)
+- Media, character rig, audio, and web delivery boundary
+- Vertical-slice authoring order (e.g. Slice 1: `world.json` + playable vertical slice + `validate`/`simulate`; Slice 2: full storylet catalog; Slice 3: secondary locales + `--update-lock`; Slice 4: art/rig/audio + `build`)
+
+**Wait for explicit human confirmation** of the World Plan before running `zerostory init` or writing any world files.
+
+## Phase 2: Authoring & CLI Loop
 
 1. **Scaffold** a new world (if starting from scratch):
    ```sh
@@ -41,7 +76,7 @@ my-world/
    zerostory schema all --json
    ```
 3. **Edit small files**: update `world.json`, add/edit `storylets/<chunkId>/<id>.json`, and add scene assets under `assets/scenes/`.
-4. **Validate** structure, media, Unicode TF-IDF dedup (English + Thai stop-words), and bilingual i18n parity:
+4. **Validate** structure, media, coherence rules, Unicode TF-IDF dedup (English + Thai stop-words), and bilingual i18n parity:
    ```sh
    zerostory validate [worldDir] --json
    zerostory validate [worldDir] --only static,dedup --chunk chunk_day1 --json
@@ -75,14 +110,37 @@ my-world/
    zerostory studio [dir]
    ```
 
+## Source Layout
+
+```text
+my-world/
+  world.json                       # Rules, stats, axes, age, focusLoop, milestones, endings, archetypes, media, qa
+  storylets/<chunkId>/<id>.json    # One storylet per file (id MUST match filename stem)
+  storylets/global/<id>.json       # Optional global storylets available in every chunk
+  locales/<lang>/<chunkId>.json    # Secondary locale flat key-value overlays (+ optional global_storylets.json merged into global)
+  .zerostory-i18n/<lang>.lock.json # Per-locale SHA-256 baseline for stale-key detection
+  identity-pool.json               # Optional persona pool (supports optional cityWeights[] and jobWeights[])
+  assets/scenes/<bgTag>.<ext>      # 1:1 scene art (.svg, .png, .webp, .jpeg)
+  assets/characters/pack.json      # Character manifest (v1 flat entries or v2 layered rig)
+  assets/audio/<audioTag>.<ext>    # Audio assets (.mp3, .ogg, .wav) for BGM/SFX
+```
+
+- Keep default-locale prose **inline** in `world.json` and `storylets/`. Do **not** create `locales/<defaultLocale>/`.
+- External world repos can be symlinked under `worlds/<name>-local` (ignored by `.gitignore` and safely discovered by Studio). Interior symlinks inside a world directory are always rejected.
+- Lower `priority` numbers evaluate **first** for endings, archetypes, milestones, and beat checkpoints. Higher `priority` numbers win for `character.moodRules[]` and `character.rules[]`. `labelRules[]` are first-match-wins in array declaration order.
+- Use `--json` on CLI commands for structured `CliJsonEnvelope` output (`summary` holds pre-truncation counts; diagnostics cap at `--limit 50` unless `--all` is passed).
+- Exit codes: `0` pass, `1` validation/simulation failure, `2` usage/legacy/missing-dependency/IO error.
+
 ## Multi-Era, Focus & Compendium Primitives (`sourceSchemaVersion: 3`, `schemaVersion: 5`)
 
 - **Stats & Multi-Era Presentation (`world.json` → `stats[]`, `axes[]`):**
   - Omit `max` for unbounded currency stats; `axes[]` remain bounded with finite `max`.
   - Add optional `description` on `stats[]` and `axes[]` (compiled to `stat.<id>.desc` / `axis.<id>.desc`) to explain each status via tap/hover HUD tooltips, Dossier rows, and Studio Preview.
-  - Set `displayMode` (`"bar" | "value" | "badge" | "hidden"`; `"bar"` requires `max`) and first-match-wins `labelRules: [{ id, condition, label, displayMode? }]` (compiled to `stat.<statId>.label.<ruleId>`).
+  - Set `displayMode` (`"bar" | "value" | "badge" | "hidden"`; `"bar"` requires `max`) and first-match-wins `labelRules: [{ id, condition, label, displayMode? }]` (compiled to `stat.<statId>.label.<ruleId>`). Use `partitionByStat` + `partitionInitials` when a stat (such as currency) maintains separate balances per era.
   - Set `initialRange: [minInt, maxInt]` to deterministically roll starting integer values via FNV-1a `(seed, stat.id)` without consuming `rngState`.
   - Use `{ "op": "stat_set", "stat": "<id>", "value": <n> }` on interactive storylet actions (never in `AtomicEffect`) for era jumps or absolute resets.
+- **Traveler Age & Mortality (`world.json` → `age`):**
+  - Configure optional `{ startAgeRange, yearsPerTick, minAge, maxAge, mortality: { startAge, baseChancePerTick, perYearSlope, maxChancePerTick, healthStatId, highHealthThreshold, highHealthMultiplier, lowHealthThreshold, lowHealthMultiplier, endingId } }` for deterministic aging and health-modulated natural mortality.
 - **Daily Deterministic Challenge:**
   - `@zerostory/engine` exports `deriveDailySeed(slug, YYYY-MM-DD)`, `getDailyDateString()`, and `isDailyCompleted()`, persisting compact `lastDailyDate` in `CompendiumState`.
   - Visual themes, UI chrome labels, birth reveal screens, ending stamps, and share cards belong in each game's independent web UI, not `world.json`.
@@ -93,9 +151,10 @@ my-world/
   - Configure `{ defaultFocusId, bgTag?, audioTag?, defaultInterruptChance, minTicksBetweenInterrupts, maxTicksWithoutInterrupt, maxJournalEntries?, modes[] }`. `defaultFocusId` must point to an unconditional mode (`NO_UNCONDITIONAL_FOCUS_MODE`).
   - Each mode defines `{ id, label, condition?, timeCost?, effects: AtomicEffect[], logTexts[], interruptChance?, bgTag?, audioTag?, sfxTag? }`. `focus.<modeId>.log.<index>` entries stay under prose i18n QA.
   - Off-storylet commands (Cast, Shop, Items) are allowed during focus-idle; `activeFocusId` reconciles automatically across era transitions.
-- **Era-Gated Cast & Items (`world.json` → `cast`, `items[]`):**
+- **Era-Gated Cast, Items & Coherence QA (`world.json` → `cast`, `items[]`, `qa.coherenceRules[]`):**
   - Add `availableCondition` on `cast.templates[]` to scope NPCs to specific eras/states while keeping `npc_exists` global across eras.
   - Add `useCondition` on consumable `items[]` to gate item usage cleanly without breaking storylet invariants.
+  - Add `qa.coherenceRules[]` (`bgTagPrefixes`, `audioTagPrefixes`, `allowedChunks`, `requireStatEquals`, `requireFlag`) to catch cross-era asset or chunk leaks during `zerostory validate`.
 
 ## Dynamic Character Rig (`schemaVersion: 2`)
 

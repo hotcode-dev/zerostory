@@ -4,7 +4,8 @@ import { join, resolve } from "node:path";
 const cliRoot = resolve(import.meta.dir, "..");
 const repoRoot = resolve(cliRoot, "../..");
 const assetsDir = join(cliRoot, "assets");
-const skillSrc = join(repoRoot, "skills/zerostory/SKILL.md");
+const skillDirSrc = join(repoRoot, "skills/zerostory");
+const skillSrc = join(skillDirSrc, "SKILL.md");
 const shellSrc = join(repoRoot, "apps/web/dist-shell");
 
 if (!existsSync(skillSrc)) {
@@ -17,8 +18,8 @@ if (!existsSync(join(shellSrc, "index.html")) || !existsSync(join(shellSrc, "app
 }
 
 rmSync(assetsDir, { recursive: true, force: true });
-mkdirSync(join(assetsDir, "skills/zerostory"), { recursive: true });
-cpSync(skillSrc, join(assetsDir, "skills/zerostory/SKILL.md"));
+mkdirSync(join(assetsDir, "skills"), { recursive: true });
+cpSync(skillDirSrc, join(assetsDir, "skills/zerostory"), { recursive: true });
 cpSync(shellSrc, join(assetsDir, "web-shell"), { recursive: true });
 
-console.log(`Staged SKILL.md and web-shell into ${assetsDir}`);
+console.log(`Staged skills/zerostory and web-shell into ${assetsDir}`);

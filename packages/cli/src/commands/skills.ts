@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
 import type { HarnessDiagnostic } from "@zerostory/schema";
-import { resolveSkillFilePath } from "../assets.ts";
+import { resolveSkillDirPath } from "../assets.ts";
 import {
   emitEnvelope,
   emitUsageOrRuntimeError,
@@ -18,6 +18,23 @@ const HARNESS_TARGETS: Record<string, string> = {
   antigravity: join(homedir(), ".gemini/antigravity/skills/zerostory/SKILL.md"),
   pi: ".pi/skills/zerostory/SKILL.md",
 };
+
+function collectSkillFiles(rootDir: string, currentDir = rootDir): string[] {
+  const entries = readdirSync(currentDir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  const files: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    const full = join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectSkillFiles(rootDir, full));
+    } else if (entry.isFile()) {
+      files.push(relative(rootDir, full));
+    }
+  }
+  return files;
+}
 
 export async function runSkills(argv: ReadonlyArray<string>): Promise<number> {
   const { positionals, flags } = parseArgs(argv);
@@ -37,8 +54,12 @@ export async function runSkills(argv: ReadonlyArray<string>): Promise<number> {
   const force = getFlagBool(flags, "force");
 
   try {
-    const skillSrcPath = resolveSkillFilePath();
-    const skillBytes = readFileSync(skillSrcPath);
+    const skillDirPath = resolveSkillDirPath();
+    const relFiles = collectSkillFiles(skillDirPath);
+    const bundledFiles = relFiles.map((relPath) => ({
+      relPath,
+      bytes: readFileSync(join(skillDirPath, relPath)),
+    }));
 
     let targets: string[];
     if (targetFlag) {
@@ -60,28 +81,32 @@ export async function runSkills(argv: ReadonlyArray<string>): Promise<number> {
     const skipped: string[] = [];
     const diagnostics: HarnessDiagnostic[] = [];
 
-    for (const dest of targets) {
-      if (existsSync(dest)) {
-        const existing = readFileSync(dest);
-        if (existing.equals(skillBytes)) {
-          installed.push(dest);
-          continue;
+    for (const primaryDest of targets) {
+      const destDir = dirname(primaryDest);
+      for (const { relPath, bytes } of bundledFiles) {
+        const dest = relPath === "SKILL.md" ? primaryDest : join(destDir, relPath);
+        if (existsSync(dest)) {
+          const existing = readFileSync(dest);
+          if (existing.equals(bytes)) {
+            installed.push(dest);
+            continue;
+          }
+          if (!force) {
+            skipped.push(dest);
+            diagnostics.push({
+              severity: "warning",
+              tier: 1,
+              code: "SKILL_CONFLICT_SKIPPED",
+              file: dest,
+              message: `Existing ${relPath} differs from bundled copy at ${dest}; skipped (pass --force to overwrite).`,
+            });
+            continue;
+          }
         }
-        if (!force) {
-          skipped.push(dest);
-          diagnostics.push({
-            severity: "warning",
-            tier: 1,
-            code: "SKILL_CONFLICT_SKIPPED",
-            file: dest,
-            message: `Existing SKILL.md differs from bundled copy at ${dest}; skipped (pass --force to overwrite).`,
-          });
-          continue;
-        }
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, bytes);
+        installed.push(dest);
       }
-      mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, skillBytes);
-      installed.push(dest);
     }
 
     return emitEnvelope({

@@ -165,12 +165,14 @@ describe("@zerostory/cli", () => {
     expect(env.summary.errorCount).toBeGreaterThan(0);
   });
 
-  test("skills install writes SKILL.md and skips conflicting files unless --force", () => {
+  test("skills install writes SKILL.md and bundled examples and skips conflicting files unless --force", () => {
     const destDir = makeTemp("zs-skill-");
     const first = runCli(["skills", "install", "--target", destDir, "--json"]);
     expect(first.exitCode).toBe(0);
     const skillPath = join(destDir, "SKILL.md");
+    const examplePath = join(destDir, "examples", "siam-chronos-qa.md");
     expect(existsSync(skillPath)).toBe(true);
+    expect(existsSync(examplePath)).toBe(true);
 
     writeFileSync(skillPath, "custom modified skill");
     const conflict = runCli(["skills", "install", "--target", destDir, "--json"]);
@@ -186,6 +188,8 @@ describe("@zerostory/cli", () => {
     const forced = runCli(["skills", "install", "--target", destDir, "--force", "--json"]);
     expect(forced.exitCode).toBe(0);
     expect(readFileSync(skillPath, "utf8")).toContain("ZeroStory World Authoring");
+    expect(readFileSync(skillPath, "utf8")).toContain("Grill-Me / Plan Mode");
+    expect(readFileSync(examplePath, "utf8")).toContain("siam-chronos");
   });
 
   test("generate sfx supports single-track flags, batch world.json mode, and exits 2 on invalid preset/missing config", () => {

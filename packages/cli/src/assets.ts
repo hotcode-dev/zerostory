@@ -8,15 +8,20 @@ function resolveCandidate(candidates: ReadonlyArray<string>, label: string): str
   throw new Error(`Could not locate bundled ${label}. Checked:\n- ${candidates.join("\n- ")}`);
 }
 
-export function resolveSkillFilePath(): string {
+export function resolveSkillDirPath(): string {
   const here = import.meta.dir;
-  return resolveCandidate(
-    [
-      resolve(here, "../assets/skills/zerostory/SKILL.md"),
-      resolve(here, "../../../skills/zerostory/SKILL.md"),
-    ],
-    "SKILL.md",
+  const dir = resolveCandidate(
+    [resolve(here, "../../../skills/zerostory"), resolve(here, "../assets/skills/zerostory")],
+    "skills/zerostory",
   );
+  if (!existsSync(join(dir, "SKILL.md"))) {
+    throw new Error(`Located skills directory at ${dir}, but SKILL.md is missing.`);
+  }
+  return dir;
+}
+
+export function resolveSkillFilePath(): string {
+  return join(resolveSkillDirPath(), "SKILL.md");
 }
 
 export function resolveWebShellDir(): string {

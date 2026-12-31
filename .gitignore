@@ -17,3 +17,7 @@ worlds/*/dist-web/
 worlds/scratch/
 worlds/*-local
 packages/cli/assets/
+.agents/skills/zerostory/
+.claude/
+.codex/
+.pi/
