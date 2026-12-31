@@ -14,6 +14,7 @@ import {
   rollPersonaIndices,
   selectBeatCheckpointOnly,
   selectNextStorylet,
+  withActiveStoryletFields,
 } from "@zerostory/engine";
 import type {
   Action,
@@ -138,19 +139,6 @@ function collectLoadedStorylets(
   return all;
 }
 
-function withActiveStorylet(
-  state: GameState,
-  storyletId?: string,
-  activeNpcId?: string,
-): GameState {
-  const { currentStoryletId: _prevStorylet, activeNpcId: _prevNpc, ...rest } = state;
-  return {
-    ...rest,
-    ...(storyletId !== undefined ? { currentStoryletId: storyletId } : {}),
-    ...(activeNpcId !== undefined ? { activeNpcId } : {}),
-  };
-}
-
 function bindInitialStorylet(
   state: GameState,
   globalChunk: GlobalChunk,
@@ -163,7 +151,7 @@ function bindInitialStorylet(
     : selectNextStorylet(state, loaded, engineRng, globalChunk.cast, {
         itemStoryletBoost: globalChunk.itemStoryletBoost,
       });
-  const nextState = withActiveStorylet(
+  const nextState = withActiveStoryletFields(
     { ...state, rngState: match.nextRngState },
     match.storylet?.id,
     match.activeNpcId,
@@ -184,7 +172,7 @@ function bindNextStoryletClassic(
     globalChunk.cast,
     { itemStoryletBoost: globalChunk.itemStoryletBoost },
   );
-  const nextState = withActiveStorylet(
+  const nextState = withActiveStoryletFields(
     { ...state, rngState: match.nextRngState },
     match.storylet?.id,
     match.activeNpcId,
@@ -353,7 +341,7 @@ function stepFocusIdle(ctx: RunStepContext): boolean {
   ctx.choiceTrace.push(`focus:${chosenFocusId}`);
 
   if (stage1.triggeredEnding) {
-    ctx.state = withActiveStorylet(stage1.candidateState, undefined, undefined);
+    ctx.state = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
     ctx.finishedEnding = stage1.triggeredEnding;
     ctx.currentStorylet = null;
     ctx.turns?.push({
@@ -465,7 +453,7 @@ function stepStoryletTurn(
     loadedChunkIds: hydrateChunks(manifest, nextState),
   };
   if (globalChunk.focusLoop) {
-    ctx.state = withActiveStorylet(hydrated, undefined, undefined);
+    ctx.state = withActiveStoryletFields(hydrated, undefined, undefined);
     ctx.currentStorylet = null;
   } else {
     const selected = bindNextStoryletClassic(hydrated, globalChunk, ctx.chunks);
@@ -1221,7 +1209,7 @@ export function replayChoiceTrace(
       if (!stage1.ok) break;
       const stateBefore = state;
       if (stage1.triggeredEnding) {
-        state = withActiveStorylet(stage1.candidateState, undefined, undefined);
+        state = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
         ending = stage1.triggeredEnding;
         currentStorylet = null;
         turns.push({
@@ -1343,7 +1331,7 @@ export function replayChoiceTrace(
     if (!ending) {
       state = { ...state, loadedChunkIds: hydrateChunks(manifest, state) };
       if (globalChunk.focusLoop) {
-        state = withActiveStorylet(state, undefined, undefined);
+        state = withActiveStoryletFields(state, undefined, undefined);
         currentStorylet = null;
       } else {
         const selected = bindNextStoryletClassic(state, globalChunk, chunks);
@@ -1417,7 +1405,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
         ctx.focusTicks++;
         choiceTrace.push(`focus:${focusId}`);
         if (stage1.triggeredEnding) {
-          ctx.state = withActiveStorylet(stage1.candidateState, undefined, undefined);
+          ctx.state = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
           ctx.finishedEnding = stage1.triggeredEnding;
           ctx.currentStorylet = null;
           turns.push({
