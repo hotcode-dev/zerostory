@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-12-31T05:47:52.610Z",
-  "command": "init",
-  "gitHead": "32343d2c57ef77be1984cd4b395788b7eb0fb97e",
+  "updatedAt": "2026-12-31T06:14:29.948Z",
+  "command": "update",
+  "gitHead": "3a252f7a797b05966589358fc6b47840e866a0a3",
   "model": "host-agent/hermes",
   "status": "complete",
   "language": "en"

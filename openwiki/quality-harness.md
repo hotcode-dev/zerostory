@@ -1,10 +1,11 @@
 ---
 type: "Reference"
 title: "Quality Harness: Validation and Simulation"
-openwiki_generated: true
+description: "@zerostory/harness is the quality subsystem over a compiled WorldBundleData: static schema/coherence validation, TF-IDF duplicate-prose detection, locale-pair i18n QA, seeded Monte Carlo simulation with deterministic replay, and a self-contained HTML coverage report, gated by the validate/simulate/replay/inspect CLI commands."
+tags: [harness, quality, static-validation, dedup, i18n, monte-carlo, simulation, coverage-report, cli-gates]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-31T05:41:57.537Z
+    at: 2026-12-31T06:13:13.978Z
 sources:
   - id: openwiki-source-16aa607e055e90cfbd560131
     resource: repo://packages/cli/src/commands/inspect.ts

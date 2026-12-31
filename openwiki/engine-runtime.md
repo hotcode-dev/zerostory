@@ -1,10 +1,11 @@
 ---
 type: "Reference"
 title: "Engine Runtime: Schema and Game Session"
-openwiki_generated: true
+description: "@zerostory/engine is a zero-runtime-dependency TypeScript game runtime with @zerostory/schema as the single Zod source of truth; GameSession serializes every mutating turn under a promise-chain mutex. Covers session init/hydration, choose and off-storylet dispatch, deterministic seeded-RNG replay, storylet matching, the focus auto-tick loop, and state-store persistence with prototype-pollution guards."
+tags: [engine, runtime, game-session, schema, determinism, rng, storylet-matching, focus-loop, state-store, persistence]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-31T05:41:57.537Z
+    at: 2026-12-31T06:13:13.978Z
 sources:
   - id: openwiki-source-72d6773b0ee2f55fb7172cc3
     resource: repo://packages/engine/src/autopilot.ts
