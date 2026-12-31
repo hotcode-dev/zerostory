@@ -29,10 +29,10 @@ export const NpcRecordSchema = z.object({
 });
 export type NpcRecord = z.infer<typeof NpcRecordSchema>;
 
-export const NpcTemplateSchema = z.object({
+// NPC-template pair: differ only in roleKey/role.
+const npcTemplateSharedFields = {
   id: EntityIdSchema,
   category: NpcCategorySchema,
-  roleKey: z.string().min(1),
   initialCount: z.number().int().min(0).max(6).default(0),
   initialAffinity: z.number().finite().min(0).max(100).default(50),
   namePoolId: NpcNamePoolIdSchema,
@@ -41,47 +41,42 @@ export const NpcTemplateSchema = z.object({
   initialAgeOffset: z.number().int().min(0).max(1000).optional(),
   slotOverrides: z.record(EntityIdSchema, EntityIdSchema).optional(),
   availableCondition: PredicateSchema.optional(),
+};
+
+export const NpcTemplateSchema = z.object({
+  ...npcTemplateSharedFields,
+  roleKey: z.string().min(1),
 });
 export type NpcTemplate = z.infer<typeof NpcTemplateSchema>;
 
 export const SourceNpcTemplateSchema = z.object({
-  id: EntityIdSchema,
-  category: NpcCategorySchema,
+  ...npcTemplateSharedFields,
   role: z.string().min(1),
-  initialCount: z.number().int().min(0).max(6).default(0),
-  initialAffinity: z.number().finite().min(0).max(100).default(50),
-  namePoolId: NpcNamePoolIdSchema,
-  traitCount: z.number().int().min(0).max(3).default(1),
-  characterProfileId: EntityIdSchema.optional(),
-  initialAgeOffset: z.number().int().min(0).max(1000).optional(),
-  slotOverrides: z.record(EntityIdSchema, EntityIdSchema).optional(),
-  availableCondition: PredicateSchema.optional(),
 });
 export type SourceNpcTemplate = z.infer<typeof SourceNpcTemplateSchema>;
 
-export const CastActionDefinitionSchema = z.object({
+// Cast-action pair: differ only in labelKey/outcomeTextKey vs label/outcomeText.
+const castActionSharedFields = {
   id: EntityIdSchema,
-  labelKey: z.string().min(1),
-  outcomeTextKey: z.string().min(1),
   categories: z.array(NpcCategorySchema).min(1),
   condition: PredicateSchema.optional(),
   cooldownPhases: z.number().int().min(0).default(1),
   maxUsesPerRun: z.number().int().min(1).optional(),
   affinityDelta: z.number().finite().optional(),
   effects: z.array(AtomicEffectSchema).default([]),
+};
+
+export const CastActionDefinitionSchema = z.object({
+  ...castActionSharedFields,
+  labelKey: z.string().min(1),
+  outcomeTextKey: z.string().min(1),
 });
 export type CastActionDefinition = z.infer<typeof CastActionDefinitionSchema>;
 
 export const SourceCastActionSchema = z.object({
-  id: EntityIdSchema,
+  ...castActionSharedFields,
   label: z.string().min(1),
   outcomeText: z.string().min(1),
-  categories: z.array(NpcCategorySchema).min(1),
-  condition: PredicateSchema.optional(),
-  cooldownPhases: z.number().int().min(0).default(1),
-  maxUsesPerRun: z.number().int().min(1).optional(),
-  affinityDelta: z.number().finite().optional(),
-  effects: z.array(AtomicEffectSchema).default([]),
 });
 export type SourceCastAction = z.infer<typeof SourceCastActionSchema>;
 

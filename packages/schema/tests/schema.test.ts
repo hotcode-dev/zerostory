@@ -7,6 +7,7 @@ import {
   BoundedSourceStatSchema,
   BoundedStatDefinitionSchema,
   BridgeBriefSchema,
+  CastActionDefinitionSchema,
   CastConfigSchema,
   CharacterAssetManifestSchema,
   CharacterConfigSchema,
@@ -16,6 +17,7 @@ import {
   CliJsonEnvelopeSchema,
   EffectSchema,
   FocusLoopConfigSchema,
+  FocusModeSchema,
   GameStateSchema,
   GlobalChunkSchema,
   HarnessDiagnosticSchema,
@@ -25,6 +27,7 @@ import {
   ItemDefinitionSchema,
   JournalEntrySchema,
   LocaleChunkSchema,
+  NpcTemplateSchema,
   OffStoryletCommandSchema,
   PersonaIndicesSchema,
   PlayerInputSchema,
@@ -36,9 +39,12 @@ import {
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
   SceneMediaConfigSchema,
+  SourceCastActionSchema,
   SourceCastConfigSchema,
   SourceFocusLoopSchema,
+  SourceFocusModeSchema,
   SourceItemDefinitionSchema,
+  SourceNpcTemplateSchema,
   SourceStatSchema,
   StatDefinitionSchema,
   StoryletChunkSchema,
@@ -1370,5 +1376,261 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
         max: 10,
       }).success,
     ).toBe(true);
+  });
+
+  test("shares byte-identical field fragments and refiners across source/runtime schema pairs", () => {
+    // The deduped fragments and shared refiner must keep every pair
+    // behavior-identical: same required/optional fields, same defaults, same
+    // rejection messages. Error messages and issue paths are part of the
+    // public contract.
+    const issuesFor = (schema: z.ZodType, value: unknown) => {
+      const result = schema.safeParse(value);
+      if (result.success) {
+        throw new Error("expected validation to reject the value");
+      }
+      return result.error.issues.map((issue) => ({ path: issue.path, message: issue.message }));
+    };
+
+    // Item pair: shared fields enforced on both; kind default is source-only
+    const itemBase = { id: "oil", maxStack: 5, shopLimitPerRun: 1 };
+    expect(
+      ItemDefinitionSchema.safeParse({ ...itemBase, labelKey: "item.oil", kind: "consumable" })
+        .success,
+    ).toBe(true);
+    expect(SourceItemDefinitionSchema.safeParse({ ...itemBase, label: "Oil" }).success).toBe(true);
+    expect(SourceItemDefinitionSchema.parse({ ...itemBase, label: "Oil" }).kind).toBe("keepsake");
+    // shared fragment field (shopLimitPerRun) validates identically on both
+    expect(
+      ItemDefinitionSchema.safeParse({
+        ...itemBase,
+        labelKey: "item.oil",
+        kind: "consumable",
+        shopLimitPerRun: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      SourceItemDefinitionSchema.safeParse({ ...itemBase, label: "Oil", shopLimitPerRun: 0 })
+        .success,
+    ).toBe(false);
+    // runtime kind has no default -> missing kind rejected
+    expect(ItemDefinitionSchema.safeParse({ ...itemBase, labelKey: "item.oil" }).success).toBe(
+      false,
+    );
+
+    // Npc template pair: defaults on both; roleKey/role required per variant
+    const templateBase = {
+      id: "mother",
+      category: "family",
+      initialCount: 1,
+      initialAffinity: 70,
+      namePoolId: "names",
+      traitCount: 1,
+    };
+    const parsedTemplate = NpcTemplateSchema.parse({
+      ...templateBase,
+      roleKey: "cast.role.mother",
+    });
+    expect(parsedTemplate.initialCount).toBe(1);
+    expect(parsedTemplate.initialAffinity).toBe(70);
+    expect(parsedTemplate.traitCount).toBe(1);
+    expect(SourceNpcTemplateSchema.parse({ ...templateBase, role: "Mother" }).initialAffinity).toBe(
+      70,
+    );
+    expect(NpcTemplateSchema.safeParse(templateBase).success).toBe(false);
+    expect(SourceNpcTemplateSchema.safeParse(templateBase).success).toBe(false);
+
+    // Cast action pair: effects default [] on both; categories required
+    expect(
+      CastActionDefinitionSchema.safeParse({
+        id: "visit",
+        labelKey: "cast.action.visit.label",
+        outcomeTextKey: "cast.action.visit.outcome",
+        categories: ["family"],
+      }).success,
+    ).toBe(true);
+    expect(
+      SourceCastActionSchema.safeParse({
+        id: "visit",
+        label: "Visit",
+        outcomeText: "You spent time together.",
+        categories: ["family"],
+      }).success,
+    ).toBe(true);
+    expect(
+      CastActionDefinitionSchema.parse({
+        id: "visit",
+        labelKey: "cast.action.visit.label",
+        outcomeTextKey: "cast.action.visit.outcome",
+        categories: ["family"],
+      }).effects,
+    ).toEqual([]);
+    expect(
+      SourceCastActionSchema.safeParse({
+        id: "visit",
+        label: "Visit",
+        outcomeText: "x",
+        categories: [],
+      }).success,
+    ).toBe(false);
+
+    // Focus mode pair: timeCost/effects defaults on both
+    const sourceMode = SourceFocusModeSchema.parse({
+      id: "rest",
+      label: "Rest",
+      logTexts: ["You rest quietly."],
+    });
+    expect(sourceMode.timeCost).toBe(1);
+    expect(sourceMode.effects).toEqual([]);
+    const runtimeMode = FocusModeSchema.parse({
+      id: "rest",
+      labelKey: "focus.rest.label",
+      logTextKeys: ["focus.rest.log.0"],
+    });
+    expect(runtimeMode.timeCost).toBe(1);
+    expect(runtimeMode.effects).toEqual([]);
+    expect(
+      SourceFocusModeSchema.safeParse({ id: "rest", label: "Rest", logTexts: [] }).success,
+    ).toBe(false);
+    expect(
+      FocusModeSchema.safeParse({ id: "rest", labelKey: "focus.rest.label", logTextKeys: [] })
+        .success,
+    ).toBe(false);
+
+    // Focus loop pair: shared refiner messages on both schemas
+    const loopBase = {
+      defaultFocusId: "rest",
+      defaultInterruptChance: 0.35,
+      maxTicksWithoutInterrupt: 5,
+    };
+    expect(
+      issuesFor(SourceFocusLoopSchema, {
+        ...loopBase,
+        minTicksBetweenInterrupts: 6,
+        modes: [{ id: "rest", label: "Rest", logTexts: ["x"] }],
+      }),
+    ).toEqual([
+      {
+        path: ["minTicksBetweenInterrupts"],
+        message: "minTicksBetweenInterrupts (6) must be <= maxTicksWithoutInterrupt (5).",
+      },
+    ]);
+    expect(
+      issuesFor(FocusLoopConfigSchema, {
+        ...loopBase,
+        minTicksBetweenInterrupts: 6,
+        modes: [{ id: "rest", labelKey: "focus.rest.label", logTextKeys: ["x"] }],
+      }),
+    ).toEqual([
+      {
+        path: ["minTicksBetweenInterrupts"],
+        message: "minTicksBetweenInterrupts (6) must be <= maxTicksWithoutInterrupt (5).",
+      },
+    ]);
+    expect(
+      issuesFor(SourceFocusLoopSchema, {
+        ...loopBase,
+        minTicksBetweenInterrupts: 2,
+        modes: [{ id: "other", label: "Other", logTexts: ["x"] }],
+      }),
+    ).toEqual([
+      {
+        path: ["defaultFocusId"],
+        message: 'defaultFocusId "rest" does not match any declared focus mode.',
+      },
+    ]);
+    expect(
+      issuesFor(FocusLoopConfigSchema, {
+        ...loopBase,
+        minTicksBetweenInterrupts: 2,
+        modes: [{ id: "other", labelKey: "focus.other.label", logTextKeys: ["x"] }],
+      }),
+    ).toEqual([
+      {
+        path: ["defaultFocusId"],
+        message: 'defaultFocusId "rest" does not match any declared focus mode.',
+      },
+    ]);
+
+    // Source-only third check: duplicate mode ids rejected on source schema only
+    expect(
+      issuesFor(SourceFocusLoopSchema, {
+        ...loopBase,
+        minTicksBetweenInterrupts: 2,
+        modes: [
+          { id: "rest", label: "Rest", logTexts: ["x"] },
+          { id: "rest", label: "Rest Again", logTexts: ["y"] },
+        ],
+      }),
+    ).toEqual([
+      {
+        path: ["modes", 1, "id"],
+        message: 'Duplicate focus mode id "rest".',
+      },
+    ]);
+    // The runtime schema has no duplicate-id check: same value parses fine
+    // (maxJournalEntries default comes from the shared fragment)
+    const runtimeLoop = FocusLoopConfigSchema.parse({
+      ...loopBase,
+      minTicksBetweenInterrupts: 2,
+      modes: [
+        { id: "rest", labelKey: "focus.rest.label", logTextKeys: ["x"] },
+        { id: "rest", labelKey: "focus.rest.label", logTextKeys: ["y"] },
+      ],
+    });
+    expect(runtimeLoop.maxJournalEntries).toBe(30);
+
+    // Stat pairs: shared fragments keep labelRules per-schema (not byte-identical)
+    expect(
+      SourceStatSchema.safeParse({
+        id: "hp",
+        label: "HP",
+        initial: 50,
+        min: 0,
+        max: 100,
+        labelRules: [
+          {
+            id: "r1",
+            condition: { op: "cmp", target: "stat", id: "hp", cmp: "gte", value: 10 },
+            label: "Low",
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      StatDefinitionSchema.safeParse({
+        id: "hp",
+        labelKey: "stat.hp",
+        initial: 50,
+        min: 0,
+        max: 100,
+        labelRules: [
+          {
+            id: "r1",
+            condition: { op: "cmp", target: "stat", id: "hp", cmp: "gte", value: 10 },
+            labelKey: "stat.hp.r1",
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    // Bounded fragments don't leak full-stat fields: displayMode is stripped
+    // from the parsed output (bounded shape has no displayMode key)
+    const boundedSource = BoundedSourceStatSchema.parse({
+      id: "ax",
+      label: "Ax",
+      initial: 5,
+      min: 0,
+      max: 10,
+      displayMode: "bar",
+    });
+    expect("displayMode" in boundedSource).toBe(false);
+    const boundedRuntime = BoundedStatDefinitionSchema.parse({
+      id: "ax",
+      labelKey: "axis.ax",
+      initial: 5,
+      min: 0,
+      max: 10,
+      displayMode: "bar",
+    });
+    expect("displayMode" in boundedRuntime).toBe(false);
   });
 });
