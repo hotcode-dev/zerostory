@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "/openwiki/architecture.md": {
+      "pageVersion": "sha256:d95907ef2b623edc4632dde5d59756246a74138783c1e28ec1a8761d0a00ab28",
+      "completedBy": "hermes",
+      "completedRunId": "62b10f5d-eb22-4262-99a7-23b68133faab",
+      "gitHead": "32343d2c57ef77be1984cd4b395788b7eb0fb97e",
+      "sourceFingerprint": "sha256:43ea3a8b9a924d7a62926f42c27e96cb3f4af397502fe0c7f1aa19a44efd3fda"
+    },
+    "/openwiki/compiler-cli.md": {
+      "pageVersion": "sha256:2d5a3bf3195fc6b84832f5b9dc5e0d596904648d71834711bfbfb4eabca8305e",
+      "completedBy": "hermes",
+      "completedRunId": "62b10f5d-eb22-4262-99a7-23b68133faab",
+      "gitHead": "32343d2c57ef77be1984cd4b395788b7eb0fb97e",
+      "sourceFingerprint": "sha256:43ea3a8b9a924d7a62926f42c27e96cb3f4af397502fe0c7f1aa19a44efd3fda"
+    },
+    "/openwiki/engine-runtime.md": {
+      "pageVersion": "sha256:341cf536c7149ff28de4693d25b647f67b074405321efbebae21cda1af6aed02",
+      "completedBy": "hermes",
+      "completedRunId": "62b10f5d-eb22-4262-99a7-23b68133faab",
+      "gitHead": "32343d2c57ef77be1984cd4b395788b7eb0fb97e",
+      "sourceFingerprint": "sha256:43ea3a8b9a924d7a62926f42c27e96cb3f4af397502fe0c7f1aa19a44efd3fda"
+    },
+    "/openwiki/quality-harness.md": {
+      "pageVersion": "sha256:7d4a78792c67b2bcb6f7494860311db7bf097da61b4cf457df4f16035bb64a0a",
+      "completedBy": "hermes",
+      "completedRunId": "62b10f5d-eb22-4262-99a7-23b68133faab",
+      "gitHead": "32343d2c57ef77be1984cd4b395788b7eb0fb97e",
+      "sourceFingerprint": "sha256:43ea3a8b9a924d7a62926f42c27e96cb3f4af397502fe0c7f1aa19a44efd3fda"
+    },
+    "/openwiki/quickstart.md": {
+      "pageVersion": "sha256:318c61768a49e64e9dfa05b84cd8b4b59e80b72b2845603181bd522038d391a2",
+      "completedBy": "hermes",
+      "completedRunId": "62b10f5d-eb22-4262-99a7-23b68133faab",
+      "gitHead": "32343d2c57ef77be1984cd4b395788b7eb0fb97e",
+      "sourceFingerprint": "sha256:43ea3a8b9a924d7a62926f42c27e96cb3f4af397502fe0c7f1aa19a44efd3fda"
+    },
+    "/openwiki/studio-web-worlds.md": {
+      "pageVersion": "sha256:69d293fd66245362c116fa8cf2eae83f5c4c4885351e00a628e38a5b8da556d8",
+      "completedBy": "hermes",
+      "completedRunId": "62b10f5d-eb22-4262-99a7-23b68133faab",
+      "gitHead": "32343d2c57ef77be1984cd4b395788b7eb0fb97e",
+      "sourceFingerprint": "sha256:43ea3a8b9a924d7a62926f42c27e96cb3f4af397502fe0c7f1aa19a44efd3fda"
+    }
+  }
+}
