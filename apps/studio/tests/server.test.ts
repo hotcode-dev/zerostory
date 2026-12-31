@@ -794,4 +794,112 @@ describe("@zerostory/studio v2 server", () => {
       ctx.hub.closeAll();
     }
   });
+
+  test("withWorldOpLock serializes validate/build/export: 409 fast-fail with per-route message, synchronous lock hold, and guard release on success and early-validation paths", async () => {
+    const root = makeTemp("zs-studio-lock-");
+    const worldDir = join(root, "lighthouse-copy");
+    cpSync(LIGHTHOUSE_DIR, worldDir, { recursive: true });
+
+    const launchSecret = "test-launch-secret";
+    const ctx: StudioContext = {
+      rootDir: root,
+      uiBuildDir: join(root, "unused-ui-build"),
+      launchSecret,
+      studioPort: 4173,
+      previewPort: 0,
+      studioHost: "127.0.0.1",
+      previewHost: "localhost",
+      hub: new StudioEventHub(),
+      activeWorldOps: new Set<string>(),
+    };
+    const opKey = getWorldOpKey(worldDir);
+    const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(launchSecret)}`;
+    const post = (action: string, body: unknown): Request =>
+      new Request(`http://127.0.0.1:4173/api/projects/lighthouse-test/${action}`, {
+        method: "POST",
+        headers: {
+          Host: "127.0.0.1:4173",
+          Cookie: cookie,
+          Origin: "http://127.0.0.1:4173",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    const getExport = (query: string): Request =>
+      new Request(`http://127.0.0.1:4173/api/projects/lighthouse-test/export?${query}`, {
+        method: "GET",
+        headers: { Host: "127.0.0.1:4173", Cookie: cookie },
+      });
+
+    try {
+      // validate: the guard entry exists synchronously after dispatch (before any
+      // await), and a concurrent validate fast-fails with the world-op message.
+      const v1 = handleStudioRequest(post("validate", {}), ctx);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(true);
+      const v2 = await handleStudioRequest(post("validate", {}), ctx);
+      expect(v2.status).toBe(409);
+      expect(((await v2.json()) as { error: string }).error).toBe(
+        "World operation already in progress.",
+      );
+      expect((await v1).status).toBe(200);
+      // Success path: opKey released, no leak.
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      // build: while held, export fast-fails with the build/export message even for
+      // an invalid target (the fast-fail check precedes target validation), and so
+      // does validate — the lock is shared across routes via the canonical opKey.
+      // Both busy requests must be issued synchronously before any await: the build
+      // body is fully synchronous, so its guard is released at the first microtask.
+      const b1 = handleStudioRequest(post("build", {}), ctx);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(true);
+      const eBusyP = handleStudioRequest(getExport("target=bogus"), ctx);
+      const vBusyP = handleStudioRequest(post("validate", {}), ctx);
+      const [eBusy, vBusy] = await Promise.all([eBusyP, vBusyP]);
+      expect(eBusy.status).toBe(409);
+      expect(((await eBusy.json()) as { error: string }).error).toBe(
+        "Build or export already in progress.",
+      );
+      expect(vBusy.status).toBe(409);
+      const b1Res = await b1;
+      expect(b1Res.status).toBe(200);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      // export success (dist/ exists from the build above): zip 200, guard released.
+      const e1 = handleStudioRequest(getExport("target=pack"), ctx);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(true);
+      const bBusy = await handleStudioRequest(post("build", {}), ctx);
+      expect(bBusy.status).toBe(409);
+      const e1Res = await e1;
+      expect(e1Res.status).toBe(200);
+      expect(e1Res.headers.get("content-type")).toBe("application/zip");
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      // export early-validation paths release the guard too: missing dist -> 404,
+      // web target without shellDir -> 500, invalid target -> 400.
+      rmSync(join(worldDir, "dist"), { recursive: true, force: true });
+      const e404 = await handleStudioRequest(getExport("target=pack"), ctx);
+      expect(e404.status).toBe(404);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+      const e500 = await handleStudioRequest(getExport("target=web"), ctx);
+      expect(e500.status).toBe(500);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+      const e400 = await handleStudioRequest(getExport("target=bogus"), ctx);
+      expect(e400.status).toBe(400);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      // build with a broken world.json still answers 200 (ok:false envelope)
+      // and releases the guard.
+      const broken = JSON.parse(readFileSync(join(worldDir, "world.json"), "utf8")) as {
+        maxPhase: number;
+      };
+      broken.maxPhase = -1;
+      writeFileSync(join(worldDir, "world.json"), JSON.stringify(broken, null, 2));
+      const bBad = await handleStudioRequest(post("build", {}), ctx);
+      expect(bBad.status).toBe(200);
+      expect(((await bBad.json()) as { ok: boolean }).ok).toBe(false);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+    } finally {
+      ctx.hub.closeAll();
+    }
+  });
 });
