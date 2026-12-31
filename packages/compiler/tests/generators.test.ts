@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -109,6 +117,21 @@ describe("generators", () => {
     );
     expect(puppySvg).toContain("<svg");
     expect(puppySvg).not.toContain("<script");
+  });
+
+  test("generateDicebearCharacters rejects symlinked pack.json (hardened write helper)", async () => {
+    const dir = makeTemp();
+    mkdirSync(join(dir, "assets", "characters"), { recursive: true });
+    const realTarget = join(dir, "outside-target.json");
+    writeFileSync(realTarget, "do-not-clobber");
+    symlinkSync(realTarget, join(dir, "assets", "characters", "pack.json"));
+
+    // Pre-dedupe, the private write helper followed the symlink and clobbered the target;
+    // the exported fs-security helper rejects symlinked write targets.
+    await expect(generateDicebearCharacters(dir, sampleWorld())).rejects.toThrow(
+      /Symlink rejected/,
+    );
+    expect(readFileSync(realTarget, "utf8")).toBe("do-not-clobber");
   });
 
   test("generateIdentityPool emits valid identity-pool.json within gzip budget", async () => {
