@@ -129,6 +129,119 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(inspected.consumers.some((c) => c.includes("#action:"))).toBe(true);
   });
 
+  test("emitter helpers pin diagnostic shape: tier baking, severity variants, meta, hints, key order", () => {
+    const bundle = loadMiniIslandBundle();
+    const g = bundle.globalChunk;
+    const chunk = bundle.chunks["chunk-1"];
+    const storylet = chunk?.storylets[0];
+    const action = storylet?.actions[0];
+    if (!chunk || !storylet || !action) throw new Error("mini-island fixture shape changed");
+
+    storylet.bgTag = "mut_bg";
+    storylet.audioTag = "mut_audio";
+    storylet.titleKey = "mut_title";
+    storylet.condition = {
+      op: "and",
+      predicates: [
+        { op: "cmp", target: "stat", id: "mut_stat", cmp: "gt", value: 1 },
+        { op: "cmp", target: "axis", id: "mut_axis", cmp: "gt", value: 1 },
+        { op: "npc_exists", templateId: "mut_npc" },
+        { op: "npc_affinity", target: "$active", cmp: "gt", value: 1 },
+        { op: "has_flag", flag: "mut_flag" },
+      ],
+    };
+    g.milestones.push({ id: "mut_ms_nolocale", labelKey: "mut_ms_nolocale_label" });
+    action.effects.push(
+      { op: "add_milestone", milestoneId: "mut_ms_unknown" },
+      { op: "add_milestone", milestoneId: "mut_ms_nolocale" },
+    );
+
+    const res = validateWorldStatic(bundle);
+    const find = (code: string, needle: string) =>
+      res.diagnostics.find((d) => d.code === code && d.message.includes(needle));
+
+    // emitUnknownRef: tier baked per code — stat/axis tier 2, npc template tier 1
+    const unkStat = find("UNKNOWN_STAT", "mut_stat");
+    expect(unkStat && { severity: unkStat.severity, tier: unkStat.tier }).toEqual({
+      severity: "error",
+      tier: 2,
+    });
+    expect(unkStat?.storyletId).toBe(storylet.id);
+    expect(unkStat?.chunkId).toBe(storylet.chunkId);
+    const unkAxis = find("UNKNOWN_AXIS", "mut_axis");
+    expect(unkAxis?.tier).toBe(2);
+    const unkNpc = find("UNKNOWN_NPC_TEMPLATE", "mut_npc");
+    expect(unkNpc?.tier).toBe(1);
+    expect(unkNpc?.message).toBe(
+      `Storylet "${storylet.id}" condition references unknown NPC template "mut_npc".`,
+    );
+
+    // $active guard keeps its own code/tier
+    const activeNpc = res.diagnostics.find((d) => d.code === "STORYLET_CONDITION_ACTIVE_NPC");
+    expect(activeNpc?.tier).toBe(1);
+    expect(activeNpc?.storyletId).toBe(storylet.id);
+
+    // emitAssetTag: unknown bgTag carries the asset hint; key order is stable
+    const unkBg = res.diagnostics.find(
+      (d) => d.code === "UNKNOWN_BG_TAG" && d.message.includes("mut_bg"),
+    );
+    expect(unkBg?.tier).toBe(2);
+    expect(unkBg?.hint).toBe("Add assets/scenes/mut_bg.{svg,webp,png,jpeg} or update bgTag.");
+    expect(Object.keys(unkBg ?? {})).toEqual([
+      "severity",
+      "tier",
+      "code",
+      "storyletId",
+      "entityId",
+      "chunkId",
+      "message",
+      "hint",
+    ]);
+
+    // emitMissingLocaleKey: error severity default, locale field, storylet meta
+    const missTitle = res.diagnostics.find(
+      (d) => d.code === "MISSING_LOCALE_KEY" && d.message === `Missing locale key "mut_title".`,
+    );
+    expect(
+      missTitle && { severity: missTitle.severity, tier: missTitle.tier, locale: missTitle.locale },
+    ).toEqual({ severity: "error", tier: 2, locale: bundle.manifest.defaultLocale });
+    expect(missTitle?.storyletId).toBe(storylet.id);
+    expect(missTitle?.entityId).toBeUndefined();
+
+    // emitUnknownRef with hint (milestone) + emitMissingLocaleKey warning variant
+    const unkMs = find("UNKNOWN_MILESTONE_ID", "mut_ms_unknown");
+    expect(unkMs?.tier).toBe(1);
+    expect(unkMs?.hint).toBe('Declare "mut_ms_unknown" in world.json milestones[].');
+    expect(unkMs?.storyletId).toBe(storylet.id);
+    const missMs = res.diagnostics.find(
+      (d) => d.code === "MISSING_LOCALE_KEY" && d.message.includes("m.mut_ms_nolocale"),
+    );
+    expect(missMs?.severity).toBe("warning");
+    expect(missMs?.tier).toBe(2);
+
+    // provenance attachment appends file/pointer after the fixed fields
+    const provRes = validateWorldStatic(bundle, {
+      provenance: new Map([[`storylet:${storylet.id}`, { file: "f.json", pointer: "/p" }]]),
+    });
+    const provBg = provRes.diagnostics.find(
+      (d) => d.code === "UNKNOWN_BG_TAG" && d.message.includes("mut_bg"),
+    );
+    expect(provBg?.file).toBe("f.json");
+    expect(provBg?.pointer).toBe("/p");
+    expect(Object.keys(provBg ?? {})).toEqual([
+      "severity",
+      "tier",
+      "code",
+      "storyletId",
+      "entityId",
+      "chunkId",
+      "message",
+      "hint",
+      "file",
+      "pointer",
+    ]);
+  });
+
   test("inspectEntity resolves producers/consumers and reports ambiguity", () => {
     const bundle = loadMiniIslandBundle();
     const flagRes = inspectEntity(bundle, "flare_fired", "flag");
