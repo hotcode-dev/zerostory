@@ -32,20 +32,25 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Build packages
+        run: bun run build:packages
+
       - name: Typecheck
         run: bun run typecheck
+
+      - name: Build web shell
+        run: bun run build:web
+
+      - name: Build world bundles
+        run: |
+          bun run zerostory build worlds/lighthouse-test
+          bun run zerostory build worlds/island-7-days
 
       - name: Install Playwright Chromium
         run: bunx playwright install --with-deps chromium
 
       - name: Run tests
         run: bun test
-
-      - name: Build packages
-        run: bun run build:packages
-
-      - name: Build web shell
-        run: bun run build:web
 
       - name: Build studio UI
         run: bun run build:studio
