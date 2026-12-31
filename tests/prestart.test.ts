@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -306,7 +307,14 @@ describe("fixture runs (hermetic, fake bun)", () => {
       "packages/cli/dist/cli.js",
     ]) {
       mkdirSync(join(dir, marker, ".."), { recursive: true });
-      writeFileSync(join(dir, marker), "");
+      const markerPath = join(dir, marker);
+      writeFileSync(markerPath, "");
+      // Back-to-back writes can share an identical mtime on ext4, and the
+      // script's staleness probe uses `find -newer` (strictly greater).
+      // Rewind the markers 60s into the past so the input write below is
+      // deterministically newer — no clock/granularity dependence.
+      const past = new Date(Date.now() - 60000);
+      utimesSync(markerPath, past, past);
     }
     mkdirSync(join(dir, "node_modules"), { recursive: true });
     const binDir = join(dir, "bin");
