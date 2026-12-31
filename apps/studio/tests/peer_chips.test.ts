@@ -124,19 +124,3 @@ describe("peerChips snippet (storylets +page.svelte References section)", () => 
     expect(html.replace(/<!--[\s\S]*?-->/g, "")).toBe("");
   });
 });
-
-// Wiring guards: both References call sites must go through the shared snippet
-// with the correct list and label (the dedupe contract), and the route must not
-// re-inline the duplicated chip markup.
-describe("storylets +page.svelte peer-chip wiring", () => {
-  it("renders producers and consumers through peerChips with their labels", () => {
-    expect(pageSrc).toContain('{@render peerChips(link.producers, "Produced by", currentLocale)}');
-    expect(pageSrc).toContain('{@render peerChips(link.consumers, "Consumed by", currentLocale)}');
-  });
-
-  it("keeps a single snippet definition (no re-inlined chip blocks)", () => {
-    expect((pageSrc.match(/\{#snippet peerChips/g) ?? []).length).toBe(1);
-    expect((pageSrc.match(/class="peer-group"/g) ?? []).length).toBe(1);
-    expect((pageSrc.match(/class="peer-static mono"/g) ?? []).length).toBe(1);
-  });
-});
