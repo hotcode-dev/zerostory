@@ -20,10 +20,6 @@ export function resolveSkillDirPath(): string {
   return dir;
 }
 
-export function resolveSkillFilePath(): string {
-  return join(resolveSkillDirPath(), "SKILL.md");
-}
-
 export function resolveWebShellDir(): string {
   const here = import.meta.dir;
   return resolveCandidate(
