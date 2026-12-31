@@ -1,5 +1,7 @@
 <script lang="ts">
 import Icon from "$lib/components/Icon.svelte";
+import TargetPicker from "$lib/components/TargetPicker.svelte";
+import { npcTemplateOptions } from "$lib/target-picker";
 import type { Effect, NpcStatus } from "@zerostory/schema";
 
 const {
@@ -106,6 +108,7 @@ function parseIntClamped(raw: string, min: number, fallback: number): number {
 }
 
 const flagsListId = $derived(`${datalistIdPrefix}-flags`);
+const npcOptions = $derived(npcTemplateOptions(npcTemplates));
 </script>
 
 <datalist id={flagsListId}>
@@ -134,31 +137,12 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
 
           <div class="eff-args">
             {#if eff.op === "stat_delta"}
-              {#if stats.length > 0}
-                <select
-                  class="select eff-target"
-                  aria-label="Stat"
-                  value={eff.stat}
-                  onchange={(e) =>
-                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLSelectElement).value })}
-                >
-                  {#if !stats.some((s) => s.id === eff.stat)}
-                    <option value={eff.stat}>{eff.stat} (unknown)</option>
-                  {/if}
-                  {#each stats as s}
-                    <option value={s.id}>{s.label} ({s.id})</option>
-                  {/each}
-                </select>
-              {:else}
-                <input
-                  type="text"
-                  class="input eff-target mono"
-                  aria-label="Stat ID"
-                  value={eff.stat}
-                  oninput={(e) =>
-                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLInputElement).value })}
-                />
-              {/if}
+              <TargetPicker
+                options={stats}
+                value={eff.stat}
+                ariaLabel="Stat"
+                onPick={(v) => updateAt(idx, { ...eff, stat: v })}
+              />
               <input
                 type="number"
                 step="any"
@@ -172,31 +156,12 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
                   })}
               />
             {:else if eff.op === "stat_delta_random"}
-              {#if stats.length > 0}
-                <select
-                  class="select eff-target"
-                  aria-label="Stat"
-                  value={eff.stat}
-                  onchange={(e) =>
-                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLSelectElement).value })}
-                >
-                  {#if !stats.some((s) => s.id === eff.stat)}
-                    <option value={eff.stat}>{eff.stat} (unknown)</option>
-                  {/if}
-                  {#each stats as s}
-                    <option value={s.id}>{s.label} ({s.id})</option>
-                  {/each}
-                </select>
-              {:else}
-                <input
-                  type="text"
-                  class="input eff-target mono"
-                  aria-label="Stat ID"
-                  value={eff.stat}
-                  oninput={(e) =>
-                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLInputElement).value })}
-                />
-              {/if}
+              <TargetPicker
+                options={stats}
+                value={eff.stat}
+                ariaLabel="Stat"
+                onPick={(v) => updateAt(idx, { ...eff, stat: v })}
+              />
               <input
                 type="number"
                 step="any"
@@ -222,31 +187,12 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
                   })}
               />
             {:else if eff.op === "stat_set"}
-              {#if stats.length > 0}
-                <select
-                  class="select eff-target"
-                  aria-label="Stat"
-                  value={eff.stat}
-                  onchange={(e) =>
-                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLSelectElement).value })}
-                >
-                  {#if !stats.some((s) => s.id === eff.stat)}
-                    <option value={eff.stat}>{eff.stat} (unknown)</option>
-                  {/if}
-                  {#each stats as s}
-                    <option value={s.id}>{s.label} ({s.id})</option>
-                  {/each}
-                </select>
-              {:else}
-                <input
-                  type="text"
-                  class="input eff-target mono"
-                  aria-label="Stat ID"
-                  value={eff.stat}
-                  oninput={(e) =>
-                    updateAt(idx, { ...eff, stat: (e.currentTarget as HTMLInputElement).value })}
-                />
-              {/if}
+              <TargetPicker
+                options={stats}
+                value={eff.stat}
+                ariaLabel="Stat"
+                onPick={(v) => updateAt(idx, { ...eff, stat: v })}
+              />
               <input
                 type="number"
                 step="any"
@@ -260,31 +206,12 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
                   })}
               />
             {:else if eff.op === "axis_delta"}
-              {#if axes.length > 0}
-                <select
-                  class="select eff-target"
-                  aria-label="Axis"
-                  value={eff.axis}
-                  onchange={(e) =>
-                    updateAt(idx, { ...eff, axis: (e.currentTarget as HTMLSelectElement).value })}
-                >
-                  {#if !axes.some((a) => a.id === eff.axis)}
-                    <option value={eff.axis}>{eff.axis} (unknown)</option>
-                  {/if}
-                  {#each axes as a}
-                    <option value={a.id}>{a.label} ({a.id})</option>
-                  {/each}
-                </select>
-              {:else}
-                <input
-                  type="text"
-                  class="input eff-target mono"
-                  aria-label="Axis ID"
-                  value={eff.axis}
-                  oninput={(e) =>
-                    updateAt(idx, { ...eff, axis: (e.currentTarget as HTMLInputElement).value })}
-                />
-              {/if}
+              <TargetPicker
+                options={axes}
+                value={eff.axis}
+                ariaLabel="Axis"
+                onPick={(v) => updateAt(idx, { ...eff, axis: v })}
+              />
               <input
                 type="number"
                 step="any"
@@ -309,31 +236,12 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
                   updateAt(idx, { ...eff, flag: (e.currentTarget as HTMLInputElement).value })}
               />
             {:else if eff.op === "add_item" || eff.op === "remove_item"}
-              {#if items.length > 0}
-                <select
-                  class="select eff-target"
-                  aria-label="Item"
-                  value={eff.item}
-                  onchange={(e) =>
-                    updateAt(idx, { ...eff, item: (e.currentTarget as HTMLSelectElement).value })}
-                >
-                  {#if !items.some((it) => it.id === eff.item)}
-                    <option value={eff.item}>{eff.item} (unknown)</option>
-                  {/if}
-                  {#each items as it}
-                    <option value={it.id}>{it.label} ({it.id})</option>
-                  {/each}
-                </select>
-              {:else}
-                <input
-                  type="text"
-                  class="input eff-target mono"
-                  aria-label="Item ID"
-                  value={eff.item}
-                  oninput={(e) =>
-                    updateAt(idx, { ...eff, item: (e.currentTarget as HTMLInputElement).value })}
-                />
-              {/if}
+              <TargetPicker
+                options={items}
+                value={eff.item}
+                ariaLabel="Item"
+                onPick={(v) => updateAt(idx, { ...eff, item: v })}
+              />
               <input
                 type="number"
                 min="1"
@@ -348,37 +256,12 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
                   })}
               />
             {:else if eff.op === "add_milestone"}
-              {#if milestones.length > 0}
-                <select
-                  class="select eff-target"
-                  aria-label="Milestone"
-                  value={eff.milestoneId}
-                  onchange={(e) =>
-                    updateAt(idx, {
-                      ...eff,
-                      milestoneId: (e.currentTarget as HTMLSelectElement).value,
-                    })}
-                >
-                  {#if !milestones.some((m) => m.id === eff.milestoneId)}
-                    <option value={eff.milestoneId}>{eff.milestoneId} (unknown)</option>
-                  {/if}
-                  {#each milestones as m}
-                    <option value={m.id}>{m.label} ({m.id})</option>
-                  {/each}
-                </select>
-              {:else}
-                <input
-                  type="text"
-                  class="input eff-target mono"
-                  aria-label="Milestone ID"
-                  value={eff.milestoneId}
-                  oninput={(e) =>
-                    updateAt(idx, {
-                      ...eff,
-                      milestoneId: (e.currentTarget as HTMLInputElement).value,
-                    })}
-                />
-              {/if}
+              <TargetPicker
+                options={milestones}
+                value={eff.milestoneId}
+                ariaLabel="Milestone"
+                onPick={(v) => updateAt(idx, { ...eff, milestoneId: v })}
+              />
             {:else if eff.op === "advance_phase"}
               <input
                 type="number"
@@ -433,37 +316,13 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
                   })}
               />
             {:else if eff.op === "npc_spawn"}
-              {#if npcTemplates.length > 0}
-                <select
-                  class="select eff-target"
-                  aria-label="NPC template"
-                  value={eff.templateId}
-                  onchange={(e) =>
-                    updateAt(idx, {
-                      ...eff,
-                      templateId: (e.currentTarget as HTMLSelectElement).value,
-                    })}
-                >
-                  {#if !npcTemplates.some((t) => t.id === eff.templateId)}
-                    <option value={eff.templateId}>{eff.templateId}</option>
-                  {/if}
-                  {#each npcTemplates as t}
-                    <option value={t.id}>{t.role} ({t.id})</option>
-                  {/each}
-                </select>
-              {:else}
-                <input
-                  type="text"
-                  class="input eff-target mono"
-                  aria-label="NPC template ID"
-                  value={eff.templateId}
-                  oninput={(e) =>
-                    updateAt(idx, {
-                      ...eff,
-                      templateId: (e.currentTarget as HTMLInputElement).value,
-                    })}
-                />
-              {/if}
+              <TargetPicker
+                options={npcOptions}
+                value={eff.templateId}
+                ariaLabel="NPC template"
+                unknownSuffix=""
+                onPick={(v) => updateAt(idx, { ...eff, templateId: v })}
+              />
               <input
                 type="number"
                 min="0"
