@@ -165,6 +165,67 @@ describe("@zerostory/cli", () => {
     expect(env.summary.errorCount).toBeGreaterThan(0);
   });
 
+  test("--only runs just the requested validation stages", () => {
+    const dir = makeTemp("zs-only-");
+    mkdirSync(join(dir, "storylets/c1"), { recursive: true });
+    writeFileSync(
+      join(dir, "world.json"),
+      JSON.stringify({
+        sourceSchemaVersion: 3,
+        slug: "only-test",
+        defaultLocale: "en",
+        locales: ["en"],
+        title: "Only Test",
+        chunkStrategy: "single",
+        ticksPerPhase: 2,
+        maxPhase: 1,
+        chunks: [{ id: "c1" }],
+        stats: [{ id: "hp", label: "HP", initial: 50, min: 0, max: 100 }],
+        axes: [],
+        endings: [
+          {
+            id: "e1",
+            title: "End",
+            epilogue: "Done",
+            category: "rescue",
+            condition: { op: "cmp_phase", cmp: "gte", value: 1 },
+            priority: 1,
+            bgTag: "missing_bg",
+          },
+        ],
+        fallbackEndingId: "e1",
+        archetypes: [{ id: "a1", title: "A1", priority: 1 }],
+      }),
+    );
+    // s1/s2 carry identical title+body text -> DUPLICATE_STORYLET_TEXT from the dedup stage.
+    for (let i = 1; i <= 5; i++) {
+      writeFileSync(
+        join(dir, `storylets/c1/s${i}.json`),
+        JSON.stringify({
+          id: `s${i}`,
+          bgTag: `missing_bg_${i}`,
+          ...(i <= 2
+            ? { title: "The same old story", body: "Told twice, word for word." }
+            : { title: `Title ${i}`, body: `Body ${i}` }),
+          actions: [{ id: "a", label: "Act", outcomeText: "Ok", timeCost: 1, effects: [] }],
+        }),
+      );
+    }
+
+    const full = runCli(["validate", dir, "--json"]);
+    expect(full.exitCode).toBe(1);
+    const fullEnv = JSON.parse(full.stdout) as { diagnostics: Array<{ code: string }> };
+    const fullCodes = new Set(fullEnv.diagnostics.map((d) => d.code));
+    expect(fullCodes.has("DUPLICATE_STORYLET_TEXT")).toBe(true);
+    expect(fullCodes.has("UNKNOWN_BG_TAG")).toBe(true);
+
+    const onlyDedup = runCli(["validate", dir, "--only", "dedup", "--json"]);
+    expect(onlyDedup.exitCode).toBe(0);
+    const dedupEnv = JSON.parse(onlyDedup.stdout) as { diagnostics: Array<{ code: string }> };
+    expect(dedupEnv.diagnostics.some((d) => d.code === "DUPLICATE_STORYLET_TEXT")).toBe(true);
+    expect(dedupEnv.diagnostics.some((d) => d.code === "UNKNOWN_BG_TAG")).toBe(false);
+  });
+
   test("skills install writes SKILL.md and bundled examples and skips conflicting files unless --force", () => {
     const destDir = makeTemp("zs-skill-");
     const first = runCli(["skills", "install", "--target", destDir, "--json"]);
