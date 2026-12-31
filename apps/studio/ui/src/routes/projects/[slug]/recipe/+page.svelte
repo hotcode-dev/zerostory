@@ -1,6 +1,7 @@
 <script lang="ts">
 import { page } from "$app/state";
 import { ApiError, type PreviewUrlResponse, connectStudioEvents, studioApi } from "$lib/api";
+import { bindOptionalFloat, bindOptionalInt } from "$lib/bind-optional-number";
 import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
 import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
 import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
@@ -1473,14 +1474,7 @@ $effect(() => {
                       step="1"
                       placeholder={item.kind === "keepsake" ? "1" : "99"}
                       value={item.maxStack ?? ""}
-                      oninput={(e) => {
-                        const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                        if (raw === "") item.maxStack = undefined;
-                        else {
-                          const n = Number.parseInt(raw, 10);
-                          if (Number.isFinite(n) && n >= 1) item.maxStack = n;
-                        }
-                      }}
+                      oninput={(e) => bindOptionalInt(e, (v) => { item.maxStack = v; })}
                     />
                   </label>
                   <label class="field">
@@ -1492,14 +1486,7 @@ $effect(() => {
                       step="1"
                       placeholder="∞"
                       value={item.shopLimitPerRun ?? ""}
-                      oninput={(e) => {
-                        const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                        if (raw === "") item.shopLimitPerRun = undefined;
-                        else {
-                          const n = Number.parseInt(raw, 10);
-                          if (Number.isFinite(n) && n >= 1) item.shopLimitPerRun = n;
-                        }
-                      }}
+                      oninput={(e) => bindOptionalInt(e, (v) => { item.shopLimitPerRun = v; })}
                     />
                   </label>
                   {#if item.kind === "gift"}
@@ -1511,14 +1498,7 @@ $effect(() => {
                         step="1"
                         placeholder="10"
                         value={item.giftAffinityDelta ?? ""}
-                        oninput={(e) => {
-                          const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                          if (raw === "") item.giftAffinityDelta = undefined;
-                          else {
-                            const n = Number(raw);
-                            if (Number.isFinite(n)) item.giftAffinityDelta = n;
-                          }
-                        }}
+                        oninput={(e) => bindOptionalFloat(e, (v) => { item.giftAffinityDelta = v; })}
                       />
                     </label>
                   {/if}
@@ -2716,14 +2696,7 @@ $effect(() => {
                         step="1"
                         placeholder="0"
                         value={act.affinityDelta ?? ""}
-                        oninput={(e) => {
-                          const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                          if (raw === "") act.affinityDelta = undefined;
-                          else {
-                            const n = Number(raw);
-                            if (Number.isFinite(n)) act.affinityDelta = n;
-                          }
-                        }}
+                        oninput={(e) => bindOptionalFloat(e, (v) => { act.affinityDelta = v; })}
                       />
                     </label>
                     <label class="field">
@@ -2735,14 +2708,7 @@ $effect(() => {
                         step="1"
                         placeholder="∞"
                         value={act.maxUsesPerRun ?? ""}
-                        oninput={(e) => {
-                          const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                          if (raw === "") act.maxUsesPerRun = undefined;
-                          else {
-                            const n = Number.parseInt(raw, 10);
-                            if (Number.isFinite(n) && n >= 1) act.maxUsesPerRun = n;
-                          }
-                        }}
+                        oninput={(e) => bindOptionalInt(e, (v) => { act.maxUsesPerRun = v; })}
                       />
                     </label>
                   </div>
