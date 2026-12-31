@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type {
   CharacterAgeStage,
@@ -6,7 +6,7 @@ import type {
   CharacterPackManifest,
   WorldSourceConfig,
 } from "@zerostory/schema";
-import { confinePath } from "../fs-security.ts";
+import { confinePath, writeFileAtomic } from "../fs-security.ts";
 import { sanitizeSvg } from "../media/svg-sanitizer.ts";
 
 export class OptionalDependencyError extends Error {
@@ -272,10 +272,4 @@ function buildStyleOptions(
     beardProbability: hasBeard ? 100 : 0,
     ...(ageStage === "elder" ? { glassesProbability: 60 } : {}),
   };
-}
-
-function writeFileAtomic(targetPath: string, content: string): void {
-  const tmpPath = `${targetPath}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmpPath, content, "utf8");
-  renameSync(tmpPath, targetPath);
 }
