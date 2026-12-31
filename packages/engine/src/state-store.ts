@@ -413,6 +413,29 @@ function cloneStatPartitions(
   return copy;
 }
 
+function buildBoundsMaps(globalChunk: GlobalChunk) {
+  return {
+    statBounds: new Map(globalChunk.stats.map((s) => [s.id, s])),
+    axisBounds: new Map(globalChunk.axes.map((a) => [a.id, a])),
+    itemMap: new Map((globalChunk.items ?? []).map((i) => [i.id, i])),
+  };
+}
+
+function createMutableDraftFromState(state: GameState): MutableDraft {
+  return {
+    stats: { ...state.stats },
+    axes: { ...state.axes },
+    inventory: { ...state.inventory },
+    flags: [...state.flags],
+    milestones: [...state.milestones],
+    cast: cloneCast(state.cast),
+    castSpawnCount: state.castSpawnCount,
+    age: state.age,
+    statPartitions: cloneStatPartitions(state.statPartitions),
+    diffLog: [],
+  };
+}
+
 function syncPartitionedStatsOnChange(
   draft: MutableDraft,
   changedStatId: string,
@@ -590,22 +613,8 @@ export function applyOffStoryletMutation(
   mutation: OffStoryletMutation,
   globalChunk: GlobalChunk,
 ): ApplyOffStoryletMutationResult {
-  const statBounds = new Map(globalChunk.stats.map((s) => [s.id, s]));
-  const axisBounds = new Map(globalChunk.axes.map((a) => [a.id, a]));
-  const itemMap = new Map((globalChunk.items ?? []).map((i) => [i.id, i]));
-
-  const draft: MutableDraft = {
-    stats: { ...state.stats },
-    axes: { ...state.axes },
-    inventory: { ...state.inventory },
-    flags: [...state.flags],
-    milestones: [...state.milestones],
-    cast: cloneCast(state.cast),
-    castSpawnCount: state.castSpawnCount,
-    age: state.age,
-    statPartitions: cloneStatPartitions(state.statPartitions),
-    diffLog: [],
-  };
+  const { statBounds, axisBounds, itemMap } = buildBoundsMaps(globalChunk);
+  const draft = createMutableDraftFromState(state);
 
   for (const effect of mutation.atomicEffects) {
     applyAtomicEffectToDraft(
@@ -705,22 +714,8 @@ export function applyEffects(
   identityPool?: IdentityPool | null,
   defaultLocale?: string,
 ): ApplyEffectsResult {
-  const statBounds = new Map(globalChunk.stats.map((s) => [s.id, s]));
-  const axisBounds = new Map(globalChunk.axes.map((a) => [a.id, a]));
-  const itemMap = new Map((globalChunk.items ?? []).map((i) => [i.id, i]));
-
-  const draft: MutableDraft = {
-    stats: { ...state.stats },
-    axes: { ...state.axes },
-    inventory: { ...state.inventory },
-    flags: [...state.flags],
-    milestones: [...state.milestones],
-    cast: cloneCast(state.cast),
-    castSpawnCount: state.castSpawnCount,
-    age: state.age,
-    statPartitions: cloneStatPartitions(state.statPartitions),
-    diffLog: [],
-  };
+  const { statBounds, axisBounds, itemMap } = buildBoundsMaps(globalChunk);
+  const draft = createMutableDraftFromState(state);
 
   const nextVisited = { ...state.visitedStorylets };
   if (visitedStoryletId !== undefined) {

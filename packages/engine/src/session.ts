@@ -331,7 +331,7 @@ export interface CreateGameSessionOptions {
   now?: number | (() => number);
 }
 
-function withActiveStoryletFields(
+export function withActiveStoryletFields(
   state: GameState,
   storyletId?: string,
   activeNpcId?: string,
