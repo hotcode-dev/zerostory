@@ -1,10 +1,5 @@
 import { loadWorldSource } from "@zerostory/compiler";
-import {
-  duplicateMatchesToDiagnostics,
-  findDuplicates,
-  validateAllLocales,
-  validateWorldStatic,
-} from "@zerostory/harness";
+import { runValidationPipeline } from "@zerostory/harness";
 import type { HarnessDiagnostic } from "@zerostory/schema";
 import {
   emitEnvelope,
@@ -43,45 +38,13 @@ export function collectValidationDiagnostics(
     diagnostics.push(d);
   }
 
-  if (runStatic) {
-    const staticRes = validateWorldStatic(loaded.bundle, {
-      provenance: loaded.provenance,
-      coherenceRules: loaded.world.qa?.coherenceRules,
-    });
-    diagnostics.push(...staticRes.diagnostics);
-  }
-
-  if (runDedup) {
-    const allStorylets = [
-      ...loaded.bundle.globalChunk.globalStorylets,
-      ...Object.values(loaded.bundle.chunks).flatMap((c) => c.storylets),
-    ];
-    const baseLoc = loaded.bundle.locales[loaded.world.defaultLocale] ?? {};
-    const chunkById = new Map<string, string>();
-    const candidates = allStorylets.map((s) => {
-      chunkById.set(s.id, s.chunkId);
-      const locChunk = s.chunkId === "global" ? baseLoc.global : baseLoc[s.chunkId];
-      const title = locChunk?.[s.titleKey] ?? "";
-      const body = locChunk?.[s.bodyKey] ?? "";
-      return { id: s.id, text: `${title} ${body}`.trim(), chunkId: s.chunkId };
-    });
-    const matches = findDuplicates(
-      candidates,
-      loaded.world.qa?.dedupThreshold ?? 0.78,
-      loaded.world.defaultLocale,
-    );
-    diagnostics.push(...duplicateMatchesToDiagnostics(matches, chunkById));
-  }
-
-  if (runI18n) {
-    const i18nRes = validateAllLocales(loaded.bundle.locales, loaded.world.defaultLocale, {
-      defaultLocale: loaded.world.defaultLocale,
-      allowPersonaProseTokens: loaded.world.identity?.enableProseTokens ?? false,
-      profile: loaded.world.qa?.i18nProfile ?? "generic",
-      localeRules: loaded.world.qa?.localeRules,
-    });
-    diagnostics.push(...i18nRes.diagnostics);
-  }
+  const { diagnostics: stageDiagnostics } = runValidationPipeline(
+    loaded.bundle,
+    loaded.world,
+    loaded.provenance,
+    { static: runStatic, dedup: runDedup, i18n: runI18n },
+  );
+  diagnostics.push(...stageDiagnostics);
 
   const filtered = diagnostics.filter((d) => {
     if (options.chunkFilter && d.chunkId && d.chunkId !== options.chunkFilter) return false;

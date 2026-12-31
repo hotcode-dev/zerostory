@@ -24,12 +24,10 @@ import {
   buildCoverageReportData,
   collectEffectRefs,
   collectPredicateRefs,
-  duplicateMatchesToDiagnostics,
-  findDuplicates,
   generateCoverageReportHtml,
   runMonteCarlo,
-  validateAllLocales,
-  validateWorldStatic,
+  runValidationPipeline,
+  type validateWorldStatic,
 } from "@zerostory/harness";
 import {
   type AnyCharacterPackManifest,
@@ -435,41 +433,12 @@ function collectSafeZipEntries(
 function runValidationForWorld(worldDir: string) {
   const loaded = loadWorldSource(worldDir, { skipMedia: false });
   const diagnostics: HarnessDiagnostic[] = [...loaded.diagnostics];
-  const staticRes = validateWorldStatic(loaded.bundle, {
-    provenance: loaded.provenance,
-    coherenceRules: loaded.world.qa?.coherenceRules,
-  });
-  diagnostics.push(...staticRes.diagnostics);
-
-  const allStorylets = [
-    ...loaded.bundle.globalChunk.globalStorylets,
-    ...Object.values(loaded.bundle.chunks).flatMap((c) => c.storylets),
-  ];
-  const baseLoc = loaded.bundle.locales[loaded.world.defaultLocale] ?? {};
-  const chunkById = new Map<string, string>();
-  const candidates = allStorylets.map((s) => {
-    chunkById.set(s.id, s.chunkId);
-    const locChunk = s.chunkId === "global" ? baseLoc.global : baseLoc[s.chunkId];
-    return {
-      id: s.id,
-      text: `${locChunk?.[s.titleKey] ?? ""} ${locChunk?.[s.bodyKey] ?? ""}`.trim(),
-      chunkId: s.chunkId,
-    };
-  });
-  const matches = findDuplicates(
-    candidates,
-    loaded.world.qa?.dedupThreshold ?? 0.78,
-    loaded.world.defaultLocale,
+  const { staticRes, diagnostics: stageDiagnostics } = runValidationPipeline(
+    loaded.bundle,
+    loaded.world,
+    loaded.provenance,
   );
-  diagnostics.push(...duplicateMatchesToDiagnostics(matches, chunkById));
-
-  const i18nRes = validateAllLocales(loaded.bundle.locales, loaded.world.defaultLocale, {
-    defaultLocale: loaded.world.defaultLocale,
-    allowPersonaProseTokens: loaded.world.identity?.enableProseTokens ?? false,
-    profile: loaded.world.qa?.i18nProfile ?? "generic",
-    localeRules: loaded.world.qa?.localeRules,
-  });
-  diagnostics.push(...i18nRes.diagnostics);
+  diagnostics.push(...stageDiagnostics);
 
   return { loaded, staticRes, diagnostics };
 }
