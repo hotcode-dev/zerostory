@@ -255,6 +255,26 @@ export function getWorldOpKey(worldDir: string): string {
   }
 }
 
+function withWorldOpLock(
+  ctx: StudioContext,
+  worldDir: string,
+  busyMessage: string,
+  fn: () => Response | Promise<Response>,
+): Promise<Response> | Response {
+  const opKey = getWorldOpKey(worldDir);
+  if (ctx.activeWorldOps.has(opKey)) {
+    return jsonResponse({ error: busyMessage }, 409);
+  }
+  ctx.activeWorldOps.add(opKey);
+  return (async () => {
+    try {
+      return await fn();
+    } finally {
+      ctx.activeWorldOps.delete(opKey);
+    }
+  })();
+}
+
 export function discoverWorlds(rootDir: string): DiscoveredWorld[] {
   const absRoot = resolve(rootDir);
   if (!existsSync(absRoot)) return [];
@@ -1294,12 +1314,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // POST /api/projects/:slug/validate
     if (action === "validate" && req.method === "POST") {
-      const opKey = getWorldOpKey(world.dir);
-      if (ctx.activeWorldOps.has(opKey)) {
-        return jsonResponse({ error: "World operation already in progress." }, 409);
-      }
-      ctx.activeWorldOps.add(opKey);
-      try {
+      return withWorldOpLock(ctx, world.dir, "World operation already in progress.", () => {
         const { loaded, diagnostics } = runValidationSafe(world.dir);
         const env = buildEnvelope("validate", world.dir, diagnostics, {
           worldHash: loaded?.worldHash,
@@ -1313,19 +1328,12 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           timestamp: Date.now(),
         });
         return jsonResponse(env);
-      } finally {
-        ctx.activeWorldOps.delete(opKey);
-      }
+      });
     }
 
     // POST /api/projects/:slug/simulate
     if (action === "simulate" && req.method === "POST") {
-      const opKey = getWorldOpKey(world.dir);
-      if (ctx.activeWorldOps.has(opKey)) {
-        return jsonResponse({ error: "World operation already in progress." }, 409);
-      }
-      ctx.activeWorldOps.add(opKey);
-      try {
+      return withWorldOpLock(ctx, world.dir, "World operation already in progress.", async () => {
         let runs = 5000;
         let seed = 1;
         let strategyInput: string | undefined;
@@ -1416,93 +1424,81 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           timestamp: Date.now(),
         });
         return jsonResponse(env);
-      } finally {
-        ctx.activeWorldOps.delete(opKey);
-      }
+      });
     }
 
     // POST /api/projects/:slug/generate-characters
     if (action === "generate-characters" && req.method === "POST") {
-      const opKey = getWorldOpKey(world.dir);
-      if (ctx.activeWorldOps.has(opKey)) {
-        return jsonResponse({ error: "World operation already in progress." }, 409);
-      }
-      ctx.activeWorldOps.add(opKey);
-      try {
-        const payload = (await req.json().catch(() => ({}))) as {
-          profileId?: string;
-          rebuild?: boolean;
-        };
-        const rawProfile = payload.profileId?.trim();
-        const targetProfile = rawProfile && rawProfile !== "mc" ? rawProfile : undefined;
+      return withWorldOpLock(ctx, world.dir, "World operation already in progress.", async () => {
+        try {
+          const payload = (await req.json().catch(() => ({}))) as {
+            profileId?: string;
+            rebuild?: boolean;
+          };
+          const rawProfile = payload.profileId?.trim();
+          const targetProfile = rawProfile && rawProfile !== "mc" ? rawProfile : undefined;
 
-        const safePath = confinePath(world.dir, "world.json", "world.json");
-        const parsedWorld = WorldSourceConfigSchema.safeParse(
-          JSON.parse(readFileSync(safePath, "utf8")),
-        );
-        if (!parsedWorld.success) {
-          return jsonResponse(
-            { error: "world.json failed schema validation.", issues: parsedWorld.error.issues },
-            400,
+          const safePath = confinePath(world.dir, "world.json", "world.json");
+          const parsedWorld = WorldSourceConfigSchema.safeParse(
+            JSON.parse(readFileSync(safePath, "utf8")),
           );
-        }
+          if (!parsedWorld.success) {
+            return jsonResponse(
+              { error: "world.json failed schema validation.", issues: parsedWorld.error.issues },
+              400,
+            );
+          }
 
-        const generated = await generateDicebearCharacters(
-          world.dir,
-          parsedWorld.data,
-          targetProfile,
-        );
+          const generated = await generateDicebearCharacters(
+            world.dir,
+            parsedWorld.data,
+            targetProfile,
+          );
 
-        let rebuilt = false;
-        const { loaded, diagnostics } = runValidationSafe(world.dir);
-        if (
-          payload.rebuild !== false &&
-          loaded &&
-          !diagnostics.some((d) => d.severity === "error")
-        ) {
-          const exported = exportWorld(loaded);
-          rebuilt = true;
-          ctx.hub.emit({
-            type: "build_completed",
-            slug: world.slug,
+          let rebuilt = false;
+          const { loaded, diagnostics } = runValidationSafe(world.dir);
+          if (
+            payload.rebuild !== false &&
+            loaded &&
+            !diagnostics.some((d) => d.severity === "error")
+          ) {
+            const exported = exportWorld(loaded);
+            rebuilt = true;
+            ctx.hub.emit({
+              type: "build_completed",
+              slug: world.slug,
+              ok: true,
+              worldHash: exported.worldHash,
+              timestamp: Date.now(),
+            });
+          }
+
+          const packInfo = inspectCharacterPack(world.dir, parsedWorld.data);
+          const staleInfo = computeStaleness(world.dir);
+          return jsonResponse({
             ok: true,
-            worldHash: exported.worldHash,
-            timestamp: Date.now(),
+            profileId: targetProfile ?? "mc",
+            outDir: generated.outDir,
+            fileCount: generated.generatedFiles.length,
+            rebuilt,
+            stale: staleInfo.stale,
+            diagnostics,
+            hasCharacterPack: packInfo.hasCharacterPack,
+            ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
+            ...(Object.keys(packInfo.characterPacks).length > 0
+              ? { characterPacks: packInfo.characterPacks }
+              : {}),
           });
+        } catch (err) {
+          return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
         }
-
-        const packInfo = inspectCharacterPack(world.dir, parsedWorld.data);
-        const staleInfo = computeStaleness(world.dir);
-        return jsonResponse({
-          ok: true,
-          profileId: targetProfile ?? "mc",
-          outDir: generated.outDir,
-          fileCount: generated.generatedFiles.length,
-          rebuilt,
-          stale: staleInfo.stale,
-          diagnostics,
-          hasCharacterPack: packInfo.hasCharacterPack,
-          ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
-          ...(Object.keys(packInfo.characterPacks).length > 0
-            ? { characterPacks: packInfo.characterPacks }
-            : {}),
-        });
-      } catch (err) {
-        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
-      } finally {
-        ctx.activeWorldOps.delete(opKey);
-      }
+      });
     }
 
     // POST /api/projects/:slug/build
     if (action === "build" && req.method === "POST") {
-      const opKey = getWorldOpKey(world.dir);
-      if (ctx.activeWorldOps.has(opKey)) {
-        return jsonResponse({ error: "Build or export already in progress." }, 409);
-      }
-      ctx.activeWorldOps.add(opKey);
-      ctx.hub.emit({ type: "build_started", slug: world.slug, timestamp: Date.now() });
-      try {
+      return withWorldOpLock(ctx, world.dir, "Build or export already in progress.", () => {
+        ctx.hub.emit({ type: "build_started", slug: world.slug, timestamp: Date.now() });
         const { loaded, diagnostics } = runValidationSafe(world.dir);
         if (!loaded || diagnostics.some((d) => d.severity === "error")) {
           const env = buildEnvelope("build", world.dir, diagnostics, {
@@ -1530,9 +1526,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           timestamp: Date.now(),
         });
         return jsonResponse(env);
-      } finally {
-        ctx.activeWorldOps.delete(opKey);
-      }
+      });
     }
 
     // GET /api/projects/:slug/events (SSE)
@@ -1551,39 +1545,34 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // GET /api/projects/:slug/export?target=pack|web
     if (action === "export" && req.method === "GET") {
-      const opKey = getWorldOpKey(world.dir);
-      if (ctx.activeWorldOps.has(opKey)) {
-        return jsonResponse({ error: "Build or export already in progress." }, 409);
-      }
-      const target = url.searchParams.get("target") ?? "pack";
-      if (target !== "pack" && target !== "web") {
-        return jsonResponse({ error: 'Invalid target; expected "pack" or "web".' }, 400);
-      }
-      if (target === "web" && !ctx.shellDir) {
-        return jsonResponse({ error: "Web shell directory not configured." }, 500);
-      }
-      const distDir = join(world.dir, target === "web" ? "dist-web" : "dist");
-      if (!existsSync(distDir)) {
-        return jsonResponse({ error: `${target} build not found. Run build first.` }, 404);
-      }
-      ctx.activeWorldOps.add(opKey);
-      try {
-        const files: Record<string, Uint8Array> = {};
-        collectSafeZipEntries(distDir, distDir, files);
-        const zipped = zipSync(files, { level: 6 });
-        return new Response(zipped as BodyInit, {
-          status: 200,
-          headers: {
-            "Content-Type": "application/zip",
-            "Content-Disposition": `attachment; filename="${world.slug}-${target}.zip"`,
-            "X-Content-Type-Options": "nosniff",
-          },
-        });
-      } catch (err) {
-        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
-      } finally {
-        ctx.activeWorldOps.delete(opKey);
-      }
+      return withWorldOpLock(ctx, world.dir, "Build or export already in progress.", () => {
+        const target = url.searchParams.get("target") ?? "pack";
+        if (target !== "pack" && target !== "web") {
+          return jsonResponse({ error: 'Invalid target; expected "pack" or "web".' }, 400);
+        }
+        if (target === "web" && !ctx.shellDir) {
+          return jsonResponse({ error: "Web shell directory not configured." }, 500);
+        }
+        const distDir = join(world.dir, target === "web" ? "dist-web" : "dist");
+        if (!existsSync(distDir)) {
+          return jsonResponse({ error: `${target} build not found. Run build first.` }, 404);
+        }
+        try {
+          const files: Record<string, Uint8Array> = {};
+          collectSafeZipEntries(distDir, distDir, files);
+          const zipped = zipSync(files, { level: 6 });
+          return new Response(zipped as BodyInit, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/zip",
+              "Content-Disposition": `attachment; filename="${world.slug}-${target}.zip"`,
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        } catch (err) {
+          return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+      });
     }
 
     // GET /api/projects/:slug/storylets
