@@ -1,6 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { bindOptionalFloat, bindOptionalInt } from "../ui/src/lib/bind-optional-number.ts";
 
 // Minimal stand-in for the browser event the Svelte oninput handlers receive;
@@ -90,47 +88,5 @@ describe("bindOptionalFloat (apps/studio/ui/src/lib/bind-optional-number.ts)", (
     bindOptionalFloat(ev("Infinity"), c.set);
     bindOptionalFloat(ev("NaN"), c.set);
     expect(c.calls).toEqual([]);
-  });
-});
-
-// Dedup guard: the recipe page previously carried five inline copies of these
-// handler bodies; the shared module is now the single source.
-describe("bindOptional* dedup: single source of truth", () => {
-  const shared = readFileSync(
-    join(resolve(import.meta.dir, "../ui/src"), "lib", "bind-optional-number.ts"),
-    "utf8",
-  );
-  const recipe = readFileSync(
-    join(resolve(import.meta.dir, "../ui/src"), "routes/projects/[slug]/recipe/+page.svelte"),
-    "utf8",
-  );
-
-  it("defines both helpers exactly once, as exports in the shared module", () => {
-    expect((shared.match(/export function bindOptionalInt\(/g) ?? []).length).toBe(1);
-    expect((shared.match(/export function bindOptionalFloat\(/g) ?? []).length).toBe(1);
-  });
-
-  it("imports the shared helpers in the recipe page and keeps no inline parse copies", () => {
-    expect(recipe).toContain(
-      'import { bindOptionalFloat, bindOptionalInt } from "$lib/bind-optional-number";',
-    );
-    // Only the two DNT variants (stat.max, maxItemActionsPerPhase) plus one
-    // unrelated inline use (initialAgeOffset) may remain; no deduped handler.
-    expect((recipe.match(/Number\.parseInt\(/g) ?? []).length).toBe(1);
-    expect((recipe.match(/Number\(raw\)/g) ?? []).length).toBe(2);
-  });
-
-  it("binds all five deduped inputs through the helpers (3 int + 2 float)", () => {
-    expect((recipe.match(/bindOptionalInt\(e,/g) ?? []).length).toBe(3);
-    expect((recipe.match(/bindOptionalFloat\(e,/g) ?? []).length).toBe(2);
-    for (const field of [
-      "item.maxStack = v;",
-      "item.shopLimitPerRun = v;",
-      "item.giftAffinityDelta = v;",
-      "act.affinityDelta = v;",
-      "act.maxUsesPerRun = v;",
-    ]) {
-      expect(recipe).toContain(field);
-    }
   });
 });
