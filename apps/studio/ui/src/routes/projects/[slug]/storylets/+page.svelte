@@ -15,6 +15,7 @@ import ProseText from "$lib/components/ProseText.svelte";
 import StoryletEditorForm from "$lib/components/StoryletEditorForm.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import { type PendingSwitchTarget, resolvePendingSwitchHistory } from "$lib/storylet-nav";
 import { formatZodError } from "$lib/zod-errors";
 import {
   type Effect,
@@ -75,7 +76,7 @@ let editEtag = $state<string | null>(null);
 let saving = $state(false);
 let deleting = $state(false);
 let confirmDelete = $state(false);
-let pendingSwitchTarget = $state<{ id: string; recordHistory: boolean } | null>(null);
+let pendingSwitchTarget = $state<PendingSwitchTarget | null>(null);
 
 // Secondary locale draft state
 let localeDraft = $state<{
@@ -848,7 +849,7 @@ function selectStorylet(id: string, recordHistory = false): void {
     return;
   }
   if (isDirty) {
-    pendingSwitchTarget = { id, recordHistory };
+    pendingSwitchTarget = { id, recordHistory, popHistory: false };
     return;
   }
   commitSelectStorylet(id, recordHistory);
@@ -859,6 +860,7 @@ async function saveAndSwitch(): Promise<void> {
   if (!target) return;
   const ok = await handleSave();
   if (ok) {
+    navHistory = resolvePendingSwitchHistory(navHistory, target);
     commitSelectStorylet(target.id, target.recordHistory);
   }
 }
@@ -866,6 +868,7 @@ async function saveAndSwitch(): Promise<void> {
 function discardAndSwitch(): void {
   const target = pendingSwitchTarget;
   if (!target) return;
+  navHistory = resolvePendingSwitchHistory(navHistory, target);
   commitSelectStorylet(target.id, target.recordHistory);
 }
 
@@ -873,7 +876,7 @@ function goBackHistory(): void {
   const prev = navHistory[navHistory.length - 1];
   if (!prev) return;
   if (isDirty) {
-    pendingSwitchTarget = { id: prev, recordHistory: false };
+    pendingSwitchTarget = { id: prev, recordHistory: false, popHistory: true };
     return;
   }
   navHistory = navHistory.slice(0, -1);
