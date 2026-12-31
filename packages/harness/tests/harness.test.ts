@@ -10,6 +10,7 @@ import type {
   WorldManifest,
 } from "@zerostory/schema";
 import {
+  BOT_STRATEGIES,
   DEFAULT_THAI_LATIN_ALLOWLIST,
   type WorldBundleData,
   buildCoverageReportData,
@@ -221,6 +222,71 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(() =>
       replayRun(bundle, { seed: 42, strategy: "random", choices: ["nonexistent_action"] }),
     ).toThrow();
+  });
+
+  test("shared step helpers: MC single run agrees with bot replayRun, and scripted replay of the trace is identical", () => {
+    const makeFocusBundle = (): WorldBundleData => {
+      const b = loadMiniIslandBundle();
+      b.globalChunk.focusLoop = {
+        defaultFocusId: "forage",
+        bgTag: "beach_day",
+        defaultInterruptChance: 0.45,
+        minTicksBetweenInterrupts: 1,
+        maxTicksWithoutInterrupt: 3,
+        maxJournalEntries: 30,
+        modes: [
+          {
+            id: "forage",
+            labelKey: "focus.forage.label",
+            timeCost: 2,
+            effects: [{ op: "stat_delta", stat: "hydration", delta: -2 }],
+            logTextKeys: ["focus.forage.log.0"],
+          },
+          {
+            id: "rest",
+            labelKey: "focus.rest.label",
+            timeCost: 2,
+            effects: [{ op: "stat_delta", stat: "health", delta: 3 }],
+            logTextKeys: ["focus.rest.log.0"],
+          },
+        ],
+      };
+      return b;
+    };
+
+    for (const bundle of [loadMiniIslandBundle(), makeFocusBundle()]) {
+      for (const strategy of BOT_STRATEGIES) {
+        const baseSeed = 31_337;
+        // runMonteCarlo run seed = baseSeed + sIdx*100_000 + r; single run of a
+        // single strategy => seed === baseSeed, matching replayRun's bot seed.
+        const mc = runMonteCarlo(bundle, {
+          strategies: [strategy],
+          runsPerStrategy: 1,
+          baseSeed,
+        });
+        const replay = replayRun(bundle, { seed: baseSeed, strategy });
+        const sampled = mc.sampleTraces[0];
+        expect(sampled).toBeDefined();
+        expect(sampled?.seed).toBe(baseSeed);
+        expect(sampled?.strategy).toBe(strategy);
+        expect(sampled?.choiceTrace).toEqual(replay.choiceTrace);
+        expect(sampled?.endingId).toBe(replay.endingId);
+        // MC counts storylet turns; replay records exactly those as "storylet" turns.
+        const storyletTurns = (replay.turns ?? []).filter((t) => t.kind === "storylet").length;
+        expect(mc.avgTurns).toBe(storyletTurns);
+
+        // Feeding the bot trace back as scripted choices must reproduce the run
+        // exactly: both entry points share the same step helpers.
+        const scripted = replayRun(bundle, {
+          seed: baseSeed,
+          strategy,
+          choices: [...replay.choiceTrace],
+        });
+        expect(scripted.choiceTrace).toEqual(replay.choiceTrace);
+        expect(scripted.endingId).toBe(replay.endingId);
+        expect(scripted.turns).toEqual(replay.turns);
+      }
+    }
   });
 
   test("i18n-qa enforces generic vs mobile-compact profiles, persona.job, and *.epilogue", () => {
