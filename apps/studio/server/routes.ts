@@ -21,11 +21,10 @@ import {
 import {
   type CoverageReportData,
   type ProducerConsumerMap,
-  buildCoverageReportData,
+  buildSimulationReport,
   collectEffectRefs,
   collectPredicateRefs,
-  generateCoverageReportHtml,
-  runMonteCarlo,
+  runSimulation,
   runValidationPipeline,
   type validateWorldStatic,
 } from "@zerostory/harness";
@@ -1388,48 +1387,25 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           });
           return jsonResponse(env);
         }
-        const winBand = loaded.world.qa?.winRateBand;
-        const mc = runMonteCarlo(loaded.bundle, {
-          totalRuns: runs,
-          baseSeed: seed,
-          strategies,
-          winRateBand: winBand ? { min: winBand[0], max: winBand[1] } : undefined,
-          maxEndingShare: loaded.world.qa?.maxEndingShare,
-          producerConsumerMap: staticRes.producerConsumerMap,
-        });
-        const reportData = buildCoverageReportData({
-          worldTitle: loaded.world.title,
-          bundle: loaded.bundle,
-          monteCarlo: mc,
-          producerConsumerMap: staticRes.producerConsumerMap,
-          diagnostics: mc.diagnostics,
-        });
-        const reportHtml = generateCoverageReportHtml({
-          worldTitle: loaded.world.title,
-          bundle: loaded.bundle,
-          monteCarlo: mc,
-          producerConsumerMap: staticRes.producerConsumerMap,
-          diagnostics: mc.diagnostics,
-        });
+        const { mc, summary } = runSimulation(
+          loaded.bundle,
+          loaded.world,
+          staticRes.producerConsumerMap,
+          { runs, seed, strategies },
+        );
+        const { reportData, reportHtml } = buildSimulationReport(
+          loaded.bundle,
+          loaded.world,
+          staticRes.producerConsumerMap,
+          mc,
+          mc.diagnostics,
+        );
         writeFileAtomic(join(world.dir, "report.json"), `${JSON.stringify(reportData, null, 2)}\n`);
         writeFileAtomic(join(world.dir, "report.html"), reportHtml);
 
         const env = buildEnvelope("simulate", world.dir, mc.diagnostics, {
           worldHash: loaded.worldHash,
-          data: {
-            totalRuns: mc.totalRuns,
-            strategies: mc.strategies,
-            strategyBreakdown: mc.strategyBreakdown,
-            winRate: mc.winRate,
-            softLockCount: mc.softLockCount,
-            avgTurns: mc.avgTurns,
-            maxEndingShare: mc.maxEndingShare,
-            unreachableNonSecretEndings: mc.unreachableNonSecretEndings,
-            archetypeCoverage: mc.archetypeCoverage,
-            milestoneCoverage: mc.milestoneCoverage,
-            focusVisits: mc.focusVisits,
-            bridgeBriefs: mc.bridgeBriefs,
-          },
+          data: summary,
         });
         ctx.hub.emit({
           type: "simulation_completed",

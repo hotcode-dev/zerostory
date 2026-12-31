@@ -1,12 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadWorldSource } from "@zerostory/compiler";
-import {
-  buildCoverageReportData,
-  generateCoverageReportHtml,
-  runMonteCarlo,
-  validateWorldStatic,
-} from "@zerostory/harness";
+import { buildSimulationReport, runSimulation, validateWorldStatic } from "@zerostory/harness";
 import { type BotStrategy, BotStrategySchema } from "@zerostory/schema";
 import {
   emitEnvelope,
@@ -68,15 +63,12 @@ export async function runSimulate(argv: ReadonlyArray<string>): Promise<number> 
   try {
     const loaded = loadWorldSource(worldDir, { skipMedia: false });
     const staticRes = validateWorldStatic(loaded.bundle, { provenance: loaded.provenance });
-    const winBand = loaded.world.qa?.winRateBand;
-    const mc = runMonteCarlo(loaded.bundle, {
-      totalRuns: runs,
-      baseSeed: seed,
-      strategies,
-      winRateBand: winBand ? { min: winBand[0], max: winBand[1] } : undefined,
-      maxEndingShare: loaded.world.qa?.maxEndingShare,
-      producerConsumerMap: staticRes.producerConsumerMap,
-    });
+    const { mc, summary } = runSimulation(
+      loaded.bundle,
+      loaded.world,
+      staticRes.producerConsumerMap,
+      { runs, seed, strategies },
+    );
 
     const rawDiagnostics = [...loaded.diagnostics, ...staticRes.diagnostics, ...mc.diagnostics];
     let traceCount = 0;
@@ -95,20 +87,13 @@ export async function runSimulate(argv: ReadonlyArray<string>): Promise<number> 
     });
 
     if (writeReport) {
-      const reportData = buildCoverageReportData({
-        worldTitle: loaded.world.title,
-        bundle: loaded.bundle,
-        monteCarlo: mc,
-        producerConsumerMap: staticRes.producerConsumerMap,
-        diagnostics: cappedDiagnostics,
-      });
-      const reportHtml = generateCoverageReportHtml({
-        worldTitle: loaded.world.title,
-        bundle: loaded.bundle,
-        monteCarlo: mc,
-        producerConsumerMap: staticRes.producerConsumerMap,
-        diagnostics: cappedDiagnostics,
-      });
+      const { reportData, reportHtml } = buildSimulationReport(
+        loaded.bundle,
+        loaded.world,
+        staticRes.producerConsumerMap,
+        mc,
+        cappedDiagnostics,
+      );
       writeFileSync(
         join(worldDir, "report.json"),
         `${JSON.stringify(reportData, null, 2)}\n`,
@@ -123,18 +108,7 @@ export async function runSimulate(argv: ReadonlyArray<string>): Promise<number> 
       worldHash: loaded.worldHash,
       diagnostics: cappedDiagnostics,
       data: {
-        totalRuns: mc.totalRuns,
-        strategies: mc.strategies,
-        strategyBreakdown: mc.strategyBreakdown,
-        winRate: mc.winRate,
-        softLockCount: mc.softLockCount,
-        avgTurns: mc.avgTurns,
-        maxEndingShare: mc.maxEndingShare,
-        unreachableNonSecretEndings: mc.unreachableNonSecretEndings,
-        archetypeCoverage: mc.archetypeCoverage,
-        milestoneCoverage: mc.milestoneCoverage,
-        focusVisits: mc.focusVisits,
-        bridgeBriefs: mc.bridgeBriefs,
+        ...summary,
         sampleTraces: includeTraces ? mc.sampleTraces.slice(0, maxTraces) : undefined,
         ...(writeReport
           ? {
