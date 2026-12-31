@@ -1083,6 +1083,27 @@ const inspectCliCmd = $derived(
 
 <svelte:window onkeydown={handleGlobalKeydown} />
 
+{#snippet peerChips(peers: string[], dirLabel: string, currentLocale: string)}
+  {#if peers.length > 0}
+    <div class="peer-group">
+      <span class="peer-dir">{dirLabel}</span>
+      <div class="peer-chips">
+        {#each peers as peerId}
+          {@const targetStorylet = storyletById.get(peerId)}
+          {#if targetStorylet}
+            <button type="button" class="peer-jump" onclick={() => selectStorylet(peerId, true)}>
+              <span class="peer-jump-title">{localizedTitle(targetStorylet, currentLocale)}</span>
+              <span class="mono peer-jump-id">{peerId}</span>
+            </button>
+          {:else}
+            <span class="peer-static mono">{peerId}</span>
+          {/if}
+        {/each}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
 <WorldMeridian
   {slug}
   activeStage="storylets"
@@ -2264,55 +2285,8 @@ const inspectCliCmd = $derived(
                         </div>
 
                         <div class="link-peers">
-                          {#if link.producers.length > 0}
-                            <div class="peer-group">
-                              <span class="peer-dir">Produced by</span>
-                              <div class="peer-chips">
-                                {#each link.producers as peerId}
-                                  {@const targetStorylet = storyletById.get(peerId)}
-                                  {#if targetStorylet}
-                                    <button
-                                      type="button"
-                                      class="peer-jump"
-                                      onclick={() => selectStorylet(peerId, true)}
-                                    >
-                                      <span class="peer-jump-title">
-                                        {localizedTitle(targetStorylet, currentLocale)}
-                                      </span>
-                                      <span class="mono peer-jump-id">{peerId}</span>
-                                    </button>
-                                  {:else}
-                                    <span class="peer-static mono">{peerId}</span>
-                                  {/if}
-                                {/each}
-                              </div>
-                            </div>
-                          {/if}
-
-                          {#if link.consumers.length > 0}
-                            <div class="peer-group">
-                              <span class="peer-dir">Consumed by</span>
-                              <div class="peer-chips">
-                                {#each link.consumers as peerId}
-                                  {@const targetStorylet = storyletById.get(peerId)}
-                                  {#if targetStorylet}
-                                    <button
-                                      type="button"
-                                      class="peer-jump"
-                                      onclick={() => selectStorylet(peerId, true)}
-                                    >
-                                      <span class="peer-jump-title">
-                                        {localizedTitle(targetStorylet, currentLocale)}
-                                      </span>
-                                      <span class="mono peer-jump-id">{peerId}</span>
-                                    </button>
-                                  {:else}
-                                    <span class="peer-static mono">{peerId}</span>
-                                  {/if}
-                                {/each}
-                              </div>
-                            </div>
-                          {/if}
+                          {@render peerChips(link.producers, "Produced by", currentLocale)}
+                          {@render peerChips(link.consumers, "Consumed by", currentLocale)}
 
                           {#if link.producers.length === 0 && link.consumers.length === 0}
                             <span class="quiet-note"
