@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +131,18 @@ describe("generators", () => {
 
     const click = synthesizeWavBuffer({ preset: "click", seed: "seed-1" });
     expect(probeAudioBuffer(Buffer.from(click), "wav", 5_242_880).format).toBe("wav");
+  });
+
+  test("synthesizeWavBuffer output bytes are pinned (hash consolidated onto engine fnv1a32)", () => {
+    const storm = synthesizeWavBuffer({ preset: "storm", seed: "seed-1", durationSec: 0.4 });
+    const click = synthesizeWavBuffer({ preset: "click", seed: "pin-seed" });
+    // sha256 captured pre-refactor: transitively pins the audio RNG seed hash.
+    expect(createHash("sha256").update(storm).digest("hex")).toBe(
+      "97a7b8a1294f36c5a823d34159dd3b78cbbd9f293fd994b7d19626ef5a331a55",
+    );
+    expect(createHash("sha256").update(click).digest("hex")).toBe(
+      "cce2a9c0656f694e2b8337c0bd5e3b2b8c85d940aaa3de685c2cf14d23fb6b04",
+    );
   });
 
   test("generateSfxAssets supports batch and single-track modes and bundler propagates loop", () => {

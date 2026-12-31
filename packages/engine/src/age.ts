@@ -1,13 +1,5 @@
 import type { AgeConfig, GameState, GlobalChunk } from "@zerostory/schema";
-
-function hashFnv1a32(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
+import { fnv1a32 } from "./rng.ts";
 
 export function clampAge(age: number, config: AgeConfig): number {
   const truncated = Math.trunc(age);
@@ -19,7 +11,7 @@ export function clampAge(age: number, config: AgeConfig): number {
 export function rollInitialAge(seed: number, config: AgeConfig): number {
   const [lo, hi] = config.startAgeRange;
   const span = hi - lo + 1;
-  const rolled = span > 0 ? lo + (hashFnv1a32(`${seed | 0}:age`) % span) : lo;
+  const rolled = span > 0 ? lo + (fnv1a32(`${seed | 0}:age`) % span) : lo;
   return clampAge(rolled, config);
 }
 
@@ -75,6 +67,6 @@ export function rollNaturalMortality(
   }
 
   const key = `${state.seed}:mortality:${state.phase}:${state.tick}:${state.turn}:${state.focusTicks ?? 0}:${state.age}`;
-  const roll = hashFnv1a32(key) / 4294967296;
+  const roll = fnv1a32(key) / 4294967296;
   return roll < chance ? mortality.endingId : undefined;
 }

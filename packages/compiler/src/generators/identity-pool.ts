@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { fnv1a32 } from "@zerostory/engine";
 import {
   IDENTITY_COUNTRY_CODES,
   type IdentityCountryCode,
@@ -294,15 +295,6 @@ const COUNTRY_CATALOG: Record<IdentityCountryCode, CountryCatalogEntry> = {
   },
 };
 
-function hashSlugToSeed(input: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
 function truncateChars(value: string, maxChars: number): string {
   const cleaned = value.replace(/\s+/g, " ").trim();
   const chars = Array.from(cleaned);
@@ -389,7 +381,7 @@ export async function generateIdentityPool(
   const selectedCodes: ReadonlyArray<IdentityCountryCode> =
     config.countries && config.countries.length > 0 ? config.countries : IDENTITY_COUNTRY_CODES;
 
-  const baseSeed = hashSlugToSeed(world.slug);
+  const baseSeed = fnv1a32(world.slug);
   const countries: IdentityPoolCountry[] = [];
 
   for (let cIdx = 0; cIdx < selectedCodes.length; cIdx++) {

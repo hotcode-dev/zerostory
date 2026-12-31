@@ -15,7 +15,7 @@ import type {
   ResolvedCharacterLayer,
 } from "@zerostory/schema";
 import { type PredicateEvalContext, evaluatePredicate } from "./predicate-eval.ts";
-import { SeededRNG } from "./rng.ts";
+import { SeededRNG, fnv1a32 } from "./rng.ts";
 
 export interface ResolveCharacterOptions {
   endingCategory?: EndingCategory;
@@ -38,11 +38,7 @@ export function deriveCharacterSeed(gameSeed: number): number {
 }
 
 export function deriveNpcCharacterSeed(gameSeed: number, npcId: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < npcId.length; i++) {
-    hash ^= npcId.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
+  const hash = fnv1a32(npcId);
   return (gameSeed ^ 0x4e504352 ^ hash) >>> 0;
 }
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { fnv1a32 } from "@zerostory/engine";
 import type { AudioSfxPreset, WorldSourceConfig } from "@zerostory/schema";
 import { confinePath, writeFileAtomic } from "../fs-security.ts";
 import { probeAudioBuffer } from "../media/image-probe.ts";
@@ -58,15 +59,6 @@ export interface GeneratedAudioFile {
 
 export function isAmbientPreset(preset: AudioSfxPreset): boolean {
   return AMBIENT_PRESETS.has(preset);
-}
-
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
 }
 
 function mulberry32(seed: number): () => number {
@@ -276,7 +268,7 @@ export function synthesizeWavBuffer(opts: SynthesizeWavOptions): Uint8Array {
   const durationSec = opts.durationSec ?? DEFAULT_DURATION_SEC[opts.preset];
   const clampedDur = Math.max(0.04, Math.min(15, durationSec));
   const numSamples = Math.max(1, Math.round(sampleRate * clampedDur));
-  const rng = mulberry32(hashSeed(`${opts.seed}:${opts.preset}:${sampleRate}:${clampedDur}`));
+  const rng = mulberry32(fnv1a32(`${opts.seed}:${opts.preset}:${sampleRate}:${clampedDur}`));
 
   const samples = isAmbientPreset(opts.preset)
     ? synthAmbient(opts.preset, rng, sampleRate, numSamples)

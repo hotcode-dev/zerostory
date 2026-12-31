@@ -3,6 +3,21 @@ export interface WeightedItem<T> {
   weight: number;
 }
 
+/**
+ * Canonical FNV-1a-32 string hash (offset basis 0x811c9dc5, prime 0x01000193
+ * over charCodeAt). Single implementation shared by all determinism-critical
+ * seed derivation (daily seeds, NPC character seeds, identity pools, SFX
+ * synthesis) — keep copies out of the tree to avoid seed drift.
+ */
+export function fnv1a32(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
 export class SeededRNG {
   private state: number;
 
