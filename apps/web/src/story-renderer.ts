@@ -1,6 +1,7 @@
 import {
   type AutopilotPersonality,
   type CohortPercentileSummary,
+  type NpcView,
   type SessionView,
   isDailyCompleted,
 } from "@zerostory/engine";
@@ -276,6 +277,38 @@ export function computeMediaStageKey(view: SessionView, ctx: StoryRenderContext)
   ].join("||");
 }
 
+// Single source of truth for the NPC stage button: shared by the pair and solo
+// portrait layouts in renderStoryMediaStage. extraClass adds layout-specific
+// classes (e.g. "stage-npc-solo"); parents are appended by the calling branch.
+function buildNpcWrapButton(
+  ctx: StoryRenderContext,
+  activeNpc: NpcView,
+  extraClass: string,
+): HTMLButtonElement {
+  const npcWrap = createEl(
+    "button",
+    `stage-npc-wrap${extraClass ? ` ${extraClass}` : ""} status-${activeNpc.status}`,
+  );
+  npcWrap.type = "button";
+  npcWrap.dataset.action = "open-npc-detail";
+  npcWrap.dataset.npcId = activeNpc.id;
+  npcWrap.setAttribute("aria-label", `${activeNpc.name} (${activeNpc.role})`);
+  npcWrap.addEventListener("click", () => ctx.onOpenNpcDetail(activeNpc.id));
+  const npcAvatar = createEl("div", "avatar-badge pair-npc");
+  const npcRig = buildCharacterRigEl(
+    ctx.rigDeps,
+    activeNpc.characterLayers,
+    activeNpc.characterCanvas,
+    false,
+  );
+  if (npcRig) npcAvatar.appendChild(npcRig);
+  npcWrap.appendChild(npcAvatar);
+  npcWrap.appendChild(
+    createEl("span", "stage-npc-pill", `${activeNpc.name} · ${activeNpc.affinity}`),
+  );
+  return npcWrap;
+}
+
 export function renderStoryMediaStage(view: SessionView, ctx: StoryRenderContext): HTMLElement {
   const bgAsset = view.ending?.bgAsset ?? view.currentStorylet?.bgAsset ?? view.idleBgAsset;
   const bgUrl = view.ending?.bgUrl ?? view.currentStorylet?.bgUrl ?? view.idleBgUrl;
@@ -340,45 +373,11 @@ export function renderStoryMediaStage(view: SessionView, ctx: StoryRenderContext
       pair.appendChild(mcBtn);
     }
 
-    const npcWrap = createEl("button", `stage-npc-wrap status-${activeNpc.status}`);
-    npcWrap.type = "button";
-    npcWrap.dataset.action = "open-npc-detail";
-    npcWrap.dataset.npcId = activeNpc.id;
-    npcWrap.setAttribute("aria-label", `${activeNpc.name} (${activeNpc.role})`);
-    npcWrap.addEventListener("click", () => ctx.onOpenNpcDetail(activeNpc.id));
-    const npcAvatar = createEl("div", "avatar-badge pair-npc");
-    const npcRig = buildCharacterRigEl(
-      ctx.rigDeps,
-      activeNpc.characterLayers,
-      activeNpc.characterCanvas,
-      false,
-    );
-    if (npcRig) npcAvatar.appendChild(npcRig);
-    npcWrap.appendChild(npcAvatar);
-    npcWrap.appendChild(
-      createEl("span", "stage-npc-pill", `${activeNpc.name} · ${activeNpc.affinity}`),
-    );
+    const npcWrap = buildNpcWrapButton(ctx, activeNpc, "");
     pair.appendChild(npcWrap);
     stage.appendChild(pair);
   } else if (hasNpcPortrait && activeNpc) {
-    const npcWrap = createEl("button", `stage-npc-wrap stage-npc-solo status-${activeNpc.status}`);
-    npcWrap.type = "button";
-    npcWrap.dataset.action = "open-npc-detail";
-    npcWrap.dataset.npcId = activeNpc.id;
-    npcWrap.setAttribute("aria-label", `${activeNpc.name} (${activeNpc.role})`);
-    npcWrap.addEventListener("click", () => ctx.onOpenNpcDetail(activeNpc.id));
-    const npcAvatar = createEl("div", "avatar-badge pair-npc");
-    const npcRig = buildCharacterRigEl(
-      ctx.rigDeps,
-      activeNpc.characterLayers,
-      activeNpc.characterCanvas,
-      false,
-    );
-    if (npcRig) npcAvatar.appendChild(npcRig);
-    npcWrap.appendChild(npcAvatar);
-    npcWrap.appendChild(
-      createEl("span", "stage-npc-pill", `${activeNpc.name} · ${activeNpc.affinity}`),
-    );
+    const npcWrap = buildNpcWrapButton(ctx, activeNpc, "stage-npc-solo");
     stage.appendChild(npcWrap);
   } else if (hasMcPortrait) {
     const badge = createEl("button", "avatar-badge avatar-badge-static");
