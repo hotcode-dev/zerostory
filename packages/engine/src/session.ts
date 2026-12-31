@@ -611,6 +611,54 @@ export class GameSession {
     return hasEligibleAction(storylet, state);
   }
 
+  // Shared opening tail for init() and reset(): in a focusLoop world, pop the
+  // opening beat checkpoint if eligible (else stay focus-idle); otherwise select
+  // the next storylet, falling back to the terminal ending when none is eligible.
+  private openStoryletForTurn(
+    state: GameState,
+    allLoaded: Storylet[],
+    globalChunk: GlobalChunk,
+  ): SessionView {
+    if (globalChunk.focusLoop) {
+      const rng = SeededRNG.fromState(state.rngState);
+      const beatMatch = selectBeatCheckpointOnly(state, allLoaded, rng, globalChunk.cast);
+      const beatState = withActiveStoryletFields(
+        { ...state, rngState: beatMatch.nextRngState },
+        beatMatch.storylet?.id,
+        beatMatch.activeNpcId,
+      );
+      this.state = beatState;
+      this.currentStorylet = beatMatch.storylet;
+      this.currentEnding = null;
+      this.persistState(beatState);
+      return this.getView();
+    }
+
+    const rng = SeededRNG.fromState(state.rngState);
+    const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast, {
+      itemStoryletBoost: globalChunk.itemStoryletBoost,
+    });
+    const nextState = withActiveStoryletFields(
+      { ...state, rngState: match.nextRngState },
+      match.storylet?.id,
+      match.activeNpcId,
+    );
+    this.state = nextState;
+
+    if (match.storylet) {
+      this.currentStorylet = match.storylet;
+      this.currentEnding = null;
+    } else {
+      const fallback = getFallbackEnding(globalChunk);
+      this.currentStorylet = null;
+      this.currentEnding = fallback;
+      this.recordTerminalRun(nextState, fallback, globalChunk);
+    }
+
+    this.persistState(nextState);
+    return this.getView();
+  }
+
   async init(savedState?: GameState | string | null): Promise<SessionView> {
     return this.withLock(async () => {
       const { manifest, globalChunk } = await this.loader.init(this.preferredLocale);
@@ -747,54 +795,17 @@ export class GameSession {
         }
       }
 
-      if (globalChunk.focusLoop) {
-        if (status === "restored") {
-          // Saved storylet was no longer restorable: fall back cleanly to focus-idle
-          state = withActiveStoryletFields(state, undefined, undefined);
-          this.state = state;
-          this.currentStorylet = null;
-          this.currentEnding = null;
-          this.persistState(state);
-          return this.getView();
-        }
-        // Fresh start in focusLoop world: pop opening beat checkpoint if eligible, else focus-idle
-        const rng = SeededRNG.fromState(state.rngState);
-        const beatMatch = selectBeatCheckpointOnly(state, allLoaded, rng, globalChunk.cast);
-        state = withActiveStoryletFields(
-          { ...state, rngState: beatMatch.nextRngState },
-          beatMatch.storylet?.id,
-          beatMatch.activeNpcId,
-        );
+      if (globalChunk.focusLoop && status === "restored") {
+        // Saved storylet was no longer restorable: fall back cleanly to focus-idle
+        state = withActiveStoryletFields(state, undefined, undefined);
         this.state = state;
-        this.currentStorylet = beatMatch.storylet;
+        this.currentStorylet = null;
         this.currentEnding = null;
         this.persistState(state);
         return this.getView();
       }
 
-      const rng = SeededRNG.fromState(state.rngState);
-      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast, {
-        itemStoryletBoost: globalChunk.itemStoryletBoost,
-      });
-      state = withActiveStoryletFields(
-        { ...state, rngState: match.nextRngState },
-        match.storylet?.id,
-        match.activeNpcId,
-      );
-      this.state = state;
-
-      if (match.storylet) {
-        this.currentStorylet = match.storylet;
-        this.currentEnding = null;
-      } else {
-        const fallback = getFallbackEnding(globalChunk);
-        this.currentStorylet = null;
-        this.currentEnding = fallback;
-        this.recordTerminalRun(state, fallback, globalChunk);
-      }
-
-      this.persistState(state);
-      return this.getView();
+      return this.openStoryletForTurn(state, allLoaded, globalChunk);
     });
   }
 
@@ -810,7 +821,7 @@ export class GameSession {
         : undefined;
       const fresh = createInitialState(globalChunk, manifest, runSeed, persona, identityPool);
       const hydratedIds = await this.loader.ensureChunksForState(fresh);
-      let state: GameState = { ...fresh, loadedChunkIds: hydratedIds };
+      const state: GameState = { ...fresh, loadedChunkIds: hydratedIds };
       this.lastOutcomeTextKey = null;
       this.lastDeflectionReason = null;
       this.lastOutcomeNpcId = null;
@@ -823,44 +834,7 @@ export class GameSession {
       this.seedBirthChronicle(state, globalChunk);
 
       const allLoaded = this.loader.getAllLoadedStorylets(state.loadedChunkIds);
-      const rng = SeededRNG.fromState(state.rngState);
-
-      if (globalChunk.focusLoop) {
-        const beatMatch = selectBeatCheckpointOnly(state, allLoaded, rng, globalChunk.cast);
-        state = withActiveStoryletFields(
-          { ...state, rngState: beatMatch.nextRngState },
-          beatMatch.storylet?.id,
-          beatMatch.activeNpcId,
-        );
-        this.state = state;
-        this.currentStorylet = beatMatch.storylet;
-        this.currentEnding = null;
-        this.persistState(state);
-        return this.getView();
-      }
-
-      const match = selectNextStorylet(state, allLoaded, rng, globalChunk.cast, {
-        itemStoryletBoost: globalChunk.itemStoryletBoost,
-      });
-      state = withActiveStoryletFields(
-        { ...state, rngState: match.nextRngState },
-        match.storylet?.id,
-        match.activeNpcId,
-      );
-      this.state = state;
-
-      if (match.storylet) {
-        this.currentStorylet = match.storylet;
-        this.currentEnding = null;
-      } else {
-        const fallback = getFallbackEnding(globalChunk);
-        this.currentStorylet = null;
-        this.currentEnding = fallback;
-        this.recordTerminalRun(state, fallback, globalChunk);
-      }
-
-      this.persistState(state);
-      return this.getView();
+      return this.openStoryletForTurn(state, allLoaded, globalChunk);
     });
   }
 
