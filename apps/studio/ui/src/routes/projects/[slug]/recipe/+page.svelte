@@ -8,6 +8,7 @@ import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import { formatZodError } from "$lib/zod-errors";
 import {
   type AnyCharacterAssetManifest,
   type AnyCharacterPackManifest,
@@ -131,13 +132,6 @@ const isDirty = $derived(savedSnapshot !== "" && currentSerialized !== savedSnap
 
 function cloneWorld(w: WorldSourceConfig): WorldSourceConfig {
   return structuredClone(w);
-}
-
-function formatZodError(issues: { path: PropertyKey[]; message: string }[]): string {
-  return issues
-    .slice(0, 5)
-    .map((i) => `${i.path.map(String).join(".") || "(root)"}: ${i.message}`)
-    .join("; ");
 }
 
 function syncDraftFromWorld(next: WorldSourceConfig): void {
