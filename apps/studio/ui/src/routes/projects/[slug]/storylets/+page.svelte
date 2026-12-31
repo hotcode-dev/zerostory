@@ -15,6 +15,7 @@ import ProseText from "$lib/components/ProseText.svelte";
 import StoryletEditorForm from "$lib/components/StoryletEditorForm.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
+import { formatZodError } from "$lib/zod-errors";
 import {
   type Effect,
   EntityIdSchema,
@@ -245,13 +246,6 @@ const localeDirty = $derived.by(() => {
 });
 
 const isDirty = $derived(editingSecondaryLocale ? localeDirty : sourceDirty);
-
-function formatZodError(issues: { path: PropertyKey[]; message: string }[]): string {
-  return issues
-    .slice(0, 5)
-    .map((i) => `${i.path.map(String).join(".") || "(root)"}: ${i.message}`)
-    .join("; ");
-}
 
 function switchDetailTab(next: DetailTab): void {
   if (next === detailTab) return;
