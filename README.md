@@ -117,7 +117,7 @@ bun run build:studio     # Build Studio SvelteKit UI (apps/studio/ui/build/)
 bun run typecheck        # Type-check all packages, apps/web, and apps/studio
 bun run lint             # Biome check
 bun test                 # Run unit & integration tests
-bun run precommit        # Run lint, typecheck, and test together
+bun run precommit        # Run lint, build packages + web/world bundles, typecheck, and test together
 bun run smoke:web        # Playwright smoke test against worlds/lighthouse-test/dist
 ```
 
