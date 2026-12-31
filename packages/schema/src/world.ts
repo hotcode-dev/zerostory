@@ -116,31 +116,43 @@ export const StatLabelRuleSchema = z.object({
 });
 export type StatLabelRule = z.infer<typeof StatLabelRuleSchema>;
 
+// Stat pair: differ in labelKey/label, descriptionKey/description, and
+// labelRules (SourceStatLabelRuleSchema vs StatLabelRuleSchema — not identical).
+export const statSharedFields = {
+  id: EntityIdSchema,
+  initial: z.number().finite(),
+  initialRange: z.tuple([z.number().int(), z.number().int()]).optional(),
+  min: z.number().finite(),
+  max: z.number().finite().optional(),
+  displayMode: StatDisplayModeSchema.optional(),
+  partitionByStat: EntityIdSchema.optional(),
+  partitionInitials: z.record(z.string(), z.number().finite()).optional(),
+};
+
+// Bounded stat pair: differ in labelKey/label, descriptionKey/description.
+// max is required here, so statSharedFields (optional max) cannot be reused.
+export const boundedStatSharedFields = {
+  id: EntityIdSchema,
+  initial: z.number().finite(),
+  min: z.number().finite(),
+  max: z.number().finite(),
+};
+
 export const StatDefinitionSchema = z
   .object({
-    id: EntityIdSchema,
+    ...statSharedFields,
     labelKey: z.string().min(1),
     descriptionKey: z.string().min(1).optional(),
-    initial: z.number().finite(),
-    initialRange: z.tuple([z.number().int(), z.number().int()]).optional(),
-    min: z.number().finite(),
-    max: z.number().finite().optional(),
-    displayMode: StatDisplayModeSchema.optional(),
     labelRules: z.array(StatLabelRuleSchema).optional(),
-    partitionByStat: EntityIdSchema.optional(),
-    partitionInitials: z.record(z.string(), z.number().finite()).optional(),
   })
   .superRefine(refineStatBounds);
 export type StatDefinition = z.infer<typeof StatDefinitionSchema>;
 
 export const BoundedStatDefinitionSchema = z
   .object({
-    id: EntityIdSchema,
+    ...boundedStatSharedFields,
     labelKey: z.string().min(1),
     descriptionKey: z.string().min(1).optional(),
-    initial: z.number().finite(),
-    min: z.number().finite(),
-    max: z.number().finite(),
   })
   .superRefine(refineStatBounds);
 export type BoundedStatDefinition = z.infer<typeof BoundedStatDefinitionSchema>;

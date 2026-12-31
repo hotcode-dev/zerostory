@@ -14,6 +14,8 @@ import {
   EndingCategorySchema,
   StatDisplayModeSchema,
   StoryletWeightModifierSchema,
+  boundedStatSharedFields,
+  statSharedFields,
 } from "./world.ts";
 
 export const SOURCE_SCHEMA_VERSION = 3;
@@ -28,29 +30,19 @@ export type SourceStatLabelRule = z.infer<typeof SourceStatLabelRuleSchema>;
 
 export const SourceStatSchema = z
   .object({
-    id: EntityIdSchema,
+    ...statSharedFields,
     label: z.string().min(1),
     description: z.string().min(1).optional(),
-    initial: z.number().finite(),
-    initialRange: z.tuple([z.number().int(), z.number().int()]).optional(),
-    min: z.number().finite(),
-    max: z.number().finite().optional(),
-    displayMode: StatDisplayModeSchema.optional(),
     labelRules: z.array(SourceStatLabelRuleSchema).optional(),
-    partitionByStat: EntityIdSchema.optional(),
-    partitionInitials: z.record(z.string(), z.number().finite()).optional(),
   })
   .superRefine(refineStatBounds);
 export type SourceStat = z.infer<typeof SourceStatSchema>;
 
 export const BoundedSourceStatSchema = z
   .object({
-    id: EntityIdSchema,
+    ...boundedStatSharedFields,
     label: z.string().min(1),
     description: z.string().min(1).optional(),
-    initial: z.number().finite(),
-    min: z.number().finite(),
-    max: z.number().finite(),
   })
   .superRefine(refineStatBounds);
 export type BoundedSourceStat = z.infer<typeof BoundedSourceStatSchema>;
