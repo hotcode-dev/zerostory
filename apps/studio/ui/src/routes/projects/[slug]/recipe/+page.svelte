@@ -7,6 +7,7 @@ import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
 import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
 import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
+import RemoveButton from "$lib/components/RemoveButton.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import { formatZodError } from "$lib/zod-errors";
@@ -1126,15 +1127,11 @@ $effect(() => {
               {#if chunk.loadTrigger}
                 <span class="badge">custom trigger</span>
               {/if}
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm"
-                aria-label="Remove chunk {chunk.id}"
+              <RemoveButton
+                ariaLabel="Remove chunk {chunk.id}"
                 disabled={draft.chunks.length <= 1}
                 onclick={() => removeChunk(i)}
-              >
-                <Icon name="trash" size={14} />
-              </button>
+              />
             </div>
           {/each}
           <span class="field-hint">Edit <code>prefetchNext</code> arrays and custom <code>loadTrigger</code> predicates in Raw JSON.</span>
@@ -1188,15 +1185,11 @@ $effect(() => {
                   }
                 }}
               />
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm"
-                aria-label="Remove stat {stat.id}"
+              <RemoveButton
+                ariaLabel="Remove stat {stat.id}"
                 disabled={draft.stats.length <= 1}
                 onclick={() => removeStat(i)}
-              >
-                <Icon name="trash" size={14} />
-              </button>
+              />
             </div>
           {/each}
         </div>
@@ -1226,14 +1219,7 @@ $effect(() => {
                 <input class="input tabular" type="number" aria-label="Axis {i + 1} min" bind:value={axis.min} />
                 <input class="input tabular" type="number" aria-label="Axis {i + 1} initial" bind:value={axis.initial} />
                 <input class="input tabular" type="number" aria-label="Axis {i + 1} max" bind:value={axis.max} />
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  aria-label="Remove axis {axis.id}"
-                  onclick={() => removeAxis(i)}
-                >
-                  <Icon name="trash" size={14} />
-                </button>
+                <RemoveButton ariaLabel="Remove axis {axis.id}" onclick={() => removeAxis(i)} />
               </div>
             {/each}
           {/if}
@@ -1345,14 +1331,7 @@ $effect(() => {
                 <input class="input mono" type="text" aria-label="Archetype {i + 1} ID" bind:value={arch.id} />
                 <input class="input" type="text" aria-label="Archetype {i + 1} title" bind:value={arch.title} />
                 <input class="input input-num tabular" type="number" aria-label="Archetype {i + 1} priority" bind:value={arch.priority} />
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  aria-label="Remove archetype {arch.id}"
-                  onclick={() => removeArchetype(i)}
-                >
-                  <Icon name="trash" size={14} />
-                </button>
+                <RemoveButton ariaLabel="Remove archetype {arch.id}" onclick={() => removeArchetype(i)} />
               </div>
             {/each}
           {/if}
@@ -1383,14 +1362,7 @@ $effect(() => {
               <div class="pair-row">
                 <input class="input mono" type="text" aria-label="Milestone {i + 1} ID" bind:value={m.id} />
                 <input class="input" type="text" aria-label="Milestone {i + 1} label" bind:value={m.label} />
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  aria-label="Remove milestone {m.id}"
-                  onclick={() => removeMilestone(i)}
-                >
-                  <Icon name="trash" size={14} />
-                </button>
+                <RemoveButton ariaLabel="Remove milestone {m.id}" onclick={() => removeMilestone(i)} />
               </div>
             {/each}
           {/if}
@@ -1440,14 +1412,7 @@ $effect(() => {
                       <option value={k}>{k}</option>
                     {/each}
                   </select>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    aria-label="Remove item {item.id}"
-                    onclick={() => removeItem(i)}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
+                  <RemoveButton ariaLabel="Remove item {item.id}" onclick={() => removeItem(i)} />
                 </div>
 
                 <label class="field">
@@ -2083,14 +2048,7 @@ $effect(() => {
                     aria-label="Age stage {i + 1} minPhase"
                     bind:value={st.minPhase}
                   />
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    aria-label="Remove age stage {i + 1}"
-                    onclick={() => removeAgeStage(i)}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
+                  <RemoveButton ariaLabel="Remove age stage {i + 1}" onclick={() => removeAgeStage(i)} />
                 </div>
               {/each}
             {/if}
@@ -2152,15 +2110,12 @@ $effect(() => {
                 }}
               />
             </label>
-            <button
-              type="button"
-              class="btn btn-ghost btn-sm"
+            <RemoveButton
               style="align-self: flex-end;"
-              aria-label="Remove profile {profileId}"
+              ariaLabel="Remove profile {profileId}"
+              withText
               onclick={() => removeCharacterProfile(profileId)}
-            >
-              <Icon name="trash" size={14} /> Remove
-            </button>
+            />
           </div>
 
           {#if !packMeta || !packMeta.hasPack}
@@ -2300,14 +2255,10 @@ $effect(() => {
                     aria-label="Profile {profileId} stage {stIdx + 1} minPhase"
                     bind:value={st.minPhase}
                   />
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    aria-label="Remove profile {profileId} stage {stIdx + 1}"
+                  <RemoveButton
+                    ariaLabel="Remove profile {profileId} stage {stIdx + 1}"
                     onclick={() => removeProfileAgeStage(profileId, stIdx)}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
+                  />
                 </div>
               {/each}
             {/if}
@@ -2477,14 +2428,7 @@ $effect(() => {
               <div class="ending-card">
                 <div class="ending-top">
                   <span class="badge mono">{poolId}</span>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    aria-label="Remove pool {poolId}"
-                    onclick={() => removeNamePool(poolId)}
-                  >
-                    <Icon name="trash" size={13} />
-                  </button>
+                  <RemoveButton ariaLabel="Remove pool {poolId}" iconSize={13} onclick={() => removeNamePool(poolId)} />
                 </div>
                 <div class="grid-2">
                   {#each draft.locales as loc}
@@ -2544,14 +2488,7 @@ $effect(() => {
                         <option value={cat}>{cat}</option>
                       {/each}
                     </select>
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-sm"
-                      aria-label="Remove template {tpl.id}"
-                      onclick={() => removeNpcTemplate(i)}
-                    >
-                      <Icon name="trash" size={14} />
-                    </button>
+                    <RemoveButton ariaLabel="Remove template {tpl.id}" onclick={() => removeNpcTemplate(i)} />
                   </div>
                   <div class="grid-4">
                     <label class="field">
@@ -2655,14 +2592,7 @@ $effect(() => {
                   <div class="ending-top">
                     <input class="input input-compact mono" type="text" aria-label="Cast action {i + 1} ID" bind:value={act.id} />
                     <input class="input" style="flex: 1; min-width: 120px;" type="text" aria-label="Cast action {i + 1} label" bind:value={act.label} />
-                    <button
-                      type="button"
-                      class="btn btn-ghost btn-sm"
-                      aria-label="Remove cast action {act.id}"
-                      onclick={() => removeCastAction(i)}
-                    >
-                      <Icon name="trash" size={14} />
-                    </button>
+                    <RemoveButton ariaLabel="Remove cast action {act.id}" onclick={() => removeCastAction(i)} />
                   </div>
                   <label class="field">
                     <span class="field-label">Outcome Text</span>
