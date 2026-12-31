@@ -12,12 +12,14 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { unzipSync } from "fflate";
-import { shouldIgnoreWatcherPath } from "../server/events.ts";
+import { StudioEventHub, shouldIgnoreWatcherPath } from "../server/events.ts";
 import { startStudioServer } from "../server/index.ts";
 import {
   SESSION_COOKIE_NAME,
+  type StudioContext,
   discoverWorlds,
   getWorldOpKey,
+  handleStudioRequest,
   isLocalHostHeader,
   isLocalOriginHeader,
 } from "../server/routes.ts";
@@ -687,6 +689,109 @@ describe("@zerostory/studio v2 server", () => {
       }
     } finally {
       srv.stop();
+    }
+  });
+
+  test("activeWorldOps guard is atomic: opKey added before any await, concurrent ops get 409, and no Set leaks on success or early-validation paths", async () => {
+    const root = makeTemp("zs-studio-guard-");
+    const worldDir = join(root, "lighthouse-copy");
+    cpSync(LIGHTHOUSE_DIR, worldDir, { recursive: true });
+
+    // Give the fixture a dicebear generator so generate-characters can succeed offline.
+    const worldConfig = JSON.parse(readFileSync(join(worldDir, "world.json"), "utf8")) as {
+      character: Record<string, unknown>;
+    };
+    worldConfig.character.generator = {
+      kind: "dicebear",
+      styleId: "notionists",
+      seed: "guard-race",
+      variants: 1,
+    };
+    writeFileSync(join(worldDir, "world.json"), JSON.stringify(worldConfig, null, 2));
+
+    const launchSecret = "***";
+    const ctx: StudioContext = {
+      rootDir: root,
+      uiBuildDir: join(root, "unused-ui-build"),
+      launchSecret,
+      studioPort: 4173,
+      previewPort: 0,
+      studioHost: "127.0.0.1",
+      previewHost: "localhost",
+      hub: new StudioEventHub(),
+      activeWorldOps: new Set<string>(),
+    };
+    const opKey = getWorldOpKey(worldDir);
+    const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(launchSecret)}`;
+    const post = (action: string, body: unknown): Request =>
+      new Request(`http://127.0.0.1:4173/api/projects/lighthouse-test/${action}`, {
+        method: "POST",
+        headers: {
+          Host: "127.0.0.1:4173",
+          Cookie: cookie,
+          Origin: "http://127.0.0.1:4173",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+
+    try {
+      // simulate: the handler body runs synchronously up to its first await
+      // (req.json()), so the guard entry MUST already exist at this point —
+      // this pins check-and-add atomicity (a check-then-await-then-add race
+      // would leave the Set empty here and let a concurrent op through).
+      const firstSim = handleStudioRequest(post("simulate", { runs: 10, seed: 1 }), ctx);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(true);
+
+      const secondSim = await handleStudioRequest(post("simulate", { runs: 10, seed: 2 }), ctx);
+      expect(secondSim.status).toBe(409);
+
+      const firstSimRes = await firstSim;
+      expect(firstSimRes.status).toBe(200);
+      // Success path: opKey released, no leak.
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      // simulate early-validation errors also release the guard.
+      const badRuns = await handleStudioRequest(post("simulate", { runs: 50_000 }), ctx);
+      expect(badRuns.status).toBe(400);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      const badStrategy = await handleStudioRequest(
+        post("simulate", { runs: 10, strategy: "not_a_bot" }),
+        ctx,
+      );
+      expect(badStrategy.status).toBe(400);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      // generate-characters: same atomicity + 409 serialization.
+      const firstGen = handleStudioRequest(post("generate-characters", { rebuild: false }), ctx);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(true);
+
+      const secondGen = await handleStudioRequest(
+        post("generate-characters", { rebuild: false }),
+        ctx,
+      );
+      expect(secondGen.status).toBe(409);
+
+      const firstGenRes = await firstGen;
+      expect(firstGenRes.status).toBe(200);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+
+      // generate-characters early-validation error (invalid world.json)
+      // releases the guard too.
+      const broken = JSON.parse(readFileSync(join(worldDir, "world.json"), "utf8")) as {
+        maxPhase: number;
+      };
+      broken.maxPhase = -1;
+      writeFileSync(join(worldDir, "world.json"), JSON.stringify(broken, null, 2));
+      const badWorld = await handleStudioRequest(
+        post("generate-characters", { rebuild: false }),
+        ctx,
+      );
+      expect(badWorld.status).toBe(400);
+      expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+    } finally {
+      ctx.hub.closeAll();
     }
   });
 });
