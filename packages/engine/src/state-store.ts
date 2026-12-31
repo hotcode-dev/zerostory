@@ -878,24 +878,12 @@ function isNumberRecord(value: unknown): value is Record<string, number> {
   return true;
 }
 
-function isPositiveIntRecord(value: unknown): value is Record<string, number> {
+function isIntRecord(value: unknown, min: number): value is Record<string, number> {
   if (!isRecord(value)) return false;
   for (const key of Object.keys(value)) {
     if (UNSAFE_KEYS.has(key) || key.length === 0) return false;
     const v = value[key];
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isNonNegativeIntRecord(value: unknown): value is Record<string, number> {
-  if (!isRecord(value)) return false;
-  for (const key of Object.keys(value)) {
-    if (UNSAFE_KEYS.has(key) || key.length === 0) return false;
-    const v = value[key];
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min) {
       return false;
     }
   }
@@ -938,7 +926,7 @@ function isValidNpcRecord(value: unknown): value is NpcRecord {
     return false;
   }
   if (!isPositiveInt(value.joinedPhase)) return false;
-  if (value.actionCooldowns !== undefined && !isPositiveIntRecord(value.actionCooldowns)) {
+  if (value.actionCooldowns !== undefined && !isIntRecord(value.actionCooldowns, 1)) {
     return false;
   }
   return true;
@@ -988,7 +976,7 @@ export function isValidGameState(value: unknown): value is GameState {
   if (value.phaseActionCounts !== undefined && !isValidPhaseActionCounts(value.phaseActionCounts)) {
     return false;
   }
-  if (value.runActionCounts !== undefined && !isNonNegativeIntRecord(value.runActionCounts)) {
+  if (value.runActionCounts !== undefined && !isIntRecord(value.runActionCounts, 0)) {
     return false;
   }
   if (value.focusTicks !== undefined && !isNonNegativeInt(value.focusTicks)) {
@@ -1035,7 +1023,7 @@ export function isValidGameState(value: unknown): value is GameState {
     isPositiveInt(value.turn) &&
     isNumberRecord(value.stats) &&
     isNumberRecord(value.axes) &&
-    isPositiveIntRecord(value.inventory) &&
+    isIntRecord(value.inventory, 1) &&
     isStringArray(value.flags) &&
     isNumberRecord(value.visitedStorylets) &&
     isStringArray(value.milestones) &&
