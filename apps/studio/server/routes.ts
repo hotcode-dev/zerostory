@@ -1356,61 +1356,61 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "World operation already in progress." }, 409);
       }
-      let runs = 5000;
-      let seed = 1;
-      let strategyInput: string | undefined;
-      let strategiesInput: string[] | undefined;
+      ctx.activeWorldOps.add(opKey);
       try {
-        const payload = (await req.json().catch(() => ({}))) as {
-          runs?: number;
-          seed?: number;
-          strategy?: string;
-          strategies?: string[];
-        };
-        if (payload.runs !== undefined) runs = Number(payload.runs);
-        if (payload.seed !== undefined) seed = Number(payload.seed);
-        if (typeof payload.strategy === "string") strategyInput = payload.strategy;
-        if (Array.isArray(payload.strategies)) strategiesInput = payload.strategies;
-      } catch {
-        // Use defaults
-      }
-      if (!Number.isInteger(runs) || runs < 1 || runs > MAX_SIMULATE_RUNS) {
-        return jsonResponse(
-          { error: `runs must be an integer between 1 and ${MAX_SIMULATE_RUNS}.` },
-          400,
-        );
-      }
-      let strategies: BotStrategy[] | undefined;
-      if (strategiesInput && strategiesInput.length > 0) {
-        const parsed: BotStrategy[] = [];
-        for (const item of strategiesInput) {
-          const check = BotStrategySchema.safeParse(item);
+        let runs = 5000;
+        let seed = 1;
+        let strategyInput: string | undefined;
+        let strategiesInput: string[] | undefined;
+        try {
+          const payload = (await req.json().catch(() => ({}))) as {
+            runs?: number;
+            seed?: number;
+            strategy?: string;
+            strategies?: string[];
+          };
+          if (payload.runs !== undefined) runs = Number(payload.runs);
+          if (payload.seed !== undefined) seed = Number(payload.seed);
+          if (typeof payload.strategy === "string") strategyInput = payload.strategy;
+          if (Array.isArray(payload.strategies)) strategiesInput = payload.strategies;
+        } catch {
+          // Use defaults
+        }
+        if (!Number.isInteger(runs) || runs < 1 || runs > MAX_SIMULATE_RUNS) {
+          return jsonResponse(
+            { error: `runs must be an integer between 1 and ${MAX_SIMULATE_RUNS}.` },
+            400,
+          );
+        }
+        let strategies: BotStrategy[] | undefined;
+        if (strategiesInput && strategiesInput.length > 0) {
+          const parsed: BotStrategy[] = [];
+          for (const item of strategiesInput) {
+            const check = BotStrategySchema.safeParse(item);
+            if (!check.success) {
+              return jsonResponse(
+                {
+                  error: `Invalid strategy "${String(item)}". Expected one of: ${BotStrategySchema.options.join(", ")}.`,
+                },
+                400,
+              );
+            }
+            parsed.push(check.data);
+          }
+          strategies = parsed;
+        } else if (strategyInput && strategyInput !== "all") {
+          const check = BotStrategySchema.safeParse(strategyInput);
           if (!check.success) {
             return jsonResponse(
               {
-                error: `Invalid strategy "${String(item)}". Expected one of: ${BotStrategySchema.options.join(", ")}.`,
+                error: `Invalid strategy "${strategyInput}". Expected "all" or one of: ${BotStrategySchema.options.join(", ")}.`,
               },
               400,
             );
           }
-          parsed.push(check.data);
+          strategies = [check.data];
         }
-        strategies = parsed;
-      } else if (strategyInput && strategyInput !== "all") {
-        const check = BotStrategySchema.safeParse(strategyInput);
-        if (!check.success) {
-          return jsonResponse(
-            {
-              error: `Invalid strategy "${strategyInput}". Expected "all" or one of: ${BotStrategySchema.options.join(", ")}.`,
-            },
-            400,
-          );
-        }
-        strategies = [check.data];
-      }
 
-      ctx.activeWorldOps.add(opKey);
-      try {
         const { loaded, staticRes, diagnostics } = runValidationSafe(world.dir);
         if (!loaded || !staticRes || diagnostics.some((d) => d.severity === "error")) {
           const env = buildEnvelope("simulate", world.dir, diagnostics, {
@@ -1482,15 +1482,15 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (ctx.activeWorldOps.has(opKey)) {
         return jsonResponse({ error: "World operation already in progress." }, 409);
       }
-      const payload = (await req.json().catch(() => ({}))) as {
-        profileId?: string;
-        rebuild?: boolean;
-      };
-      const rawProfile = payload.profileId?.trim();
-      const targetProfile = rawProfile && rawProfile !== "mc" ? rawProfile : undefined;
-
       ctx.activeWorldOps.add(opKey);
       try {
+        const payload = (await req.json().catch(() => ({}))) as {
+          profileId?: string;
+          rebuild?: boolean;
+        };
+        const rawProfile = payload.profileId?.trim();
+        const targetProfile = rawProfile && rawProfile !== "mc" ? rawProfile : undefined;
+
         const safePath = confinePath(world.dir, "world.json", "world.json");
         const parsedWorld = WorldSourceConfigSchema.safeParse(
           JSON.parse(readFileSync(safePath, "utf8")),
