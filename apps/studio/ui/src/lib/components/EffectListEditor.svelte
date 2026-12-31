@@ -1,5 +1,6 @@
 <script lang="ts">
 import Icon from "$lib/components/Icon.svelte";
+import NumberField from "$lib/components/NumberField.svelte";
 import TargetPicker from "$lib/components/TargetPicker.svelte";
 import { npcTemplateOptions } from "$lib/target-picker";
 import type { Effect, NpcStatus } from "@zerostory/schema";
@@ -96,17 +97,6 @@ function changeOp(index: number, op: Effect["op"]): void {
   updateAt(index, defaultEffectForOp(op));
 }
 
-function parseFinite(raw: string, fallback: number): number {
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function parseIntClamped(raw: string, min: number, fallback: number): number {
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, n);
-}
-
 const flagsListId = $derived(`${datalistIdPrefix}-flags`);
 const npcOptions = $derived(npcTemplateOptions(npcTemplates));
 </script>
@@ -143,17 +133,11 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 ariaLabel="Stat"
                 onPick={(v) => updateAt(idx, { ...eff, stat: v })}
               />
-              <input
-                type="number"
-                step="any"
-                class="input eff-num mono tabular"
-                aria-label="Stat delta"
+              <NumberField
                 value={eff.delta}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    delta: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
-                  })}
+                ariaLabel="Stat delta"
+                step="any"
+                onInput={(n) => updateAt(idx, { ...eff, delta: n })}
               />
             {:else if eff.op === "stat_delta_random"}
               <TargetPicker
@@ -162,29 +146,17 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 ariaLabel="Stat"
                 onPick={(v) => updateAt(idx, { ...eff, stat: v })}
               />
-              <input
-                type="number"
-                step="any"
-                class="input eff-num mono tabular"
-                aria-label="Min delta"
+              <NumberField
                 value={eff.min}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    min: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
-                  })}
-              />
-              <input
-                type="number"
+                ariaLabel="Min delta"
                 step="any"
-                class="input eff-num mono tabular"
-                aria-label="Max delta"
+                onInput={(n) => updateAt(idx, { ...eff, min: n })}
+              />
+              <NumberField
                 value={eff.max}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    max: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
-                  })}
+                ariaLabel="Max delta"
+                step="any"
+                onInput={(n) => updateAt(idx, { ...eff, max: n })}
               />
             {:else if eff.op === "stat_set"}
               <TargetPicker
@@ -193,17 +165,11 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 ariaLabel="Stat"
                 onPick={(v) => updateAt(idx, { ...eff, stat: v })}
               />
-              <input
-                type="number"
-                step="any"
-                class="input eff-num mono tabular"
-                aria-label="Stat value"
+              <NumberField
                 value={eff.value}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    value: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
-                  })}
+                ariaLabel="Stat value"
+                step="any"
+                onInput={(n) => updateAt(idx, { ...eff, value: n })}
               />
             {:else if eff.op === "axis_delta"}
               <TargetPicker
@@ -212,17 +178,11 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 ariaLabel="Axis"
                 onPick={(v) => updateAt(idx, { ...eff, axis: v })}
               />
-              <input
-                type="number"
-                step="any"
-                class="input eff-num mono tabular"
-                aria-label="Axis delta"
+              <NumberField
                 value={eff.delta}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    delta: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
-                  })}
+                ariaLabel="Axis delta"
+                step="any"
+                onInput={(n) => updateAt(idx, { ...eff, delta: n })}
               />
             {:else if eff.op === "set_flag" || eff.op === "clear_flag"}
               <input
@@ -242,18 +202,15 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 ariaLabel="Item"
                 onPick={(v) => updateAt(idx, { ...eff, item: v })}
               />
-              <input
-                type="number"
+              <NumberField
+                value={eff.qty ?? 1}
+                ariaLabel="Quantity"
                 min="1"
                 step="1"
-                class="input eff-num mono tabular"
-                aria-label="Quantity"
-                value={eff.qty ?? 1}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    qty: parseIntClamped((e.currentTarget as HTMLInputElement).value, 1, 1),
-                  })}
+                mode="int"
+                clampMin={1}
+                fallback={1}
+                onInput={(n) => updateAt(idx, { ...eff, qty: n })}
               />
             {:else if eff.op === "add_milestone"}
               <TargetPicker
@@ -263,35 +220,24 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 onPick={(v) => updateAt(idx, { ...eff, milestoneId: v })}
               />
             {:else if eff.op === "advance_phase"}
-              <input
-                type="number"
+              <NumberField
+                value={eff.delta}
+                ariaLabel="Phase delta"
                 min="1"
                 step="1"
-                class="input eff-num mono tabular"
-                aria-label="Phase delta"
-                value={eff.delta}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    delta: parseIntClamped((e.currentTarget as HTMLInputElement).value, 1, 1),
-                  })}
+                mode="int"
+                clampMin={1}
+                fallback={1}
+                onInput={(n) => updateAt(idx, { ...eff, delta: n })}
               />
             {:else if eff.op === "age_delta"}
-              <input
-                type="number"
-                step="1"
-                class="input eff-num mono tabular"
-                aria-label="Age delta"
+              <NumberField
                 value={eff.delta}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    delta: parseIntClamped(
-                      (e.currentTarget as HTMLInputElement).value,
-                      -1000,
-                      0,
-                    ),
-                  })}
+                ariaLabel="Age delta"
+                step="1"
+                mode="int"
+                clampMin={-1000}
+                onInput={(n) => updateAt(idx, { ...eff, delta: n })}
               />
             {:else if eff.op === "npc_delta"}
               <input
@@ -303,17 +249,11 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 oninput={(e) =>
                   updateAt(idx, { ...eff, target: (e.currentTarget as HTMLInputElement).value })}
               />
-              <input
-                type="number"
-                step="any"
-                class="input eff-num mono tabular"
-                aria-label="Affinity delta"
+              <NumberField
                 value={eff.affinityDelta}
-                oninput={(e) =>
-                  updateAt(idx, {
-                    ...eff,
-                    affinityDelta: parseFinite((e.currentTarget as HTMLInputElement).value, 0),
-                  })}
+                ariaLabel="Affinity delta"
+                step="any"
+                onInput={(n) => updateAt(idx, { ...eff, affinityDelta: n })}
               />
             {:else if eff.op === "npc_spawn"}
               <TargetPicker
@@ -323,23 +263,18 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 unknownSuffix=""
                 onPick={(v) => updateAt(idx, { ...eff, templateId: v })}
               />
-              <input
-                type="number"
+              <NumberField
+                value={eff.initialAffinity ?? ""}
+                ariaLabel="Initial affinity (optional)"
                 min="0"
                 max="100"
                 placeholder="affinity"
-                class="input eff-num mono tabular"
-                aria-label="Initial affinity (optional)"
-                value={eff.initialAffinity ?? ""}
-                oninput={(e) => {
-                  const raw = (e.currentTarget as HTMLInputElement).value.trim();
-                  if (!raw) {
-                    const { initialAffinity: _drop, ...rest } = eff;
-                    updateAt(idx, rest);
-                  } else {
-                    updateAt(idx, { ...eff, initialAffinity: parseFinite(raw, 50) });
-                  }
+                fallback={50}
+                onClear={() => {
+                  const { initialAffinity: _drop, ...rest } = eff;
+                  updateAt(idx, rest);
                 }}
+                onInput={(n) => updateAt(idx, { ...eff, initialAffinity: n })}
               />
             {:else if eff.op === "npc_status"}
               <input
@@ -424,12 +359,6 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
     flex: 1 1 140px;
     min-width: 0;
     padding: 5px 9px;
-    font-size: 12.5px;
-  }
-  .eff-num {
-    width: 92px;
-    flex-shrink: 0;
-    padding: 5px 8px;
     font-size: 12.5px;
   }
   .eff-status {
