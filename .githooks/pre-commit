@@ -1,11 +1,8 @@
 #!/usr/bin/env sh
 set -eu
-
-echo "[pre-commit] Running lint..."
-bun run lint
-
-echo "[pre-commit] Running typecheck..."
-bun run typecheck
-
-echo "[pre-commit] Running tests..."
-bun test
+# Single source of truth: delegate to the Zero Factory precommit gate
+# (.zerofactory/precommit.sh). The old inline lint/typecheck/test steps failed
+# on fresh clones because `typecheck` requires workspace packages to be built
+# first; the gate handles bootstrap, build ordering, and tests.
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+exec "$ROOT/.zerofactory/precommit.sh" "$@"
