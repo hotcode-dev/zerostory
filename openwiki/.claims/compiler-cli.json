@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:2d5a3bf3195fc6b84832f5b9dc5e0d596904648d71834711bfbfb4eabca8305e",
+  "claims": [
+    {
+      "id": "claim_0f55fdbd41244ba7992f8d31e7042d32",
+      "statement": "confinePath is the confinement kernel for compiler filesystem access: it canonicalizes the root with realpathSync, rejects absolute paths and \"..\" traversal, walks existing path segments to reject interior symlinks, and re-validates the realpath of existing targets against the canonical root.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/fs-security.ts#L62-L95",
+          "version": "repo-lines-v1:sha256:ace3b8aade7d3c768f01757091a07e64704d0d6521aeddc6c3278cf5b6c37562:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjljYmNjYmY5ZDA5OTg5NmJjNTQxYjMwNWVmNGJmNzZmN2ViMWEwYTIzMjMyYWU4ZTAyOGFkMTgwYjBmYzkxMDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZiNTgwZTk2NGY4M2E0NzNmNDNkNDQzODQ2Mjk0OWQ2OGI1NjAwZmRhNzg3ZjE2Mzc0NWQwMGRlODljYmYzNmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRmY2NmYTNhOWRlZjAwZjM0ODYzYWZkYzIxYjlmNGFhZDRiMDFhZDZmYjgwYmY2ZDU1OGZjNWRiZjExNjVjMzQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a4f236740eac41739511e44c4a9437fd",
+      "statement": "assertSafeCleanTarget refuses to clean the filesystem root, the user home directory, worldDir itself, or any ancestor of worldDir; always protects the source directories storylets, locales, assets, .zerostory-i18n, and .git even under --force; and refuses to clean a non-empty directory without manifest.json unless --force is passed.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/fs-security.ts#L141-L217",
+          "version": "repo-lines-v1:sha256:8a208e280ddb6807fba8bb3eb0fac29ee5a32e877ded3c5f6bb3182202cda346:eyJzZWxlY3RlZExpbmVDb3VudCI6NzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMzMjU3ZjgyYTdjOWE1OWQ1MmUwYTNiYWY4MjFmMmQ0NTMyMmU3MTcxZTQ1MmFlMTAyYzA1MmI0MDVhN2IxNjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFlMjc5OTM2MDYwZWM0YmI2ZjhhNzk5ODE2MjQ3MDM0NDRjMDE1YWNmZGZkNDhhYmVlOGMxNmMzM2NjZTllZmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZmZDg3YTZkMDRlMjg1MDAyNDA0N2Q1MWNiYWQ3M2YzYWZjZDViZWM0OWJkMGM4OTNmZTMyYmQ1YzU2N2YwMDIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f5df36f99e5d4ee2a0938d15c6776c97",
+      "statement": "zerostory build collects validation diagnostics before exporting and refuses to write the World Pack when any error-severity diagnostic exists, emitting the envelope with okOverride false; --strict tightens diagnostic collection.",
+      "evidence": [
+        {
+          "resource": "repo://packages/cli/src/commands/build.ts#L13-L55",
+          "version": "repo-lines-v1:sha256:819877bfd2fe1f66b408a0b2d8ac30e2a69375a8ccea1885cc99b64f57e6fecb:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ2NWZkMzQ2MmFkZDFkYmFiNzYxOTE2NzA3NTgyMjhjN2Q3ZjQ5NWQyMDkyZjgxMDFlNWM5YzBlOGQxMWY1YjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc5ZThlMzYzNGFhNWU2MTQwODZhY2VhYjBkYzQwNzFhYTAwOWY5ZTMzNTMxODU3NWZiMTE2ODljYjBmMzgzNWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_602cf3509ca547ed83919e22552fd513",
+      "statement": "zerostory i18n diff tracks secondary locales against the default locale via per-locale SHA-256 lockfiles at .zerostory-i18n/<lang>.lock.json: keys absent in a target are I18N_MISSING_KEY errors, keys whose default-locale hash differs from the lock baseline are stale, target-only keys are orphaned, and --update-lock requires --locale or --all-locales.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/i18n-diff.ts#L46-L140",
+          "version": "repo-lines-v1:sha256:d8d54b208bd0c21845a6f51f41342fce65f74756a5a81c4e5f58daac8320812d:eyJzZWxlY3RlZExpbmVDb3VudCI6OTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkNmMyMTU4ZTA0Zjg5MjdkMTUxZjg4YjAxZjEzZGM5MWExNTcyMDI3NjIzODg2MjU0M2QxZWVlNjZkMGVlMTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYxYTVhNjkxNWE1ZDY5MzIzZjc3N2MzOTUwYTZkNGY1MTM5NmVlZTA4NmQzY2JkNzA5ZGNhNDJmMzQyMmQyYTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImViZDcwZWYyMmFjZDEzZjczMWQ0MmJhMzRiNzEzOGI4MjNmMzRhYjNiZjY2YTBiYjM1ZjU2Y2E3NGQ5OTE2ZjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY1MjRmZGEzMzE1ODlkYjEwMmJmZTU0NmI2MzcyM2IxZmVlODk5MjQ4NDgzMTg1MDcwNDQ4MzA4YmIxYWJjMWUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6fbbb693169f4bf2898bc30d44140d4a",
+      "statement": "The SVG sanitizer rebuilds SVG documents through fast-xml-parser against a strict allowlist of tags and attributes, capped at 32 KB, 300 elements, and depth 32, permitting only local url(#fragment) references.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/media/svg-sanitizer.ts#L3-L68",
+          "version": "repo-lines-v1:sha256:d54d5177045705ced386b2fa1c56efaadd9edfb6f4c6c20efdb2bc067aa57143:eyJzZWxlY3RlZExpbmVDb3VudCI6NjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBmNjYxZmRkZDA1YTI1M2JhNGY0MmQ2NmM0Yjg4ZThkNzQ0YWJmN2VmMmZmNDkwZWY2ODU4NWI0YWI4NGY4MzciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZhM2Y4MmYyMjY3NmI5ZmVjYjgyNWJlYjdhYzdkMGQ2ZDY4OWY5YWYwODY3ZmIzZjBlMGU5YmRkM2NmYzI1NTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjoyLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg4Y2ZlYTNjNDkwNjRhNzNlYWFmZDZkNjg3ZDUyMTFjNzBlYzc0ZWVhNGI3YmNmZWRhNmQ1N2QzNmVjYWE5ZGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAzOThmNjk2M2Q5MjgwZmYwMjQ1ZTA5NDk2OGM2MzY1MGM0NzFhYjcwYjcyNzI2N2VmZDE1NjRhYjA1OTMyMGEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e3ccb328b52742a4bd2fef00a35f4e3a",
+      "statement": "Generators that need optional dependencies (@dicebear/core, @dicebear/styles, @faker-js/faker) throw OptionalDependencyError with code MISSING_OPTIONAL_DEPENDENCY and an install hint when the dependency is absent.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/generators/dicebear-characters.ts#L13-L21",
+          "version": "repo-lines-v1:sha256:9c7a504528b8b17b936d92171b1bfea6ec3b0051e38209616bef74bf334dcef4:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZjQxNWYzYmUwNDc5ZDJkMTdlZDY5ZTg1ZGJjODUyODQwZTMxZmQ5NWUzNWI3ZWUxMGQ4YTFmNjAwNzY4ZmJlMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTA2OWY5Yzg0MGYwYmNiZjk1OTJiNjBiZTQxNjJmYTM1YzllNWI2OGU2YTA5NjM3YWFkYWU0NzJmMGY0MTNiNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTkyZTRiZTljMWYwZjlkNzQzZWYwYmJhNDIzMzA3NzFhOTFlMjI2MmU2MjA2OThkZWQwZTVjZDUxMTc0YjliMiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_a4515080c7f145bdb7852e69d31a58f3",
+      "statement": "Every CLI command returns through emitEnvelope with a uniform --json CliJsonEnvelope (ok, command, cliVersion, schema versions, worldDir, optional worldHash, summary, truncated diagnostics, optional data) and uniform exit codes: 0 pass, 1 gate failure on any error-severity diagnostic, 2 usage/runtime error with LegacyWorldError/OptionalDependencyError codes preserved.",
+      "evidence": [
+        {
+          "resource": "repo://packages/cli/src/envelope.ts#L119-L198",
+          "version": "repo-lines-v1:sha256:efe0a1642c79459d25554f510e8ed56feb8081cf1a26594bbcbc9f4df0354170:eyJzZWxlY3RlZExpbmVDb3VudCI6ODAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3YjA3MDVkODY5MDIzYzAxYWZkYWMyM2UxZGYzODkzOTRhYjBjZDgxNjFkNzE0MzBlNzU2NTM5YzUwNTA1OGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkyMDQwZTA5NWE5NGUyYWRhNzRlNDIxZjM3MTg3NTFhOTFhODEwYmZkNjZmNDhmNGU5MzljN2I3NDgwZWI2NzAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyMmNjZTBkMTJkNzA1YzRlMjg2NmY5ZjRhYjZkYjk1NTQzNzI2YjE2MTBjMzQxNmNmMjk0MTQ2MzRlMzAyYjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a0c09c0721b6415dbafc10b18ee7917d",
+      "statement": "zerostory skills install copies the bundled portable SKILL.md into harness-specific paths (.agents/, .claude/, .codex/, .pi/ in-repo and ~/.gemini/antigravity/ for Antigravity), skipping an existing differing file with a SKILL_CONFLICT_SKIPPED warning unless --force is passed.",
+      "evidence": [
+        {
+          "resource": "repo://packages/cli/src/commands/skills.ts#L14-L85",
+          "version": "repo-lines-v1:sha256:0b0502031a9e9a7ce1d38552d15e8877cede57970aab5e5f8f19e565d92cfbf6:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgzMzUwNjNhYTY2NTcyM2JjZTNiZjE4ZDBlZDkxNmRlZTA1OTk0YTkzMDBlZGRhMjQ2NTU2MTQxYjlmNDAxZTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUwNmJmNWNmMmY2NTgxN2Q0NmRmYzdjNzI3ZWMxZmIzMWM4YWMwZmY1ZmVhNWMwN2U2NGVhYmM1NDk2ZmViMDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhmYjA3NDI4NGFmYmYyMGEwNThkYmZiMjZhMmU3YzEzM2ZlMWQwY2QxZjE2NjA3MGE4YThkMTAzOWQxNDU5NzQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b22e702d8a214ffd8664c5de9d59e453",
+      "statement": "zerostory preview auto-builds a missing dist/ pack before serving and emits a non-fatal notice when the dist manifest's stored worldHash differs from the current source worldHash.",
+      "evidence": [
+        {
+          "resource": "repo://packages/cli/src/commands/preview.ts#L14-L45",
+          "version": "repo-lines-v1:sha256:d0bd7afc02d76923c07b78118184d23720f77261c47bf5797ee54a4d72fbd570:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUyNGU5ZjYwZDczNWVjN2RmZjNhNGYyNTgyZmM5YjJlNGIwY2I4NjQwNjM5NDc0NmNhNWE0MTg1NjMzMGE2MmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMyYmFiNWJiZjIyNWNkNTM1NzQwNzljOWQ1MzJhYTIxN2E4Y2JjOTk0M2RmNzBmZTkyYzc3ZTQ5NmRhYWYxOTkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQyODUzNGMzM2VkZGMyM2YwOGZhYmY0M2ViMjhlODZjZDIzNTZkNjIzMTM3ZDU5ODI2NTIwN2VmNmQ4ZWMxMDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmZTQxNzM2NzBhNjBhZmMxMmZmMjhmOGM2YWQ0NTJlNDAyN2EyNGI1ZjQxMjQyNTJkNjM0MWUzOGI5OWJkYjMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e6cf3c48d9994946909a5fb83b543469",
+      "statement": "The sfx generator is a deterministic zero-dependency 16-bit mono PCM WAV synthesizer intended only for mock/placeholder/test audio, while the ElevenLabs audio generator is a network generator requiring an API key (xi-api-key header, ELEVENLABS_API_KEY), a minimum 1,000-credit subscription check, and a 2 MB per-track cap.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/generators/elevenlabs-audio.ts#L17-L21",
+          "version": "repo-lines-v1:sha256:39956bc772cd484f873f515ccfe77db768a53f96ccc41bbc3239ef076d551c0b:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNGQ5ZDc1MzA0MmVhMmI5ZmY4MzY2NTI1NDY0N2MwOWMxM2NiZmUyMTg2M2U0MGE0ZjJlZWQyY2I5ZDM0OGVlYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODk1YjBmNGM4ZTkzY2FhMTQ5N2JiMmY4MWRjYzVjZTczYzA4YjE2ZGVkY2JjZDkyYTRkOTllMWQwYzY5OGVhNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmNkYzJhMzdhNGY3MjEwMTg1ZGJiZGJiYjQwYmQyMDY2ZWNiODM5ZGQ2N2ZlOGExNTg1ZjUyMDQzOWRkNTFjMCJ9"
+        },
+        {
+          "resource": "repo://packages/compiler/src/generators/sfx-synth.ts#L9-L31",
+          "version": "repo-lines-v1:sha256:ffeb00cc2e3c99c3e6ac21f1506ae4d3f4155a5fed1baad1af50e5600e85a4f5:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE1OGNiYzIxZWE2YzczYTYxOGEwNzM2MDhhOWIwMWFhYTY0N2QxNzllYWRmNjIxMDE5MDUyMWIxZDYwMWEzNzciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhMWQxYTYzMzkwMjI5Yzc5ODM0N2U4M2EwNDA1NDQxYzk0MDAwMzUyODRhZDE2OGMxYmY2Y2RmMWQ3MGEzNzAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc0MmFlNTZkNDBmYmM5NDEzNTUxYzkwODhiMGRiZDAwMjU1NGY3NWFlYTQyMDUzNDdiYzRjMjU3NmYxYjk1OTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE1MjBlYzRkYzM5MzM5YWM5OTdlODgxMWM2OWVkMmQ2MTZlYzE5MmIzMjk2NmFlNTJjNTE1YjI1OGQ0MjQ2YzAifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-31T05:41:57.537Z"
+  }
+}

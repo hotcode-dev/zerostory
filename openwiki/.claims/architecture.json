@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:d95907ef2b623edc4632dde5d59756246a74138783c1e28ec1a8761d0a00ab28",
+  "claims": [
+    {
+      "id": "claim_951ea7ba31c64e998c305190fe5109a6",
+      "statement": "The root package.json declares a Bun workspace over packages/* and apps/*, and the build:packages script compiles the six publishable units in dependency order: schema, engine, harness, compiler, studio server, then cli.",
+      "evidence": [
+        {
+          "resource": "repo://package.json#L7-L9",
+          "version": "repo-lines-v1:sha256:efbdc0104fed529208e0231159a705c2d8709760e019ddeba2c1fff09bb8e97a:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNmU0ZmNjNjNiMWE3ODhmNmEyZDg2OWE2ZjAxMDQ1NzZhN2Q4NDRhZGIxODFiNWNkZDIyZDRlOTJjZWQ2M2JjOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZGY2MmRkYTU5ZmJiZTdhNjJmMzA4MDJkN2M0ZWE5ODc0MWNhY2VlOWIxNDcxNDNmZjQ0YjA4YTQ4Yjg1MDI5ZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYWYxNDg2M2ZhZDVkMmZiMTgyODFmOTQwMWZmMjgyOWM1Mzk3YWVjZjAyZGJjNzY4MWU2NzQ4NDJiMTUzYmVjNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGI2OGU4ZDkwNWZmMWFlNTdiNTA1MzIyZjE5ZDI5M2JmYzM0ZWI4NjFlMTZjZjMwODcyNTMwNTY2MzNkZjQ5NCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_93e91d0b9852422b95748827f2ddaad3",
+      "statement": "@zerostory/schema depends only on zod, and @zerostory/engine has zero runtime dependencies, declaring @zerostory/schema as an optional peer dependency.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/package.json#L17-L27",
+          "version": "repo-lines-v1:sha256:d194c96de159574a337a3346f6a4a3e9cda64cfaa982ebc2b9056fcf52009c82:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2NDFmNzZiNTc0OGJmMWYwOGUwMjQ2N2U5ZTJkOGZhYTk2MWNkZGE5NzdjYzE4Y2QzZjFlODc4NGZkMWQ3MWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg5ZGZjNDVkMDAxNzU4OGNmMzU3NjAyMGViNTQ3NjI4MjFmNTdmNWYzNjhiZjcwNTI5MzkxNWYxNmU2MGE4YmYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        },
+        {
+          "resource": "repo://packages/schema/package.json#L17-L19",
+          "version": "repo-lines-v1:sha256:1a2ec988bf2466a69ce01ee43d033d9e1f729b8215cde9ebc24bae206911972c:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYmEzYjQ2OWQ5ZTA5NzU3MjI0NjY2NzM0YzllZjdiMjU0ZDg4NTM0ZjVkNWJiNzA5ODk2MDgwNWM1NTNkYzMwNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjdlNTc4OGQ1ZDlkNzNkMjRhODFkYmMwYTVhNzRiZmE4MmM5YzNiM2FmOTllNTJhZjc5NmU5MGI0NjhhOGEzZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODlkZmM0NWQwMDE3NTg4Y2YzNTc2MDIwZWI1NDc2MjgyMWY1N2Y1ZjM2OGJmNzA1MjkzOTE1ZjE2ZTYwYThiZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjEsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_e72257b38fcb4ab2a1310d22a1465a11",
+      "statement": "The compiler source loader rejects a world directory containing only a v1 recipe.json (without world.json) by throwing LegacyWorldError, with no backwards compatibility to v1.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/source-loader.ts#L25-L33",
+          "version": "repo-lines-v1:sha256:1ab8ce9bbf70ea728ec3014740d05754a90d944280e89f3b5fbe97a5e2e14bc0:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWU3MDc0M2NkOGFmYzBlNDdlNmFiZjU4MTJkNWVlZjc4ZjI5ZmIyNDllMTQwZjFmMzZkNTgxZmNlMjA2MjhhMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNGJkMTZkMmQwNGI2NTY3OWU4OWQ3OTM1OGQ1YzU1NDYzNDNiMTk2ZmE3YzU1MzBkZmJiZTE2M2MxNDgxMDVjYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZmNiMzlhOWMxZWM3MzIzMjI1ZDk4ZDg4NWY2OWU2OGZiODJiZDZiZTBmZDRjZTQ3ZjIwYWVkMDg5ZjIxM2NkZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_8f45a85d7008421f8c57ee8d4d9a380d",
+      "statement": "computeWorldHash produces a deterministic 12-hex-character SHA-256 worldHash by hashing sorted path:fileDigest pairs of the world's files.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/source-loader.ts#L53-L63",
+          "version": "repo-lines-v1:sha256:4bf983e1b79158becfaad216cab425d457bee999f0a0a4ed345d9083b7563425:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBiNTNkZDJjNGQ4OTIxZDdmOTE2Mzc0ZGU1ODYwNTE2NDRkMDk0NGM5Y2JlY2IyYTA1YjZkYjg1ODhkMWY3MTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzMGQ4MmYzZTE2NDFhM2UzZjMwMmMwNzM5NzM0ZDA0NWNmMjU2Y2IwM2I4ZWY4ODRiYmJiZTNkMjJjZjNkNzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImEzNjc5MjJhYzYzMGI1Y2U4MDdiNzlkOWM4NTJkNGJkZGNkZjg2NTNmNmE5NTdiYmVlNjI4YmU0NDc4ZjYxM2EifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_cf3b6504b9fa4bcdb7391b51bedcb2cb",
+      "statement": "exportWorld writes a headless World Pack consisting of manifest.json, chunks/global.json, per-chunk JSON files, per-locale JSON files, bundled asset files, and an optional assets/identity-pool.json, defaulting the output directory to <worldDir>/dist.",
+      "evidence": [
+        {
+          "resource": "repo://packages/compiler/src/exporter.ts#L17-L64",
+          "version": "repo-lines-v1:sha256:116e3f454e7c23bc48bb0574de21a0d9b75b1efb1c89cbfb6d196a79bf053198:eyJzZWxlY3RlZExpbmVDb3VudCI6NDgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc5ZjRmMjAwZWM0MDNlM2ZjZWQ4YzYwZDJhY2JhOTRiNGRiYzUzNjAxMGZmNTM1NGNmZDYyZjc5MDU5ODMxZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ3YjU1ZWFkYzZjY2Y2YTU2ZjUwZGNhYjM4ZjNjYmEzNjViZTVkNjM4ZDUxZGQyNGM4MGZlNDI5MTQ2ODRkOTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a1e3dcb74d0043b0b520fb89a6ce9662",
+      "statement": "The Zero Factory verification gate .zerofactory/precommit.sh runs three phases — format (Biome check --write), build (build:packages, typecheck, build:web, and zerostory build for both reference worlds), and test (bun test) — and the tracked .githooks/pre-commit hook delegates to it as the single source of truth.",
+      "evidence": [
+        {
+          "resource": "repo://.githooks/pre-commit#L7-L8",
+          "version": "repo-lines-v1:sha256:92806b9672f1cecc3e4c7abc3fa8e9ba832ed1eadf5a6c45e043c98bb6d1f2e2:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzNmYWEwNjE4NDJhMDE1MWY3OGFhYTdhYWQ0NDM1ZWZiNmJmZWRhMmFhODBlMmJiZDI2MDgzMTcwNjAxNWQyZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjQ3NTc4MGZmYjBhZmU5ZGJhNDliMzE5ZDgzZWU2YzVmMzY0M2RkZGE4NmRmMjQ1NTBhNjkwOTk3NTNkNWExMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWZhM2YzMWMxZjZhOGEwMjJjNTZjZGY3NGZmN2QwZjQ1ZjBiNzgwMThmNDY2NDNmM2RjMzkxZDM1MGM4NTU2MSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        },
+        {
+          "resource": "repo://.zerofactory/precommit.sh#L27-L51",
+          "version": "repo-lines-v1:sha256:752cf5bf788cb62b86058cac166aa79d886a49566c85ba53adceb5524d4bd94d:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ5OWY4ZjZlMTU5NmViMzk1NTEyMzllMDMwNTQ4Mzg5YWI5NDZjZjA3MDdhYTczZWM4ZGMzODZlZDMwMjRiNDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI4MmQwOTJhN2ExOTBlNTk5YTE4NzQ0YjkxMTQ4OThlNTIwMTI5ZjJmNzI2ZjNhYTc3YTc5OWY4YjcxYWZkYjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhmM2QyMmY1MTcxZjE5YTg4MTQ0NDZjOTNlZGEyNzdkMzliMTg3NzZlOWJjYWUzNWFhZTRjZWMzZjQ3YTMwMTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAwNTcxZGM0YWEyYzcyMTY1NDUwZmYyM2U0NjU4OWM4YzI3OTc0ZGU2OWExOTExYTk3NDM2YjliNDEzNDAyMTAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_791ace62d49d4e3ba4e8b33295f5a07b",
+      "statement": "bunfig.toml enforces bun test coverage thresholds of 0.85 for lines and functions, ignoring test directories, packages/cli/src/cli.ts, packages/forge, apps/web, and apps/studio.",
+      "evidence": [
+        {
+          "resource": "repo://bunfig.toml#L1-L9",
+          "version": "repo-lines-v1:sha256:fc4f40a8aa6dab11abf2dd1908454a06d97a3d22f3f28c7069bc2e73da9b0350:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjc1NTY5MzQ1ZTg2NDIwMTQ5YmI3YTVlOGY0Zjk3MzJlZmRmMTUzNjRiZDFmZTQ2MGIxZDhhZGFjOWIyOGFkNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjk0MTZlMDlmNzhiYTMxNmMwMzI1NjgyMTNiODU1ZWU3NTZlNDE1NjVkOTE4ZjA5NTE5YzgxZmQ2MjBmNDA2MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_7b754229ddf64ff084923ab0fb43263d",
+      "statement": "Releases use Changesets (base branch main, @zerostory/web ignored) for versioning, and scripts/publish.ts publishes the six public packages in topological order via bun publish, which rewrites workspace:* specifiers and runs prepack hooks such as CLI asset staging.",
+      "evidence": [
+        {
+          "resource": "repo://.changeset/config.json#L1-L11",
+          "version": "repo-lines-v1:sha256:98175ce98d01a15371781ccb35b0435845fde2159f65c6ba3e8b1c7ac09efeb9:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2ZmIwOGZkYTFhY2I5NTdiNjExNmJkMzc4MTFhMWZlNDFhMDE2MTFjMDYzMWVkYmY3ODZkNjg4OWEyN2E1NWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://scripts/publish.ts#L5-L16",
+          "version": "repo-lines-v1:sha256:64f034929b114d09d3589861d80a8d069139925d731c2f1f9c21120030c8850a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE4NWQ2OGEzNWZhMDA0ZDlhMDNkMDhhNjhjNGQ2ZmEwNzg5ZDg0MjZiYTI4MjRmNGYzYjA1NjRmNGE2ZTA4NmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIwMmQyYzBkNmRjNWU3NGQ5MmZhMTRiOTFkYmVhMjY0MDkwYmViMzVmZGI5MTg4ZDliMzQxMTgxZGNlOWY0Y2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBlMjgwMTNiMTA3NDJjOTAxY2E2ODg3YjczZGE5NzEwNzg3MjViYjc0ZTE5Y2RjYzg2MTA2NjliODYwZDY3OWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIyNjc4N2Y5YjU5YWQzYjY5NGEyZDE3YzAzY2VkMDYzYmQxZGVmMzRiOTgwNjI5Yzc0MjdmN2IxMzYyYTdmMzAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d106c61753624dbab70fbb0cc564eb93",
+      "statement": "The apps/web preview shell boots a ChunkLoader with a fetch-based fetcher rooted at the World Pack base URL, consuming the compiled dist/ pack over HTTP rather than importing source JSON.",
+      "evidence": [
+        {
+          "resource": "repo://apps/web/src/main.ts#L60-L80",
+          "version": "repo-lines-v1:sha256:d7067eac9999fd0c8630e111aa163e8be37a9b1577773ca88f14cebd19a91844:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmYjYwZDZkNmZlY2FiMmFhMDJiNTc5NGI1Njk4OTZlMTA3M2M2OGNiY2VhNmM3MDQ2ZDIwNGVkY2IyY2MwMWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlkZTkzZDhlNThiMmMzMzAyYzUxNzg1YmUzZjA4MTEwZTNmNTUyYjdhMWNiOWFmZDQ4ZDk2ZDUyYWEwMzkyYTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUxYzg2ZDU3ZjNjNDY0NDJjN2FhNTMwZjE2MWFhOGIzY2ZmNGVhZGQzMTRmZTRlMTFjN2YzOTE4NWZiNWE3ZmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE5ZjQwODc1YzNmYTJiZTFmMTJlNjc2Y2ZiZGUzZmYxMjAxOWM5OGM4ZTFkYmQwOTBhODE5NDY0YTljZDBmMzgifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-31T05:41:57.537Z"
+  }
+}

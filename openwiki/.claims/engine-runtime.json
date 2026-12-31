@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:9da430d3846cee79635a977d884871b56ab1672e30da54a5cc62bdd85d1d9e9c",
+  "claims": [
+    {
+      "id": "claim_71ffbd6f87df420d9feded61716bf536",
+      "statement": "@zerostory/schema is the single source of truth: SCHEMA_REGISTRY maps the seven exportable schema keys (world, storylet, locale, identity, manifest, diagnostics, envelope), with SOURCE_SCHEMA_VERSION = 3 for author-facing source and SCHEMA_VERSION = 5 for the compiled runtime.",
+      "evidence": [
+        {
+          "resource": "repo://packages/schema/src/index.ts#L22-L30",
+          "version": "repo-lines-v1:sha256:54f8684734402d54e5a011bd341f58d827822cd8e20ff31efd492400de5d4d51:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjQ5NGNmYTc5NGFkMmZmMzU3YzQ1NDhkNjkwNzFlNDgxNmU4MWMzZTcyZWNmNGRlYmYwYjg3MTExMGYwZmI2NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTc0ZWU4YThkMWFhODQ1MzkxYmM2NzllYjcwY2U3ZjQ2YTNjZDZmYjJkMTZmY2NhNjdmYTE3OGY0ZjhjMWUwZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWU0NzlmZmM0YzY3MmE2MzlkMmI1ZWY5NjJkZjg0MzU4MDg5ZWI0MWJlMjEzOTkwOGRkMjkyOGI3Y2VjOTIwNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjEsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWVkMjcxYjlhNDU4OWNkYjgxNDRmNGY3YTJlZDAzODIzNDUxMjIzN2ExM2IwMjc5Y2ZiMzNiOTliZjUyYTFmNCJ9"
+        },
+        {
+          "resource": "repo://packages/schema/src/source.ts#L19-L19",
+          "version": "repo-lines-v1:sha256:dab8da8a44fc4975acd8ecacf1891e352151073b9e6be81d63a96f0973afba3d:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZGFiOGRhOGE0NGZjNDk3NWFjZDhlY2FjZjE4OTFlMzUyMTUxMDczYjllNmJlODFkNjNhOTZmMDk3M2FmYmEzZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZGFiOGRhOGE0NGZjNDk3NWFjZDhlY2FjZjE4OTFlMzUyMTUxMDczYjllNmJlODFkNjNhOTZmMDk3M2FmYmEzZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNmEwNzRjYTNhYzA5MmRlZjE1YTgzMWQxYTgxYmExNTI0ZmNkMmRlOTA5MTExOTBiZTI3NmMzMjZhYzY4NjRkNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWMyNTA5ODUyMWFiMTAxMjE0MzUxZDUzNGZhMGQ0ZDExYmNjOTA4NTZhZTM5M2U5Y2FkMDIxZTg0MzNlYmRiNiJ9"
+        },
+        {
+          "resource": "repo://packages/schema/src/world.ts#L17-L17",
+          "version": "repo-lines-v1:sha256:1ac6b532454a0abd7e8a56476b56f981c5b89dcd083631e9f7fcf9d1b0e9b9fc:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMWFjNmI1MzI0NTRhMGFiZDdlOGE1NjQ3NmI1NmY5ODFjNWI4OWRjZDA4MzYzMWU5ZjdmY2Y5ZDFiMGU5YjlmYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWFjNmI1MzI0NTRhMGFiZDdlOGE1NjQ3NmI1NmY5ODFjNWI4OWRjZDA4MzYzMWU5ZjdmY2Y5ZDFiMGU5YjlmYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDA4Njc3MWRmY2EzYmU3ZTdjYTkxMGFhMjgwNjgwMzVmMDQwMWE2N2U4MTQzNmU3NmNmZjNiZDc4NTdkNWQyYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzhkNzBlYzY5NWNmNDAyMThmMDEzYjY0YzFhZWZjNWIwY2Y0ZjM5MTA4MGNkZWIyMDUyMzQ0NzFiNTk0OTNjMiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_3581718227b94cd196ba12801e36823b",
+      "statement": "createGameSession builds a ChunkLoader over a fetcher, constructs a GameSession, and returns { session, view }; every mutating session method (init, reset, choose, tickFocus, dispatchOffStorylet, switchLocale) runs inside withLock, a promise-chain mutex that serializes concurrent turns.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/session.ts#L347-L406",
+          "version": "repo-lines-v1:sha256:4cb7322630abfcd4b9e098c107645842b254be028ac7e0a7387fe5ec8abd2f87:eyJzZWxlY3RlZExpbmVDb3VudCI6NjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNmM2FhYjU1MGQ0ZWFjNGNjNGRmOWE0YjIzOTI3NWIzYzdjMzM1Y2Q1ZTlhNDgwODAwNDQyODM2ZWI3YmEyZjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkyMDQwZTA5NWE5NGUyYWRhNzRlNDIxZjM3MTg3NTFhOTFhODEwYmZkNjZmNDhmNGU5MzljN2I3NDgwZWI2NzAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA0OGM2MGVkMDNjNmFjYzkxMGI5OTgzZTQ5OTI2YmRjOGQ3NTViNjJlNjUyYzVmNWQ1MTk3M2YyODA3NzBkYjAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6aa62097ca814deb927e61fd392d352c",
+      "statement": "Session init hydrates saved state from StateStorage under the save key zerostory:save:<slug> and classifies it as fresh, restored, reset_world_changed (saved schemaVersion or worldHash differs from the loaded global chunk), or invalid; a reset produces a fresh state with a freshly rolled persona.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/session.ts#L614-L693",
+          "version": "repo-lines-v1:sha256:fbaeec8fd90b11d04b720949c5bf5d56857f2781e6a73cf74570d7251218c9a0:eyJzZWxlY3RlZExpbmVDb3VudCI6ODAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQwNDk1MzY1Mjk4NWY3ZTNhZjA5NGM3Zjc0OGY0MjdjYTYwYWMwMWZjYTUwNDVlZTY3YTQ3OWU5YjQ3MmNmNTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNzcwZjRjODFmODY5N2YwNThlN2ZhZjZjYmNhYTdmNmI1N2RhMDE3NGQ1YTFmZDU2YjNhYWUyZTViMDVhMTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIzMWJhNTExYzdlMDExOWZlNTMxY2M5M2VmMGEzYWU3MTljNmFiODM4MDcyZjFmNDBmMmFkNTU1M2Y3OGM1NzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBhYjExMWI5OWI3YjcyNDExNmZmZGUxMjFkYzI1Yjg3ZWUxMmJhODRjOWFmNTA0YWQ2MjRiODEyMGM3Mzc2MGEifQ"
+        },
+        {
+          "resource": "repo://packages/engine/src/state-store.ts#L1061-L1108",
+          "version": "repo-lines-v1:sha256:d3455fcdcfc7d977fbe68258445541a0e3878d5026ae9554c9b368ecc0f75397:eyJzZWxlY3RlZExpbmVDb3VudCI6NDgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFlMTgyOTgwNTJkNzVjZTliOThiNzQ5NzFiOTM2ZmM0ODBlOTM1NjQwNTkzOWE1NDBjNWE0ZjA1Mjc5YWMyMTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA5NGZjMGMxNzNkMWVjM2ZjNTAxZDdkZmE5Mjg1NTAxYzUyN2NmYjQ3MTI1ODNkYTNjYzM2MTgwNTY2YjRiZTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_4bedb9ac597c410fbb51faa2bf0e1516",
+      "statement": "GameSession.choose routes player input through an ActionRouter (default DeterministicButtonRouter), applies effects with a diff log projected into a TurnDelta, records the choice in the life chronicle, evaluates endings by priority with a fallback when phase exceeds maxPhase or no storylet matches, hydrates chunks transactionally, and selects the next storylet.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/session.ts#L867-L970",
+          "version": "repo-lines-v1:sha256:18254effe05514065763e618d20cd2cfa4c29d941955cb254c2cddea513021a5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTA0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkYWU1MWFmZmMyZGYwYjNlZjNkNzIzYmJlMGNhYmQxZmU1ZDc4MGQyY2IzODVlMTA5OWIxMGY1MDdhNmUzMGRkIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiIyN2U1Nzg4ZDVkOWQ3M2QyNGE4MWRiYzBhNWE3NGJmYTgyYzljM2IzYWY5OWU1MmFmNzk2ZTkwYjQ2OGE4YTNkIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI1ZTEyYjYxMTg5NDNlMzBjMDA2ODMzZTc4MTYzMGE1M2IzMmY0MTdlZjVmOTc5NWMzZjEyZjMzMDgwMjRjNWQ5IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIzYTZkMDRlOGNmYTE2MTQ5YjlhYjYzODBkNTA5YWU1M2UxZmMyMzU1OTVkZmQ3MzAxM2EzMzgzN2U4MmJiZjZkIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_73184260361d41128e090c5025cd2cd5",
+      "statement": "Determinism is achieved by persisting the 32-bit SeededRNG state inside GameState.rngState and re-hydrating via SeededRNG.fromState for every selection; deriveDailySeed hashes 'zerostory:daily:v1:<slug>:<date>' into a positive 31-bit integer for daily-seed worlds.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/daily-seed.ts#L30-L39",
+          "version": "repo-lines-v1:sha256:484ba4a1a929eba14537c7579f3b084fa2ced5578e33593e1be8ca2eda05ae54:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc5ODZmZDk0MWYzMjQ4YjdhMjQwN2Q2ZTg3OWY2ODEzMTZmMmQ0YzdlNTQ4MTdkYWJkNWQ5MmU0NWM3ZDljMjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE0ZWFlODkxM2M0MzRmOTI2MmY3YmE2Zjc4MmMwYmYwYWRiYzEzNzc3ZGNiZGJhZjExMmIxMDg0NDMyNDA3MWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://packages/engine/src/rng.ts#L6-L62",
+          "version": "repo-lines-v1:sha256:90505c3f486bddb0da5feb8a1f1529d0afdee0b75d39e23bef05558c9f6b7c44:eyJzZWxlY3RlZExpbmVDb3VudCI6NTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk3NmRiM2YzNDc5YzVmMzk3YjEyYzVmNmYwZDRjZGZmZDBjNWNiYjRhMTA5ZjJmMTVmMjUyNjY0YTBjZDRlZTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyNjlmMTk1YWNkOGJiMmExZDVhNTk3N2NjZmY3YWY3MmVjYmQ2YjBmNTQ2MWE5NGFmNTFmMGZjN2U0ZjNkYzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ee1eb242bcd940edbb9b2d756f6efa46",
+      "statement": "selectNextStorylet collects predicate-eligible storylets with NPC availability, prefers isBeatCheckpoint storylets in the ready pool, and otherwise picks via rng.pickWeighted using computeEffectiveStoryletWeight (base weight plus itemStoryletBoost and NPC-context modifiers); an empty pool yields storylet null, which the session converts to the fallback ending.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/matcher.ts#L402-L447",
+          "version": "repo-lines-v1:sha256:d715505796a780fd1991af4eb0d39e12613aad0d6ae81565cee8b392e96a63f7:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZmOTZjY2NjZTQ2MzE3Njc0ZDJjYWQwMThiNzJkODA1YTlhZTI5ODEwMDBhOGIyZjkyZTNkMGM4Y2UzY2UzZTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhhY2E3YzI3MjU0NmU4ZGE3NDIyZWU4YWE3OTczYmJlYjI2MzQxNDE0YjlmNjBiNTFjYzU0YTQ5OWVmZDQxOWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_aaeb6d4ea44f4f4ab7081edcd434dc2e",
+      "statement": "When globalChunk.focusLoop exists, tickFocus runs a two-stage transaction: a pure advanceFocusTick (applying mode effects plus per-quantity item passiveEffects, advancing the clock and age, rejecting with no_focus_loop/game_over/storylet_active/unknown_focus/focus_condition_failed), a transactional chunk-hydration boundary, then pure resolveFocusInterrupt; reconcileActiveFocus keeps the current focus mode while its condition holds, else the first eligible mode, else defaultFocusId.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/focus-reducer.ts#L46-L139",
+          "version": "repo-lines-v1:sha256:b6428045cde661b8cdf33a6933200bccd55723d93d779f5c19ae6c06bd941172:eyJzZWxlY3RlZExpbmVDb3VudCI6OTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZmZTljMzNkYmQ1YTlmYWViZjVlMzJhOTkyMWM0ZThiZmRhYzdiYTQ5MTc0M2NjNzE2MmUxOTQwMDdjNDcyZmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRjMjZiZGU5YzYxMDFjYjdkMTUyMmI5MDNiZjY1MjgwNDlhNDMwNDZhZjYxODhmOWU1MGU5MDYzMjRlMDZkNTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk4MDMzZTU5MmJiNjlhMWExMzY3Zjk4Zjk5YzQ1ZGM1MDgxNjVlMTU0YzdhYzlmYzI5MDk0ZGE0MDU5MDNhYTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZiZWRiZTA2NmE4YmY5N2NhNGQzODE5OTQwZDdkMDRhZmE3ZGRmYjNmM2Q2NzIxOGU3ZDk0NWVkZGM4N2EwYzgifQ"
+        },
+        {
+          "resource": "repo://packages/engine/src/session.ts#L972-L1060",
+          "version": "repo-lines-v1:sha256:2a980c5671431d721c3d85c11bfdcdc0a8a9cf85193db778102cc8bacc86577f:eyJzZWxlY3RlZExpbmVDb3VudCI6ODksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYxNDY5YmU3MjFjZDMzOTg3Mzg1YjlkYWUyYTRhNWRkYTVhNzJiMzAxMzA3ZjFmMDE5MzUxYTI0NDYwZjBhOTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVlMTJiNjExODk0M2UzMGMwMDY4MzNlNzgxNjMwYTUzYjMyZjQxN2VmNWY5Nzk1YzNmMTJmMzMwODAyNGM1ZDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZkODVlMGVkNTgyYzE4MzM3YzM3NmNlODRjOGMyMGY5NDk1MzA2MWUwNTZlNzVlNDBjMThhMTMyNDY5MTgzODIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_3652e203b0c64ae690f3776fc8cdd56d",
+      "statement": "State persistence uses plain JSON.stringify serialization; isValidGameState rejects prototype-pollution keys (__proto__, constructor, prototype) via UNSAFE_KEYS; item stacks default to 99 except keepsake-kind items capped at 1.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/json-guards.ts#L1-L12",
+          "version": "repo-lines-v1:sha256:5f2640dae89102a54144579af3607c4748ab770d121574db862735d514970b5a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU0OGY4YmQ0NzRmYmI3ZjZhZDUyNzFkMzZiMTE3NTJjY2MyZTcyNzY4OWFjMWE3YmM0ZjJlYzEwOGZmMDI0OWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhOWEwNWQyMDM5NmZhYzE4YzAxZjRhZTNjMzg3YzdjY2I1YzFiMTQ0ZDVkOTYzYzljZjAwNjgzNDg0NjM1NmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNiOTFkNTY0MGY5YzAwZTUyYTNiZDZhZjcwNjE1NzYzMmJkNTc2YjA2YjVkNWJhOTliNDJiMzlkMDg5ZGQ2MTEifQ"
+        },
+        {
+          "resource": "repo://packages/engine/src/state-store.ts#L158-L167",
+          "version": "repo-lines-v1:sha256:22e5f392e557eb55edf48f81df3975d79ad6643c5123475a49addddc90ade563:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFlNjc4ZDU3NWUyOGI0NzMxNmQ5ZDRkODk1OGM3Nzk0NzcwY2VmYzA0ZGZlZWZiMGUzYjVkZDhiNzMxYjkxNjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcxODg3MGE4MDQwOWY4YzRjOTk0ODA3YWY4MjU5Y2MwNGJkMGM1Y2EyZTlmMWMzYjEzZGVmMTBiMTYyNzg2ZDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjViMmYxNWZmZWYwNmE4YjJhNGY5YTkxODcyNGI5YTM3MGM2MDFkOWMwZWY1NGNmNjc4ZjhlN2I4MzUzZjllZGIifQ"
+        },
+        {
+          "resource": "repo://packages/engine/src/state-store.ts#L876-L878",
+          "version": "repo-lines-v1:sha256:ab646688f5357cdc0d75755d88c2a0b5f7349d842169010281b1a313db95aa82:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDA0YjY0ZmUwMzQ4MzE4NDFiNzYzODNiNjlmM2RmNWIwYTFhMTk0ZTEzZGNmYWQyNjExNjliMDA5OWFmNDgxMyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWRiMGVjNDViM2U1YzA1NGJmNDgwYjE3NDYzNDk5OWFmNDA4MzhmZjM5YjNjMjMwYmZkZjg0ZmU3NDczMzAwZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMGFjMGFmYTYxZDgyNmVjYTNhNzI4Y2QzMjM3OGI5OGUxNmI3NDBiNGQxMzQzNDE5OTY5ZDk1NTNkODhmNjIyZCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_2f47a74307264c8fb88c9414ffe531b8",
+      "statement": "Cross-run and simulation subsystems: compendium-store keeps a versioned compendium capped at 256 unlocks and 20 memorial log entries with recordCompletedRun; autopilot offers four personalities (balanced, cautious, reckless, greedy) for action selection; cohort derives sibling seeds and computes parallel-life percentile comparisons.",
+      "evidence": [
+        {
+          "resource": "repo://packages/engine/src/autopilot.ts#L5-L73",
+          "version": "repo-lines-v1:sha256:9c7d0aa5212540bdc67f0440e9a74cea0cacaafe8e2cca1414dc22a24d52e965:eyJzZWxlY3RlZExpbmVDb3VudCI6NjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImExMzBhMjkyMDMzZDk2NzYxYjhlOWIzYTE3NTJmYWViZjkzZmYwNGUxMmZlNmQ1ODk0NWEyNWVjYmJjYWFmOGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY0NWU1MzZhZjIzYjdhNWZjMzdmZGExZDE1OTcxZDE0MWY1ODI4OGE5MmRjOWY1MzE1ZWY1ZDQyYTE0OTg0N2MiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFjN2Y5NTBmYmNhNWEyZmZmYjY5MWUwMWVhZmU5M2Y5ZTg0MWM4M2MxYWNkYTMxNTdhMDA3ZWZiY2EyNDBiODgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMwMjM5ZGVlYzIxZTMwZjk3MTkwN2ZmODhhNDU1Y2FiNmE3NWI2ZWZhYTg5YWFhNjE5Y2ZiODZmOTZlY2RjMDQifQ"
+        },
+        {
+          "resource": "repo://packages/engine/src/cohort.ts#L47-L160",
+          "version": "repo-lines-v1:sha256:0b68dca75cd404b2a064b867e1db8213d2b23e38f43acfac7b92cde6b7e70080:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJhNGJkODYwOTJhZDA0OGRhMzBjOWFlMmU3MTE3MTdlMDJkZTMyNGViM2I4YjM0MmQ2OTNlZDdmMTg4ODNmMmI3IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI4OTVlYTg5MmFmYjZmNGIwZTk5OGQ2MWUzMDY5MTExYWQwMDczOTQwNDYzM2NlMDc4ZjE4YTA5MjU2N2UwODUyIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIzMmM1OWFhZDg5NmQ0OGVmMzc3Njg5ODIzM2VkYmIyNTdiMTAyOWViYzBkNzE5OGU4ZDhjZmE1YTQxOTQxYjMzIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIzY2MyN2Q3YjE4Y2RhYzM0MmIxYzIxOTc3ZTM2YmYzNTc3Y2Q5YTEwMjdhZjIzYjI4NjJjY2YwNmIwMjdkZGIyIn0"
+        },
+        {
+          "resource": "repo://packages/engine/src/compendium-store.ts#L8-L51",
+          "version": "repo-lines-v1:sha256:fdeae6f5a3971e6312c638a99e79f0ae310820c8460f5a7731f0f36f0ac37623:eyJzZWxlY3RlZExpbmVDb3VudCI6NDQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVmOWE4YWQ0YjNjYTI3MmE2NGQyYjU3Yjc4NTdmZGQ5NTkwODg0M2MzYTU0M2YzZDE1YWE5YjlhM2ExMTgzZTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNiNjIxM2JjZjRiY2Y5MGQyNmFmNTQ0OWFhZTE0ZWJjNGQ4ZDVhN2VmOWUzY2MxYjlmZWU4NjkzM2ZlOWVjM2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI4ZDUwOWU2NjQ1N2FmZGI1MmZmMWQ2NWMzZDIzMGRmODRmMGEwMzQyZTkyM2YxOTNjMWIzYTIwZDZkZTI4NzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk4ZGQ5ZjlmZGIzZjMxOThiNmI0ODdmMTE0NjAwMTNjOWMyZjk2NTNmOTg2MGM1MmZmOTg0MzExY2FkNjNlMjUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-31T06:13:13.978Z"
+  }
+}

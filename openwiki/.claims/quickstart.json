@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:318c61768a49e64e9dfa05b84cd8b4b59e80b72b2845603181bd522038d391a2",
+  "claims": [
+    {
+      "id": "claim_6fccb6f6f2ce48f6b458b0c8c49ec69d",
+      "statement": "The setup order is bun install, then build:packages (compiling schema, engine, harness, compiler, studio server, and cli in dependency order), then build:web and build:studio; build:packages must precede typecheck because typecheck resolves @zerostory/* types from built output, and .zerofactory/precommit.sh lazily bootstraps node_modules via bun install when missing.",
+      "evidence": [
+        {
+          "resource": "repo://.zerofactory/precommit.sh#L14-L25",
+          "version": "repo-lines-v1:sha256:6d74b0b20bf9dcc50ff4c90e1fc1c0aa6ef46e69796cc0dfbb0deeeb35b15d94:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBiOTY2OTAwZDBjNTkwNTI0MjM2NDRlODZiZTA3Njg3NmIyZTY1ZTJjOWQ0OTg0OWQxMTFkMjM3NDYyMmI1ZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM3ZDNmZDM1M2RhYmNiMDVmMTE5ZDI3MDk2YWUyZjUyYjUxMTE0MTYwNzk2OTlkNjZlZTI4NWU4MDk3YmUxOTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU0NmM4ZDM4N2Y3YjUzNWNhOWFhOGNhOGUyMTEyYmNiYmRhZjJkYTVkMmRlM2M4ZjQ0OTAxOTRjNmM3YTA0NTcifQ"
+        },
+        {
+          "resource": "repo://package.json#L9-L16",
+          "version": "repo-lines-v1:sha256:bcf8557b693cba2cc3fe6b4787db5ca6f0014ad216423b76d789724271120be5:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZGY2MmRkYTU5ZmJiZTdhNjJmMzA4MDJkN2M0ZWE5ODc0MWNhY2VlOWIxNDcxNDNmZjQ0YjA4YTQ4Yjg1MDI5ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTNiNmJhM2ZhMjM5OTYxOTQzN2RkNzNiNDU0ODA1MTA3ZjA3Yzg4M2ZiMTQwYjcyNjc3MWU2YmRlMWY2Y2ZiNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjdjYTIwMGJlOTgxZWM4ZjBlYjJmYzE0YmRiYTgzODBiMGYwOTFhYTQ3ZWZlMTlkMWI1YTgyNThiOTJhYTA1NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmQ1NmI4ODFjNzE4MjczNGU3YTc5ZDhkOTM0MDlhODBiYTRkOGRlMTQxZjhlNTJlZTdhMDJmYmRjYTgxMTcyMyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_a26ac0d2fafc462f856a1073bc9a1f9e",
+      "statement": "worlds/lighthouse-test is the canonical smoke-test world for first CLI runs (validate, i18n diff, simulate, build, preview), and CLI exit codes are uniform: 0 pass, 1 validation/simulation gate failure, 2 usage error, legacy recipe.json-only directory, missing optional dependency, or I/O error.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L51-L59",
+          "version": "repo-lines-v1:sha256:5c92d2071d6041ff0b766c0486f15596c29b053015cf6a629d00f61d39011720:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjFkNTE3OTgyNTJkOTQzY2Y5MDBiZDZiMjc2NGI5M2RlODRkZDhiN2YzY2YwMzE5MDAyZmZlYjRmMWVkMWQ4YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDdjMDZjNTYxZDVjMzI3MzQzNjg1MjY4YTQ2YjMzOTFmMzk5OGVlZTg5MGQyYmU1MWYwZDIxY2M0YTUzYWU2ZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmM5YzVjZTU4YjBlOTRiNjU1YjU1N2ZiNTIzYWJmNTdiMmJlYTNiZDNjZjdmMDEwMTc3NzE2NGI4YzM4MzQ5NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTlhMjlkZmY3YmI1NzUzMTk4MTZiYTlkMWRlZWEwODdmOTgwYzc0M2UzMjQyOTkxMmUyM2JkZGFmYmM1Yzk4ZCJ9"
+        },
+        {
+          "resource": "repo://README.md#L90-L90",
+          "version": "repo-lines-v1:sha256:47da3b7f12756195f1bd4b2a2ad8a5cd63ce5b6966c9875a4b97f86946225f92:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNDdkYTNiN2YxMjc1NjE5NWYxYmQ0YjJhMmFkOGE1Y2Q2M2NlNWI2OTY2Yzk4NzVhNGI5N2Y4Njk0NjIyNWY5MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDdkYTNiN2YxMjc1NjE5NWYxYmQ0YjJhMmFkOGE1Y2Q2M2NlNWI2OTY2Yzk4NzVhNGI5N2Y4Njk0NjIyNWY5MiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzI3NGIyMzgxOWViNzdjZmQ0OTg3OWNhYzNmOGJmMWJiYjVlZTk3NjQxZDE5MzE3M2M4NDlhMzNjNDY4Y2QwNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMGE1ODdhOWUyMGRiYjY1ZWQ4Yzc4MDk1MjgyZjJiMTlmMWEwYThkZTI4YzIwY2Y2OTE2M2I4NWU4ZmY3NzZkYSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b7426c2aa3834bd39ad4457a7c626f66",
+      "statement": "The verification gate .zerofactory/precommit.sh runs all phases by default or one of format/build/test/install-hook; the tracked .githooks/pre-commit delegates to it, and the package.json prepare script points git core.hooksPath at .githooks outside CI.",
+      "evidence": [
+        {
+          "resource": "repo://.githooks/pre-commit#L7-L8",
+          "version": "repo-lines-v1:sha256:92806b9672f1cecc3e4c7abc3fa8e9ba832ed1eadf5a6c45e043c98bb6d1f2e2:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzNmYWEwNjE4NDJhMDE1MWY3OGFhYTdhYWQ0NDM1ZWZiNmJmZWRhMmFhODBlMmJiZDI2MDgzMTcwNjAxNWQyZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjQ3NTc4MGZmYjBhZmU5ZGJhNDliMzE5ZDgzZWU2YzVmMzY0M2RkZGE4NmRmMjQ1NTBhNjkwOTk3NTNkNWExMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWZhM2YzMWMxZjZhOGEwMjJjNTZjZGY3NGZmN2QwZjQ1ZjBiNzgwMThmNDY2NDNmM2RjMzkxZDM1MGM4NTU2MSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        },
+        {
+          "resource": "repo://.zerofactory/precommit.sh#L72-L82",
+          "version": "repo-lines-v1:sha256:03ed159d53c8506c1a7428c5d4a9f7d40d99e83239b5e44031e5ce3081ad5453:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM2ZTU2OGNmYWEyMGNjMjk0YzU1MmY1M2VhYTNiM2U3OTM1NjVmNzI4MzE3NDdiMjQ0ZmQzNTRiMGE2Zjg0NmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM0YTJiZWNmZjhhZmIzNGRiMjYwZGFiYzk2OTE1ZmZlY2ZkZTg0ODkyOTU0MWM2MTkzZGU2ZDE2NGMyMWU4ZGEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVhMzhiMjJiZGM2NGYxMDZiMTQwYzE4ODcyZDMzMzg3NzQwOTU3ZDgzODMxZTdmMDgwNjUyYTFiOWIwOTBiZjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoyLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImExNzU1MGY2ODE3ODAwNGExNmE0MjBmODgwNmRlYzQ0MWMzZjdlMTM3ZjJiODQ4Y2Q1ZTlmYTRkNDVmYmVlOGYifQ"
+        },
+        {
+          "resource": "repo://package.json#L14-L14",
+          "version": "repo-lines-v1:sha256:02802a7fc515f8daf2d0dec4fb763d256edbf89def93afea4ea8797caf728683:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDI4MDJhN2ZjNTE1ZjhkYWYyZDBkZWM0ZmI3NjNkMjU2ZWRiZjg5ZGVmOTNhZmVhNGVhODc5N2NhZjcyODY4MyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDI4MDJhN2ZjNTE1ZjhkYWYyZDBkZWM0ZmI3NjNkMjU2ZWRiZjg5ZGVmOTNhZmVhNGVhODc5N2NhZjcyODY4MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDYxNWU1OWEzYTNmNzdkZTY0NTQ5OGZjNjFhODMwYTUxYjNhYmU2NzdmZjBiZmExZTVhOWY2MzgzMzRlOTJlNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGM1YjBhYzExZTdmNTdmZmEyM2RjMDFmZWIyYTQzZTY0OTdmY2EyZTJmNDZkOWM2NzNkYmJiNDgyMGM5MDhiYyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_780b4a68a04c444ca7dee4b01234a3dd",
+      "statement": "bun test enforces coverage thresholds of 0.85 for lines and functions, ignoring test directories, packages/cli/src/cli.ts, packages/forge, apps/web, and apps/studio.",
+      "evidence": [
+        {
+          "resource": "repo://bunfig.toml#L1-L9",
+          "version": "repo-lines-v1:sha256:fc4f40a8aa6dab11abf2dd1908454a06d97a3d22f3f28c7069bc2e73da9b0350:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjc1NTY5MzQ1ZTg2NDIwMTQ5YmI3YTVlOGY0Zjk3MzJlZmRmMTUzNjRiZDFmZTQ2MGIxZDhhZGFjOWIyOGFkNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjk0MTZlMDlmNzhiYTMxNmMwMzI1NjgyMTNiODU1ZWU3NTZlNDE1NjVkOTE4ZjA5NTE5YzgxZmQ2MjBmNDA2MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-31T05:41:57.537Z"
+  }
+}
