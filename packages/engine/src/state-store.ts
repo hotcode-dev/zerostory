@@ -27,6 +27,9 @@ import {
 import { evaluateEnding } from "./matcher.ts";
 import { resolveAvailableNpcTarget } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
+import { fnv1a32 } from "./rng.ts";
+
+export { fnv1a32 };
 
 export type HydrationStatus = "fresh" | "restored" | "reset_world_changed" | "invalid";
 
@@ -82,15 +85,6 @@ export interface DeserializeResult {
 
 const VALID_NPC_CATEGORIES = new Set<NpcCategory>(["family", "friend", "partner", "pet"]);
 const VALID_NPC_STATUSES = new Set<NpcStatus>(["alive", "departed", "deceased"]);
-
-export function fnv1a32(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
 
 export function resolveStatPresentation(
   def: StatDefinition,

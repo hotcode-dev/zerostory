@@ -1,3 +1,5 @@
+import { fnv1a32 } from "./rng.ts";
+
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -29,11 +31,7 @@ export function isIsoDateString(value: unknown): value is string {
  */
 export function deriveDailySeed(slug: string, dateStr: string): number {
   const input = `zerostory:daily:v1:${slug}:${dateStr}`;
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
+  const h = fnv1a32(input);
   const positive = (h >>> 0) & 0x7fffffff;
   return positive === 0 ? 1 : positive;
 }
