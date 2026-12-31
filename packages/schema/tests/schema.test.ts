@@ -4,6 +4,8 @@ import {
   AnyCharacterPackManifestSchema,
   AssetManifestEntrySchema,
   AtomicEffectSchema,
+  BoundedSourceStatSchema,
+  BoundedStatDefinitionSchema,
   BridgeBriefSchema,
   CastConfigSchema,
   CharacterAssetManifestSchema,
@@ -37,6 +39,8 @@ import {
   SourceCastConfigSchema,
   SourceFocusLoopSchema,
   SourceItemDefinitionSchema,
+  SourceStatSchema,
+  StatDefinitionSchema,
   StoryletChunkSchema,
   StoryletSourceSchema,
   StudioEventSchema,
@@ -1153,5 +1157,218 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
         countries: [{ ...weightedPool.countries[0], cityWeights: [20, 5, 1] }],
       }).success,
     ).toBe(false);
+  });
+
+  test("shares byte-identical stat-bounds validation across source and world stat schemas", () => {
+    // All four stat schemas run the same refineStatBounds helper (primitives.ts);
+    // error messages and issue paths are part of the public contract and must stay
+    // byte-identical between the raw source format and the compiled world format.
+    const issuesFor = (schema: z.ZodType, value: unknown) => {
+      const result = schema.safeParse(value);
+      if (result.success) {
+        throw new Error("expected stat bounds validation to reject the value");
+      }
+      return result.error.issues.map((issue) => ({ path: issue.path, message: issue.message }));
+    };
+
+    // min > max (else-if suppresses the initial issue) — source and world parity
+    expect(
+      issuesFor(SourceStatSchema, { id: "hp", label: "HP", initial: 5, min: 10, max: 3 }),
+    ).toEqual([{ path: ["min"], message: 'Stat "hp" min (10) must be <= max (3).' }]);
+    expect(
+      issuesFor(StatDefinitionSchema, {
+        id: "hp",
+        labelKey: "stat.hp",
+        initial: 5,
+        min: 10,
+        max: 3,
+      }),
+    ).toEqual([{ path: ["min"], message: 'Stat "hp" min (10) must be <= max (3).' }]);
+
+    // initial below min with no max -> ">= min" message branch
+    expect(issuesFor(SourceStatSchema, { id: "hp", label: "HP", initial: -1, min: 0 })).toEqual([
+      { path: ["initial"], message: 'Stat "hp" initial (-1) must be >= min (0).' },
+    ]);
+    // initial above max -> "within [min, max]" message branch
+    expect(
+      issuesFor(SourceStatSchema, { id: "hp", label: "HP", initial: 150, min: 0, max: 100 }),
+    ).toEqual([{ path: ["initial"], message: 'Stat "hp" initial (150) must be within [0, 100].' }]);
+    expect(
+      issuesFor(StatDefinitionSchema, {
+        id: "hp",
+        labelKey: "stat.hp",
+        initial: 150,
+        min: 0,
+        max: 100,
+      }),
+    ).toEqual([{ path: ["initial"], message: 'Stat "hp" initial (150) must be within [0, 100].' }]);
+
+    // displayMode "bar" requires a finite max
+    expect(
+      issuesFor(SourceStatSchema, {
+        id: "hp",
+        label: "HP",
+        initial: 50,
+        min: 0,
+        displayMode: "bar",
+      }),
+    ).toEqual([
+      {
+        path: ["displayMode"],
+        message: 'Stat "hp" cannot use displayMode "bar" without a finite max.',
+      },
+    ]);
+    expect(
+      issuesFor(StatDefinitionSchema, {
+        id: "hp",
+        labelKey: "stat.hp",
+        initial: 50,
+        min: 0,
+        displayMode: "bar",
+      }),
+    ).toEqual([
+      {
+        path: ["displayMode"],
+        message: 'Stat "hp" cannot use displayMode "bar" without a finite max.',
+      },
+    ]);
+
+    // labelRules[].displayMode "bar" requires a finite max
+    expect(
+      issuesFor(SourceStatSchema, {
+        id: "hp",
+        label: "HP",
+        initial: 50,
+        min: 0,
+        labelRules: [
+          {
+            id: "r1",
+            condition: { op: "cmp", target: "stat", id: "hp", cmp: "gte", value: 10 },
+            label: "Low",
+            displayMode: "bar",
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        path: ["labelRules", 0, "displayMode"],
+        message: 'Stat "hp" labelRule "r1" cannot use displayMode "bar" without a finite max.',
+      },
+    ]);
+    expect(
+      issuesFor(StatDefinitionSchema, {
+        id: "hp",
+        labelKey: "stat.hp",
+        initial: 50,
+        min: 0,
+        labelRules: [
+          {
+            id: "r1",
+            condition: { op: "cmp", target: "stat", id: "hp", cmp: "gte", value: 10 },
+            labelKey: "stat.hp.r1",
+            displayMode: "bar",
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        path: ["labelRules", 0, "displayMode"],
+        message: 'Stat "hp" labelRule "r1" cannot use displayMode "bar" without a finite max.',
+      },
+    ]);
+
+    // initialRange: lo > hi, lo < min (no max), hi > max
+    expect(
+      issuesFor(SourceStatSchema, {
+        id: "hp",
+        label: "HP",
+        initial: 3,
+        min: 1,
+        max: 7,
+        initialRange: [7, 1],
+      }),
+    ).toEqual([
+      { path: ["initialRange"], message: 'Stat "hp" initialRange [7, 1] must satisfy min <= max.' },
+    ]);
+    expect(
+      issuesFor(SourceStatSchema, {
+        id: "hp",
+        label: "HP",
+        initial: 5,
+        min: 5,
+        initialRange: [3, 7],
+      }),
+    ).toEqual([
+      { path: ["initialRange"], message: 'Stat "hp" initialRange [3, 7] must be >= min (5).' },
+    ]);
+    expect(
+      issuesFor(StatDefinitionSchema, {
+        id: "hp",
+        labelKey: "stat.hp",
+        initial: 3,
+        min: 1,
+        max: 7,
+        initialRange: [1, 9],
+      }),
+    ).toEqual([
+      {
+        path: ["initialRange"],
+        message: 'Stat "hp" initialRange [1, 9] must be within [1, 7].',
+      },
+    ]);
+
+    // Bounded variants: max is required, so they are exact special cases of the
+    // full helper — identical min>max and within-range messages, no other issues.
+    expect(
+      issuesFor(BoundedSourceStatSchema, { id: "ax", label: "Ax", initial: 5, min: 10, max: 3 }),
+    ).toEqual([{ path: ["min"], message: 'Stat "ax" min (10) must be <= max (3).' }]);
+    expect(
+      issuesFor(BoundedSourceStatSchema, { id: "ax", label: "Ax", initial: 50, min: 0, max: 10 }),
+    ).toEqual([{ path: ["initial"], message: 'Stat "ax" initial (50) must be within [0, 10].' }]);
+    expect(
+      issuesFor(BoundedStatDefinitionSchema, {
+        id: "ax",
+        labelKey: "axis.ax",
+        initial: 5,
+        min: 10,
+        max: 3,
+      }),
+    ).toEqual([{ path: ["min"], message: 'Stat "ax" min (10) must be <= max (3).' }]);
+    expect(
+      issuesFor(BoundedStatDefinitionSchema, {
+        id: "ax",
+        labelKey: "axis.ax",
+        initial: -1,
+        min: 0,
+        max: 10,
+      }),
+    ).toEqual([{ path: ["initial"], message: 'Stat "ax" initial (-1) must be within [0, 10].' }]);
+
+    // Valid values pass all four schemas (no spurious issues from the shared helper)
+    expect(
+      SourceStatSchema.safeParse({ id: "hp", label: "HP", initial: 50, min: 0, max: 100 }).success,
+    ).toBe(true);
+    expect(
+      StatDefinitionSchema.safeParse({
+        id: "hp",
+        labelKey: "stat.hp",
+        initial: 50,
+        min: 0,
+        max: 100,
+      }).success,
+    ).toBe(true);
+    expect(
+      BoundedSourceStatSchema.safeParse({ id: "ax", label: "Ax", initial: 5, min: 0, max: 10 })
+        .success,
+    ).toBe(true);
+    expect(
+      BoundedStatDefinitionSchema.safeParse({
+        id: "ax",
+        labelKey: "axis.ax",
+        initial: 5,
+        min: 0,
+        max: 10,
+      }).success,
+    ).toBe(true);
   });
 });

@@ -7,7 +7,7 @@ import { SourceFocusLoopSchema } from "./focus.ts";
 import { IdentityConfigSchema } from "./identity.ts";
 import { SourceItemDefinitionSchema } from "./item.ts";
 import { EffectSchema, PredicateSchema } from "./predicate.ts";
-import { EntityIdSchema, LocaleTagSchema } from "./primitives.ts";
+import { EntityIdSchema, LocaleTagSchema, refineStatBounds } from "./primitives.ts";
 import { SceneMediaConfigSchema } from "./scene.ts";
 import {
   ChunkStrategySchema,
@@ -40,60 +40,7 @@ export const SourceStatSchema = z
     partitionByStat: EntityIdSchema.optional(),
     partitionInitials: z.record(z.string(), z.number().finite()).optional(),
   })
-  .superRefine((val, ctx) => {
-    if (val.max !== undefined && val.min > val.max) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["min"],
-        message: `Stat "${val.id}" min (${val.min}) must be <= max (${val.max}).`,
-      });
-    } else if (val.initial < val.min || (val.max !== undefined && val.initial > val.max)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["initial"],
-        message:
-          val.max !== undefined
-            ? `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`
-            : `Stat "${val.id}" initial (${val.initial}) must be >= min (${val.min}).`,
-      });
-    }
-    if (val.displayMode === "bar" && val.max === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["displayMode"],
-        message: `Stat "${val.id}" cannot use displayMode "bar" without a finite max.`,
-      });
-    }
-    for (let i = 0; i < (val.labelRules?.length ?? 0); i++) {
-      const rule = val.labelRules?.[i];
-      if (rule?.displayMode === "bar" && val.max === undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["labelRules", i, "displayMode"],
-          message: `Stat "${val.id}" labelRule "${rule.id}" cannot use displayMode "bar" without a finite max.`,
-        });
-      }
-    }
-    if (val.initialRange !== undefined) {
-      const [lo, hi] = val.initialRange;
-      if (lo > hi) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["initialRange"],
-          message: `Stat "${val.id}" initialRange [${lo}, ${hi}] must satisfy min <= max.`,
-        });
-      } else if (lo < val.min || (val.max !== undefined && hi > val.max)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["initialRange"],
-          message:
-            val.max !== undefined
-              ? `Stat "${val.id}" initialRange [${lo}, ${hi}] must be within [${val.min}, ${val.max}].`
-              : `Stat "${val.id}" initialRange [${lo}, ${hi}] must be >= min (${val.min}).`,
-        });
-      }
-    }
-  });
+  .superRefine(refineStatBounds);
 export type SourceStat = z.infer<typeof SourceStatSchema>;
 
 export const BoundedSourceStatSchema = z
@@ -105,21 +52,7 @@ export const BoundedSourceStatSchema = z
     min: z.number().finite(),
     max: z.number().finite(),
   })
-  .superRefine((val, ctx) => {
-    if (val.min > val.max) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["min"],
-        message: `Stat "${val.id}" min (${val.min}) must be <= max (${val.max}).`,
-      });
-    } else if (val.initial < val.min || val.initial > val.max) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["initial"],
-        message: `Stat "${val.id}" initial (${val.initial}) must be within [${val.min}, ${val.max}].`,
-      });
-    }
-  });
+  .superRefine(refineStatBounds);
 export type BoundedSourceStat = z.infer<typeof BoundedSourceStatSchema>;
 
 export const SourceChunkConfigSchema = z.object({
