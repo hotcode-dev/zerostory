@@ -8,6 +8,11 @@ import {
   isSafeNonEmptyString,
   sanitizeIdList,
 } from "./json-guards.ts";
+import {
+  loadStoredRunState,
+  matchesCompletionSignature,
+  sanitizeRunCompletionCore,
+} from "./run-completion.ts";
 import type { StateStorage } from "./state-store.ts";
 
 export const RUN_ARCHIVE_VERSION = 1 as const;
@@ -242,18 +247,9 @@ function sanitizeSnapshot(raw: unknown): RunArchiveSnapshot {
 }
 
 export function sanitizeRunArchiveRecord(raw: unknown): RunArchiveRecord | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.seed !== "number" || !Number.isInteger(raw.seed)) return null;
-  if (typeof raw.endedAt !== "number" || !Number.isFinite(raw.endedAt) || raw.endedAt < 0) {
-    return null;
-  }
-  if (!isSafeNonEmptyString(raw.endingId)) return null;
-  if (raw.archetypeId !== undefined && !isSafeNonEmptyString(raw.archetypeId)) return null;
-  if (!isPositiveInt(raw.finalPhase) || !isPositiveInt(raw.finalTurn)) return null;
-  if (!isNonNegativeInt(raw.finalFocusTicks)) return null;
+  const core = sanitizeRunCompletionCore(raw);
+  if (!core || !isRecord(raw)) return null;
 
-  const startAge = isNonNegativeInt(raw.startAge) ? raw.startAge : undefined;
-  const finalAge = isNonNegativeInt(raw.finalAge) ? raw.finalAge : undefined;
   const dailyDate = isIsoDateString(raw.dailyDate) ? raw.dailyDate : undefined;
 
   const rawSlides: RunSlideRecord[] = [];
@@ -268,16 +264,7 @@ export function sanitizeRunArchiveRecord(raw: unknown): RunArchiveRecord | null 
   const chunkIds = collectChunkIdsFromSlides(slides, explicitChunkIds);
 
   return {
-    seed: raw.seed,
-    endedAt: Math.trunc(raw.endedAt),
-    endingId: raw.endingId,
-    ...(typeof raw.archetypeId === "string" ? { archetypeId: raw.archetypeId } : {}),
-    topMilestoneIds: sanitizeIdList(raw.topMilestoneIds, 3),
-    finalPhase: raw.finalPhase,
-    finalTurn: raw.finalTurn,
-    finalFocusTicks: raw.finalFocusTicks,
-    ...(startAge !== undefined ? { startAge } : {}),
-    ...(finalAge !== undefined ? { finalAge } : {}),
+    ...core,
     ...(dailyDate ? { dailyDate } : {}),
     chunkIds,
     snapshot: sanitizeSnapshot(raw.snapshot),
@@ -306,33 +293,11 @@ export function sanitizeRunArchiveState(raw: unknown): RunArchiveState {
 }
 
 export function loadRunArchives(storage: StateStorage | undefined, slug: string): RunArchiveState {
-  if (!storage) return createEmptyRunArchives();
-  let rawText: string | null = null;
-  try {
-    rawText = storage.getItem(getRunArchiveKey(slug));
-  } catch {
-    return createEmptyRunArchives();
-  }
-  if (!rawText) return createEmptyRunArchives();
-  try {
-    const parsed: unknown = JSON.parse(rawText);
-    return sanitizeRunArchiveState(parsed);
-  } catch {
-    return createEmptyRunArchives();
-  }
-}
-
-function matchesArchiveCompletionSignature(
-  a: RunArchiveRecord | undefined,
-  b: RunArchiveRecord,
-): boolean {
-  if (!a) return false;
-  return (
-    a.seed === b.seed &&
-    a.endingId === b.endingId &&
-    a.finalPhase === b.finalPhase &&
-    a.finalTurn === b.finalTurn &&
-    a.finalFocusTicks === b.finalFocusTicks
+  return loadStoredRunState(
+    storage,
+    getRunArchiveKey(slug),
+    sanitizeRunArchiveState,
+    createEmptyRunArchives,
   );
 }
 
@@ -359,7 +324,7 @@ export function recordRunArchive(
   const current = loadRunArchives(storage, slug);
   if (!sanitizedRecord) return current;
 
-  const isDuplicateHead = matchesArchiveCompletionSignature(current.runs[0], sanitizedRecord);
+  const isDuplicateHead = matchesCompletionSignature(current.runs[0], sanitizedRecord);
   const merged = isDuplicateHead
     ? [sanitizedRecord, ...current.runs.slice(1)]
     : [sanitizedRecord, ...current.runs];

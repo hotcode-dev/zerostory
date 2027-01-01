@@ -3070,6 +3070,34 @@ describe("matcher: shared null-result tail and picked-storylet finalization", ()
     expect(match.storylet?.id).toBe("s_beat");
     expect(match.activeNpcId).toBeUndefined();
   });
+
+  test("weighted selection threads eligible NPCs into the weight computation", () => {
+    // The npc_affinity($active) modifier only fires when the selection
+    // functions pass eligibleNpcsByStorylet.get(item.id) through the shared
+    // weighted pool builder. Broken threading -> 50/50 picks; correct -> ~99%.
+    const state = baseState({ cast: { npc_hi: makeNpc("npc_hi", 90) } });
+    const boosted = makeStorylet({
+      id: "s_boosted",
+      weight: 1,
+      targetNpc: { category: "family", status: "alive", pick: "random" },
+      weightModifiers: [
+        {
+          condition: { op: "npc_affinity", target: "$active", cmp: "gte", value: 50 },
+          multiplier: 100,
+        },
+      ],
+    });
+    const filler = makeStorylet({ id: "s_filler", weight: 1 });
+
+    for (const select of [selectNonBeatStorylet, selectNextStorylet]) {
+      let boostedWins = 0;
+      for (let seed = 1; seed <= 50; seed++) {
+        const pick = select(state, [boosted, filler], new SeededRNG(seed));
+        if (pick.storylet?.id === "s_boosted") boostedWins += 1;
+      }
+      expect(boostedWins).toBeGreaterThanOrEqual(45);
+    }
+  });
 });
 
 describe("dispatchOffStoryletCommand: shared cast-target validation preamble", () => {
