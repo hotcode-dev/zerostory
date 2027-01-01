@@ -90,6 +90,8 @@ import {
   type StateStorage,
   type TurnDelta,
   applyEffects,
+  buildAxisViews,
+  buildStatViews,
   cloneCast,
   createInitialState,
   deserializeState,
@@ -1233,43 +1235,11 @@ export class GameSession {
   }
 
   private buildStatViews(state: GameState): StatView[] {
-    const globalChunk = this.loader.getGlobalChunk();
-    const views: StatView[] = [];
-    for (const def of globalChunk.stats) {
-      const { labelKey, displayMode } = resolveStatPresentation(def, state);
-      if (displayMode === "hidden") continue;
-      const description = def.descriptionKey
-        ? this.loader.tryTranslate(def.descriptionKey, state)
-        : undefined;
-      views.push({
-        id: def.id,
-        label: this.loader.translate(labelKey, state),
-        ...(description !== undefined ? { description } : {}),
-        value: state.stats[def.id] ?? def.initial,
-        min: def.min,
-        ...(def.max !== undefined ? { max: def.max } : {}),
-        displayMode,
-      });
-    }
-    return views;
+    return buildStatViews(this.loader.getGlobalChunk(), state, this.loader);
   }
 
   private buildAxisViews(state: GameState): StatView[] {
-    const globalChunk = this.loader.getGlobalChunk();
-    return globalChunk.axes.map((def) => {
-      const description = def.descriptionKey
-        ? this.loader.tryTranslate(def.descriptionKey, state)
-        : undefined;
-      return {
-        id: def.id,
-        label: this.loader.translate(def.labelKey, state),
-        ...(description !== undefined ? { description } : {}),
-        value: state.axes[def.id] ?? def.initial,
-        min: def.min,
-        max: def.max,
-        displayMode: "bar",
-      };
-    });
+    return buildAxisViews(this.loader.getGlobalChunk(), state, this.loader);
   }
 
   private buildStatEffectPreviews(

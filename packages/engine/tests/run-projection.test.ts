@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { GlobalChunk, WorldManifest } from "@zerostory/schema";
+import type { GameState, GlobalChunk, WorldManifest } from "@zerostory/schema";
 import {
   type ChunkLoader,
   ENGINE_SCHEMA_VERSION,
+  buildAxisViews,
+  buildStatViews,
   createInitialState,
   resolveCharacterProjection,
   yearsTraveledSince,
@@ -69,6 +71,16 @@ function makeProjectionWorld(withCharacter: boolean): {
 
 function makeLoaderStub(pack: unknown): ChunkLoader {
   return { getCharacterPack: () => pack } as unknown as ChunkLoader;
+}
+
+// Minimal ChunkLoader stand-in exposing only the translate surface the shared
+// stat/axis view builders use. Missing keys resolve to undefined (tryTranslate)
+// or the raw key (translate), mirroring an untranslated locale.
+function makeTranslationStub(entries: Record<string, string>): ChunkLoader {
+  return {
+    tryTranslate: (key: string) => entries[key],
+    translate: (key: string) => entries[key] ?? key,
+  } as unknown as ChunkLoader;
 }
 
 const V1_PACK = {
@@ -157,5 +169,154 @@ describe("resolveCharacterProjection", () => {
     expect(result.characterLayers).toHaveLength(1);
     expect(result.characterLayers?.[0]?.path).toBe("assets/characters/young.svg");
     expect(result.characterLayers?.[0]?.sha256).toBe("1".repeat(64));
+  });
+});
+
+describe("buildStatViews / buildAxisViews (shared stat/axis view builders)", () => {
+  const base = makeProjectionWorld(false);
+  const globalChunk: GlobalChunk = {
+    ...base.globalChunk,
+    stats: [
+      {
+        id: "health",
+        labelKey: "stat.health",
+        descriptionKey: "stat.health.desc",
+        initial: 80,
+        min: 0,
+        max: 100,
+      },
+      { id: "money", labelKey: "stat.money", initial: 10, min: 0 },
+      {
+        id: "fog",
+        labelKey: "stat.fog",
+        descriptionKey: "stat.fog.desc",
+        initial: 3,
+        min: 0,
+        max: 10,
+      },
+      { id: "secret", labelKey: "stat.secret", initial: 5, min: 0, displayMode: "hidden" },
+      { id: "era", labelKey: "stat.era", initial: 1, min: 0, displayMode: "badge" },
+      {
+        id: "mood",
+        labelKey: "stat.mood.base",
+        initial: 5,
+        min: 0,
+        max: 10,
+        labelRules: [
+          {
+            id: "mood_high",
+            condition: { op: "cmp", target: "stat", id: "mood", cmp: "gte", value: 8 },
+            labelKey: "stat.mood.high",
+          },
+        ],
+      },
+    ],
+    axes: [
+      {
+        id: "cautious_bold",
+        labelKey: "axis.cautious_bold",
+        descriptionKey: "axis.cautious_bold.desc",
+        initial: 50,
+        min: 0,
+        max: 100,
+      },
+      { id: "slow_fast", labelKey: "axis.slow_fast", initial: 50, min: 0, max: 100 },
+    ],
+  };
+
+  // era/secret are absent from stats and slow_fast from axes so the `?? initial`
+  // fallback branch is exercised; mood=9 fires the >= 8 labelRule.
+  const state: GameState = {
+    ...createInitialState(globalChunk, base.manifest, 42),
+    stats: { health: 90, money: 20, fog: 4, mood: 9 },
+    axes: { cautious_bold: 60 },
+  };
+
+  const loader = makeTranslationStub({
+    "stat.health": "Health",
+    "stat.health.desc": "Your health",
+    "stat.money": "Money",
+    "stat.fog": "Fog",
+    "stat.era": "Era",
+    "stat.mood.base": "Mood Base",
+    "stat.mood.high": "High Spirits",
+    "axis.cautious_bold": "Cautious/Bold",
+    "axis.cautious_bold.desc": "Personality axis",
+    "axis.slow_fast": "Slow/Fast",
+  });
+
+  test("buildStatViews skips hidden stats and maps bounded/unbounded/badge/rule fields", () => {
+    const views = buildStatViews(globalChunk, state, loader);
+    expect(views.map((v) => v.id)).toEqual(["health", "money", "fog", "era", "mood"]);
+    expect(views.some((v) => v.id === "secret")).toBe(false);
+
+    // Bounded stat: max present, displayMode defaults to "bar", description resolved.
+    expect(views.find((v) => v.id === "health")).toEqual({
+      id: "health",
+      label: "Health",
+      description: "Your health",
+      value: 90,
+      min: 0,
+      max: 100,
+      displayMode: "bar",
+    });
+    // Unbounded stat: no max key, displayMode defaults to "value", no descriptionKey.
+    expect(views.find((v) => v.id === "money")).toEqual({
+      id: "money",
+      label: "Money",
+      value: 20,
+      min: 0,
+      displayMode: "value",
+    });
+    // descriptionKey present but unresolvable -> description key omitted.
+    const fog = views.find((v) => v.id === "fog");
+    expect(fog).toEqual({
+      id: "fog",
+      label: "Fog",
+      value: 4,
+      min: 0,
+      max: 10,
+      displayMode: "bar",
+    });
+    expect(fog).not.toHaveProperty("description");
+    // Absent from state.stats -> value falls back to def.initial; explicit badge mode, no max.
+    const era = views.find((v) => v.id === "era");
+    expect(era).toEqual({ id: "era", label: "Era", value: 1, min: 0, displayMode: "badge" });
+    expect(era).not.toHaveProperty("max");
+    // labelRule fires (mood >= 8) -> labelKey comes from resolveStatPresentation, not def.labelKey.
+    expect(views.find((v) => v.id === "mood")).toEqual({
+      id: "mood",
+      label: "High Spirits",
+      value: 9,
+      min: 0,
+      max: 10,
+      displayMode: "bar",
+    });
+  });
+
+  test("buildAxisViews always uses bar display and falls back to initial values", () => {
+    const axes = buildAxisViews(globalChunk, state, loader);
+    expect(axes.map((v) => v.id)).toEqual(["cautious_bold", "slow_fast"]);
+
+    expect(axes.find((v) => v.id === "cautious_bold")).toEqual({
+      id: "cautious_bold",
+      label: "Cautious/Bold",
+      description: "Personality axis",
+      value: 60,
+      min: 0,
+      max: 100,
+      displayMode: "bar",
+    });
+    // Absent from state.axes -> value falls back to def.initial; no descriptionKey.
+    const slow = axes.find((v) => v.id === "slow_fast");
+    expect(slow).toEqual({
+      id: "slow_fast",
+      label: "Slow/Fast",
+      value: 50,
+      min: 0,
+      max: 100,
+      displayMode: "bar",
+    });
+    expect(slow).not.toHaveProperty("description");
   });
 });

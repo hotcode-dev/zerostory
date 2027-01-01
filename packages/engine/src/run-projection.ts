@@ -17,7 +17,7 @@ import { ENGINE_SCHEMA_VERSION } from "./constants.ts";
 import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
 import type { RunArchiveRecord, RunSlideNpcRef, RunSlideRecord } from "./run-archive-store.ts";
 import type { EndingView, SessionView, StatView } from "./session.ts";
-import { resolveStatPresentation } from "./state-store.ts";
+import { buildAxisViews, buildStatViews, resolveStatPresentation } from "./state-store.ts";
 
 export interface RunSlideView {
   id: string;
@@ -351,52 +351,6 @@ export function slidesToChronicleEntries(
   }));
 }
 
-function buildProjectedStats(
-  state: GameState,
-  globalChunk: GlobalChunk,
-  loader: ChunkLoader,
-): StatView[] {
-  const views: StatView[] = [];
-  for (const def of globalChunk.stats) {
-    const { labelKey, displayMode } = resolveStatPresentation(def, state);
-    if (displayMode === "hidden") continue;
-    const description = def.descriptionKey
-      ? loader.tryTranslate(def.descriptionKey, state)
-      : undefined;
-    views.push({
-      id: def.id,
-      label: loader.translate(labelKey, state),
-      ...(description !== undefined ? { description } : {}),
-      value: state.stats[def.id] ?? def.initial,
-      min: def.min,
-      ...(def.max !== undefined ? { max: def.max } : {}),
-      displayMode,
-    });
-  }
-  return views;
-}
-
-function buildProjectedAxes(
-  state: GameState,
-  globalChunk: GlobalChunk,
-  loader: ChunkLoader,
-): StatView[] {
-  return globalChunk.axes.map((def) => {
-    const description = def.descriptionKey
-      ? loader.tryTranslate(def.descriptionKey, state)
-      : undefined;
-    return {
-      id: def.id,
-      label: loader.translate(def.labelKey, state),
-      ...(description !== undefined ? { description } : {}),
-      value: state.axes[def.id] ?? def.initial,
-      min: def.min,
-      max: def.max,
-      displayMode: "bar",
-    };
-  });
-}
-
 function buildProjectedEndingView(params: {
   endingId: string;
   endingDef?: Ending;
@@ -559,8 +513,8 @@ export async function projectArchivedRun(
   });
 
   const hasFullSnapshot = Object.keys(rawStats).length > 0 || Object.keys(rawAxes).length > 0;
-  const stats = hasFullSnapshot ? buildProjectedStats(synthState, globalChunk, loader) : [];
-  const axes = hasFullSnapshot ? buildProjectedAxes(synthState, globalChunk, loader) : [];
+  const stats = hasFullSnapshot ? buildStatViews(globalChunk, synthState, loader) : [];
+  const axes = hasFullSnapshot ? buildAxisViews(globalChunk, synthState, loader) : [];
 
   const { characterState, characterLayers } = resolveCharacterProjection(
     synthState,
