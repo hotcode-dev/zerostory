@@ -101,6 +101,18 @@ const flagsListId = $derived(`${datalistIdPrefix}-flags`);
 const npcOptions = $derived(npcTemplateOptions(npcTemplates));
 </script>
 
+{#snippet npcTargetInput(eff: Extract<Effect, { target: string }>, idx: number)}
+  <input
+    type="text"
+    class="input eff-target mono"
+    placeholder="$target or npc_id"
+    aria-label="NPC target"
+    value={eff.target}
+    oninput={(e) =>
+      updateAt(idx, { ...eff, target: (e.currentTarget as HTMLInputElement).value })}
+  />
+{/snippet}
+
 <datalist id={flagsListId}>
   {#each knownFlags as f}
     <option value={f}></option>
@@ -240,15 +252,7 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 onInput={(n) => updateAt(idx, { ...eff, delta: n })}
               />
             {:else if eff.op === "npc_delta"}
-              <input
-                type="text"
-                class="input eff-target mono"
-                placeholder="$target or npc_id"
-                aria-label="NPC target"
-                value={eff.target}
-                oninput={(e) =>
-                  updateAt(idx, { ...eff, target: (e.currentTarget as HTMLInputElement).value })}
-              />
+              {@render npcTargetInput(eff, idx)}
               <NumberField
                 value={eff.affinityDelta}
                 ariaLabel="Affinity delta"
@@ -277,15 +281,7 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 onInput={(n) => updateAt(idx, { ...eff, initialAffinity: n })}
               />
             {:else if eff.op === "npc_status"}
-              <input
-                type="text"
-                class="input eff-target mono"
-                placeholder="$target or npc_id"
-                aria-label="NPC target"
-                value={eff.target}
-                oninput={(e) =>
-                  updateAt(idx, { ...eff, target: (e.currentTarget as HTMLInputElement).value })}
-              />
+              {@render npcTargetInput(eff, idx)}
               <select
                 class="select eff-status"
                 aria-label="NPC status"
