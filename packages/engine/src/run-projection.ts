@@ -190,6 +190,40 @@ function resolveAssetFields(
 }
 
 /**
+ * Years elapsed from `startAge` to `finalAge`, clamped at 0. Shared by live
+ * slide projection and archived/legacy Past Run projections.
+ */
+export function yearsTraveledSince(finalAge?: number, startAge?: number): number | undefined {
+  return finalAge !== undefined && startAge !== undefined
+    ? Math.max(0, finalAge - startAge)
+    : undefined;
+}
+
+/**
+ * Resolves character state + rig layers for a projected ending. Shared by
+ * archived-run and legacy-memorial projection paths.
+ */
+export function resolveCharacterProjection(
+  state: GameState,
+  globalChunk: GlobalChunk,
+  loader: ChunkLoader,
+  endingCategory: Ending["category"],
+): {
+  characterState: CharacterResolvedState | undefined;
+  characterLayers: ResolvedCharacterLayer[] | undefined;
+} {
+  const charPack = loader.getCharacterPack();
+  const characterState = globalChunk.character
+    ? resolveCharacterState(state, globalChunk.character, endingCategory)
+    : undefined;
+  const characterLayers =
+    globalChunk.character && charPack
+      ? resolveCharacterRig(state, globalChunk.character, charPack, endingCategory)
+      : undefined;
+  return { characterState, characterLayers };
+}
+
+/**
  * Project compact locale-free `RunSlideRecord[]` into live localized `RunSlideView[]`
  * with fresh asset URLs. Shared by both live `GameSession` and archived Past Runs.
  */
@@ -221,10 +255,7 @@ export function projectRunSlides(
       Object.keys(stats).length > 0
         ? resolveBadgeFromState(synthState, globalChunk, loader)
         : undefined;
-    const yearsTraveled =
-      rec.age !== undefined && ctx.startAge !== undefined
-        ? Math.max(0, rec.age - ctx.startAge)
-        : undefined;
+    const yearsTraveled = yearsTraveledSince(rec.age, ctx.startAge);
 
     let id: string;
     let title = "";
@@ -531,19 +562,14 @@ export async function projectArchivedRun(
   const stats = hasFullSnapshot ? buildProjectedStats(synthState, globalChunk, loader) : [];
   const axes = hasFullSnapshot ? buildProjectedAxes(synthState, globalChunk, loader) : [];
 
-  const charPack = loader.getCharacterPack();
-  const characterState = globalChunk.character
-    ? resolveCharacterState(synthState, globalChunk.character, ending.category)
-    : undefined;
-  const characterLayers =
-    globalChunk.character && charPack
-      ? resolveCharacterRig(synthState, globalChunk.character, charPack, ending.category)
-      : undefined;
+  const { characterState, characterLayers } = resolveCharacterProjection(
+    synthState,
+    globalChunk,
+    loader,
+    ending.category,
+  );
 
-  const yearsTraveled =
-    archive.finalAge !== undefined && archive.startAge !== undefined
-      ? Math.max(0, archive.finalAge - archive.startAge)
-      : undefined;
+  const yearsTraveled = yearsTraveledSince(archive.finalAge, archive.startAge);
 
   return {
     worldTitle: loader.translate("world.title", synthState, persona),
@@ -641,19 +667,14 @@ export async function projectMemorialRun(
     loader,
   });
 
-  const charPack = loader.getCharacterPack();
-  const characterState = globalChunk.character
-    ? resolveCharacterState(synthState, globalChunk.character, ending.category)
-    : undefined;
-  const characterLayers =
-    globalChunk.character && charPack
-      ? resolveCharacterRig(synthState, globalChunk.character, charPack, ending.category)
-      : undefined;
+  const { characterState, characterLayers } = resolveCharacterProjection(
+    synthState,
+    globalChunk,
+    loader,
+    ending.category,
+  );
 
-  const yearsTraveled =
-    memorial.finalAge !== undefined && memorial.startAge !== undefined
-      ? Math.max(0, memorial.finalAge - memorial.startAge)
-      : undefined;
+  const yearsTraveled = yearsTraveledSince(memorial.finalAge, memorial.startAge);
 
   return {
     worldTitle: loader.translate("world.title", synthState, persona),
