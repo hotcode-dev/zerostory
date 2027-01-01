@@ -1,11 +1,11 @@
 ---
 type: application
 title: Studio, Web Preview, and Reference Worlds
-description: "apps/studio is a local authoring Studio (dual-host Bun server with launch-secret auth, SSE file watcher, ETag/If-Match recipe editor, SvelteKit UI); apps/web is a zero-framework, zero-Zod 9:16 preview shell with a Playwright smoke runner; worlds/ holds two committed reference worlds used as build fixtures and smoke targets."
+description: "apps/studio is a local authoring Studio (dual-host Bun server with launch-secret auth, SSE file watcher, ETag/If-Match recipe editor, SvelteKit UI with shared NumberField/RemoveButton/TargetPicker components); apps/web is a zero-framework, zero-Zod 9:16 preview shell with a Playwright smoke test suite; templates/web-starter is a committed production SvelteKit starter; worlds/ holds two committed reference worlds used as build fixtures and smoke targets."
 tags: [studio, web, preview, sveltekit, playwright, reference-worlds, sse, etag]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-31T05:41:57.537Z
+    at: 2027-01-01T06:27:13.944Z
 sources:
   - id: openwiki-source-9ab161c6e9774cf771b19ced
     resource: repo://.zerofactory/precommit.sh
@@ -15,17 +15,29 @@ sources:
     resource: repo://apps/studio/server/index.ts
   - id: openwiki-source-6205c8780fd52ef6970f8590
     resource: repo://apps/studio/server/routes.ts
+  - id: openwiki-source-7b64e3e8d370d2379c0636ac
+    resource: repo://apps/studio/tests/storylet_nav.test.ts
+  - id: openwiki-source-8ba518a053deaf9c78b25772
+    resource: repo://apps/studio/ui/src/lib/bind-optional-number.ts
+  - id: openwiki-source-7bcdf7a3801cc4e5468f0d46
+    resource: repo://apps/studio/ui/src/lib/components/NumberField.svelte
+  - id: openwiki-source-f45186ffd1ef245784c92793
+    resource: repo://apps/studio/ui/src/lib/components/RemoveButton.svelte
+  - id: openwiki-source-b6d3faf0465c21aaaba83742
+    resource: repo://apps/studio/ui/src/lib/components/TargetPicker.svelte
+  - id: openwiki-source-41d4447e94e522b361a17abc
+    resource: repo://apps/studio/ui/src/lib/storylet-nav.ts
+  - id: openwiki-source-b545108b975883621bdf47fb
+    resource: repo://apps/studio/ui/src/lib/zod-errors.ts
   - id: openwiki-source-831adcbd81d0c311a77e3538
     resource: repo://apps/web/build.ts
-  - id: openwiki-source-b1f0f046209a6f2697c6b753
-    resource: repo://apps/web/src/smoke-runner.ts
   - id: openwiki-source-9bd3a7eed80bbc3e04a6c9d2
     resource: repo://apps/web/tests/smoke.test.ts
   - id: openwiki-source-21e57777624d56642d04c8ab
     resource: repo://worlds/island-7-days/world.json
   - id: openwiki-source-7035137dcbb2cc1db6699560
     resource: repo://worlds/lighthouse-test/world.json
-generated: { by: "hermes", at: "2026-12-31T05:41:57.537Z" }
+generated: { by: "hermes", at: "2027-01-01T06:27:13.944Z" }
 ---
 
 # Studio, Web Preview, and Reference Worlds
@@ -40,7 +52,7 @@ generated: { by: "hermes", at: "2026-12-31T05:41:57.537Z" }
 
 **Recipe Editor concurrency** (repo://apps/studio/server/routes.ts#L1207-L1270): `GET /api/projects/:slug/world` returns `world.json` with a strong quoted SHA-256 `ETag` (plus staleness vs `dist/` and current diagnostics). `PUT` requires an `If-Match` header — `428` when missing, `412` when weak or stale — rejects symlinks via `confinePath`/`lstat`, and re-reads the file to compare ETags, returning `412` with the current bytes when the world changed on disk.
 
-**World-op locking**: build/validate/simulate/export operations take a per-world lock keyed by the realpath'd world directory (`getWorldOpKey`, repo://apps/studio/server/routes.ts#L252-L259); concurrent attempts get `409` (e.g. repo://apps/studio/server/routes.ts#L1607-L1642). `.zip` export walks the dist directory with `collectSafeZipEntries` (symlink-confined) and zips with `fflate`.
+**World-op locking**: build/validate/simulate/export/generate-characters operations run through the shared `withWorldOpLock` helper, which keys the `activeWorldOps` set by the realpath'd world directory (`getWorldOpKey`, repo://apps/studio/server/routes.ts#L249-L256), adds the key **before** the first await — fixing a check-then-add race — answers concurrent attempts with `409`, and deletes the key in a `finally` (repo://apps/studio/server/routes.ts#L258-L276). `.zip` export walks the dist directory with `collectSafeZipEntries` (symlink-confined, repo://apps/studio/server/routes.ts#L427-L444) and zips with `fflate`.
 
 **Preview host** (repo://apps/studio/server/routes.ts#L847-L905): `handlePreviewHostRequest` serves `/preview/<slug>` from the world's `dist/` through the virtual preview server with a computed CSP header (`frame-ancestors` the Studio origin, `script-src 'self'`, inline script/style sha256 hashes via `computeHtmlCspHeader`), injects `packBaseMeta` `/preview/<slug>/__pack__`, supports HTTP Range, and serves `/report/<slug>` coverage reports.
 
@@ -56,6 +68,8 @@ SvelteKit + Svelte 5 runes, built with Vite (`bunx svelte-kit sync && bunx vite 
 - `/projects/[slug]/coverage` — runs simulate with a strategy picker (All Bots (6) … smart_human) and embeds the coverage heatmap.
 - `/projects/[slug]/preview` — 9:16 preview iframe against the cookie-free host with a Focus Loop sandbox inspector using `evaluatePredicate`.
 
+Shared building blocks extracted from the route files: the `NumberField`, `RemoveButton`, and `TargetPicker` Svelte components (repo://apps/studio/ui/src/lib/components/NumberField.svelte, repo://apps/studio/ui/src/lib/components/RemoveButton.svelte, repo://apps/studio/ui/src/lib/components/TargetPicker.svelte), a `peerChips` snippet in the storylets detail route, and the `bind-optional-number`, `storylet-nav`, and `zod-errors` helpers (repo://apps/studio/ui/src/lib/bind-optional-number.ts, repo://apps/studio/ui/src/lib/storylet-nav.ts, repo://apps/studio/ui/src/lib/zod-errors.ts). The storylets editor resolves dirty Back navigation via `resolvePendingSwitchHistory`: a Back-armed pending switch (`popHistory`) drops the stale top `navHistory` entry — the destination storylet, now the current selection — on commit, so a later Back does not re-select it; the Stay-cancel path preserves history (repo://apps/studio/ui/src/lib/storylet-nav.ts#L1-L29). Each building block is pinned by behavior tests under `apps/studio/tests/` (repo://apps/studio/tests/storylet_nav.test.ts#L1-L124).
+
 `studioApi` (repo://apps/studio/ui/src/lib/api.ts#L223-L260) mirrors the CLI's `CliEnvelope` contract for the browser; `connectStudioEvents` opens an `EventSource` on `/api/projects/:slug/events` (repo://apps/studio/ui/src/lib/api.ts#L310).
 
 ## Web Preview Shell (apps/web)
@@ -64,7 +78,7 @@ SvelteKit + Svelte 5 runes, built with Vite (`bunx svelte-kit sync && bunx vite 
 
 `main.ts` boots a `ChunkLoader` over `createFetchFetcher(getPackBaseUrl())` and renders the story sheet, cast/shop, compendium, character dossier, event log, seed modal, audio player, and Canvas 2D result card, driven by `FocusScheduler` and `PREVIEW_THEME` (repo://apps/web/src/main.ts#L60-L80). Production games build their own independent UI against `@zerostory/engine` + the compiled `dist/`.
 
-**Smoke testing**: `smoke-runner.ts` launches headless Chromium (Playwright), serves dist + shell via `createVirtualPreviewServer`, navigates with `?lang=<locale>&seed=<n>`, and collects console errors, page errors, failed requests, and result-card dimensions (repo://apps/web/src/smoke-runner.ts#L20-L50). `tests/smoke.test.ts` runs the suite against both reference worlds' `dist/` across a locale × viewport matrix (en 390×844, th 360×640), requiring `bun run build:web` and `zerostory build` first (repo://apps/web/tests/smoke.test.ts#L12-L40). Run it with `bun run smoke:web`.
+**Smoke testing**: the former `src/smoke-runner.ts` helper is deleted (dead code, zero callers); the Playwright suite lives in `tests/smoke.test.ts`, which launches headless Chromium, serves dist + shell via `createVirtualPreviewServer`, navigates with `?lang=<locale>&seed=<n>`, and collects console errors, page errors, failed requests, and result-card dimensions across a locale × viewport matrix (en 390×844, th 360×640) for both reference worlds, requiring `bun run build:web` and `zerostory build` first (repo://apps/web/tests/smoke.test.ts#L12-L43). Run it with `bun run smoke:web`.
 
 ## Reference Worlds (worlds/)
 
@@ -72,5 +86,7 @@ Two committed worlds serve as fixtures, smoke targets, and precommit build input
 
 - **`worlds/lighthouse-test/`** — `2-Night Storm Lighthouse`: 12 storylets across 2 daily chunks, 3 endings, EN + TH locales, `identity-pool.json`, 1:1 SVG scenes, layered DiceBear character rig (`assets/characters/pack.json`), and synthesized WAV audio (repo://worlds/lighthouse-test/world.json).
 - **`worlds/island-7-days/`** — `7-Day Deserted Island Survival`: 151 storylets across 7 daily chunks, 4 endings, EN + TH (repo://worlds/island-7-days/world.json).
+
+Alongside the reference worlds, `templates/web-starter/` is a committed production SvelteKit starter (Vite app + Cloudflare Workers `wrangler.toml`; not a workspace member) scaffolded into world directories by `initWebStarter` — see the Compiler and CLI Toolchain page.
 
 Both follow the source layout `world.json` + `storylets/<chunkId>/<id>.json` + `locales/<lang>/<chunkId>.json` + `assets/`; `.zerostory-i18n/<lang>.lock.json` holds the i18n baseline. The precommit build phase compiles both (`zerostory build worlds/lighthouse-test`, `zerostory build worlds/island-7-days`), and the web smoke tests consume their `dist/` output.

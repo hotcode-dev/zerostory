@@ -1,11 +1,11 @@
 ---
 type: architecture
 title: Monorepo Architecture
-description: ZeroStory is a Bun monorepo of six public packages and two apps; world source JSON flows through schema validation, the engine/harness, and the compiler exporter into a headless World Pack consumed by the web shell and Studio.
+description: ZeroStory is a Bun monorepo of six public packages, two apps, and a committed production web starter template; world source JSON flows through schema validation, the engine/harness runtime, and the compiler exporter into a headless World Pack consumed by the web shell, Studio, and the production starter.
 tags: [architecture, monorepo, bun, workspace, data-flow, build-pipeline]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-31T05:41:57.537Z
+    at: 2027-01-01T06:27:13.944Z
 sources:
   - id: openwiki-source-c707fc248bc179630434a5e3
     resource: repo://.changeset/config.json
@@ -19,17 +19,31 @@ sources:
     resource: repo://bunfig.toml
   - id: openwiki-source-5b54a58d1b51cd490b0e7162
     resource: repo://package.json
+  - id: openwiki-source-0e41e1a3ad1d86c7692fe339
+    resource: repo://packages/cli/src/commands/init.ts
   - id: openwiki-source-e7629e709fa995dba301f18f
     resource: repo://packages/compiler/src/exporter.ts
+  - id: openwiki-source-8137b6faaad2c015a1ea25c3
+    resource: repo://packages/compiler/src/scaffold-web.ts
   - id: openwiki-source-c261b3be0a22d6608cdb51a9
     resource: repo://packages/compiler/src/source-loader.ts
   - id: openwiki-source-a038f25a99dd9c7512d4a006
     resource: repo://packages/engine/package.json
+  - id: openwiki-source-47db8ab555df91361739a053
+    resource: repo://packages/engine/src/index.ts
+  - id: openwiki-source-4bbdc73b9b2a7be5e61ea203
+    resource: repo://packages/engine/src/run-archive-store.ts
+  - id: openwiki-source-f1c464dcb3ee1a862882c7ba
+    resource: repo://packages/engine/src/session.ts
   - id: openwiki-source-99bf6c42b75559b17219342f
     resource: repo://packages/schema/package.json
   - id: openwiki-source-e7546dbb2f3e1c7bd84c2d5b
     resource: repo://scripts/publish.ts
-generated: { by: "hermes", at: "2026-12-31T05:41:57.537Z" }
+  - id: openwiki-source-ea9fafb43cfd9d5d1e9cbb35
+    resource: repo://templates/web-starter/package.json
+  - id: openwiki-source-0331c0e923978fd4b9ad7533
+    resource: repo://templates/web-starter/web/src/lib/game-store.svelte.ts
+generated: { by: "hermes", at: "2027-01-01T06:27:13.944Z" }
 ---
 
 # Monorepo Architecture
@@ -43,12 +57,14 @@ The root `package.json` declares a Bun workspace over `packages/*` and `apps/*` 
 | Unit | Path | Role |
 | --- | --- | --- |
 | `@zerostory/schema` | `packages/schema` | Shared Zod source/runtime schemas + `SCHEMA_REGISTRY` (single source of truth) |
-| `@zerostory/engine` | `packages/engine` | Pure TypeScript QBN runtime, **zero runtime dependencies** |
-| `@zerostory/harness` | `packages/harness` | Static validator, TF-IDF dedup, i18n QA, Monte Carlo simulator, HTML coverage report |
-| `@zerostory/compiler` | `packages/compiler` | Source loader, fs-security, media pipeline, World Pack exporter, preview server, generators |
+| `@zerostory/engine` | `packages/engine` | Pure TypeScript QBN runtime, **zero runtime dependencies**, run-archive persistence, slide/card projection primitives |
+| `@zerostory/harness` | `packages/harness` | Static validator, TF-IDF dedup, i18n QA, Monte Carlo simulator, HTML coverage report, shared validation/simulation pipelines |
+| `@zerostory/compiler` | `packages/compiler` | Source loader, fs-security, media pipeline, World Pack exporter, preview server, generators, web starter scaffolder |
 | `@zerostory/cli` | `packages/cli` | `zerostory` binary: `--json` envelopes, portable SKILL.md installer |
 | `@zerostory/studio` | `apps/studio` | Local authoring Studio (Bun server + SvelteKit UI) |
 | `@zerostory/web` | `apps/web` | Private zero-framework 9:16 mobile preview shell (not published) |
+
+Alongside the workspace units, `templates/web-starter/` is a committed production SvelteKit starter (not a workspace member): `zerostory init --template web`, or `--with-web` on any world template, copies it into the world directory via `initWebStarter` in `@zerostory/compiler` (repo://packages/compiler/src/scaffold-web.ts#L166-L220, repo://templates/web-starter/package.json#L1-L33, repo://packages/cli/src/commands/init.ts#L13-L45).
 
 ## Dependency Graph
 
@@ -80,7 +96,7 @@ web (private: engine + schema; dev: compiler + playwright)
 2. **Load & validate** — `@zerostory/compiler`'s source loader parses the directory against `@zerostory/schema` Zod schemas; a v1 `recipe.json`-only directory is rejected with `LegacyWorldError` (no v1 backwards compatibility) (repo://packages/compiler/src/source-loader.ts#L25-L33). The loader computes a deterministic 12-hex-char SHA-256 `worldHash` over sorted `path:digest` pairs (repo://packages/compiler/src/source-loader.ts#L53-L63).
 3. **Quality gates** — `@zerostory/harness` runs static validation (world-configurable `coherenceRules`), Unicode `Intl.Segmenter` TF-IDF dedup, and locale-agnostic i18n QA; the seeded Monte Carlo simulator exercises the world with bot strategies. See the Quality Harness page.
 4. **Compile** — `exportWorld` writes a headless World Pack: `manifest.json`, `chunks/global.json`, `chunks/<chunkId>.json`, `locales/<lang>/<key>.json`, bundled asset files, and optional `assets/identity-pool.json`, defaulting to `<worldDir>/dist` (repo://packages/compiler/src/exporter.ts#L17-L64).
-5. **Consume** — the web shell boots a `ChunkLoader` with a fetch-based fetcher against the pack base URL (repo://apps/web/src/main.ts#L60-L80); Studio serves the same pack through its cookie-free preview host. Production games build their own UI against `@zerostory/engine` + the compiled `dist/`.
+5. **Consume** — the web shell boots a `ChunkLoader` with a fetch-based fetcher against the pack base URL (repo://apps/web/src/main.ts#L60-L80); Studio serves the same pack through its cookie-free preview host. Production games build their own UI against `@zerostory/engine` + the compiled `dist/` — or scaffold one from the committed `templates/web-starter` SvelteKit starter via `zerostory init --template web` / compiler `initWebStarter` (repo://packages/cli/src/commands/init.ts#L13-L45).
 
 ## Build & Verification Pipeline
 
@@ -88,7 +104,7 @@ web (private: engine + schema; dev: compiler + playwright)
 
 The Zero Factory gate `.zerofactory/precommit.sh` runs three phases — `format` (Biome `check --write`), `build` (build:packages, typecheck, build:web, then `zerostory build` for both reference worlds as test fixtures), and `test` (`bun test`) — and `.githooks/pre-commit` delegates to it as the single source of truth (repo://.zerofactory/precommit.sh#L27-L51, repo://.githooks/pre-commit#L7-L8).
 
-`bunfig.toml` enforces coverage thresholds of 0.85 line/function, ignoring tests, `cli.ts`, and the web/studio apps (repo://bunfig.toml#L1-L9). There are 20 `*.test.ts` files across `packages/*/tests`, `apps/studio/tests`, and `apps/web/tests`.
+`bunfig.toml` enforces coverage thresholds of 0.85 line/function, ignoring tests, `cli.ts`, and the web/studio apps (repo://bunfig.toml#L1-L9). There are 39 `*.test.ts` files across `packages/*/tests`, `apps/*/tests`, and the root `tests/` directory.
 
 ## Release Mechanics
 
