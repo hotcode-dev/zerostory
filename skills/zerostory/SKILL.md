@@ -68,6 +68,8 @@ The interview ends only when the frontier is empty and nothing is silently assum
 1. **Scaffold** a new world (if starting from scratch):
    ```sh
    zerostory init my-world --template minimal --json
+   # Or scaffold world + production web starter together:
+   zerostory init my-world --template minimal --with-web --json
    ```
 2. **Fetch live schemas** instead of guessing field names:
    ```sh
@@ -103,12 +105,51 @@ The interview ends only when the frontier is empty and nothing is silently assum
    ```sh
    zerostory build [worldDir] --json
    ```
-   Production websites (custom themes, UI chrome copy, birth reveals, OG cards, PWA manifests) live in each game's independent web app consuming `@zerostory/engine` and `dist/`.
+   Production websites (custom themes, UI chrome copy, birth reveals, OG cards, PWA manifests) live in each game's independent web app consuming `@zerostory/engine` and `dist/` — see **Phase 3** below.
 9. **Preview or open Studio**:
    ```sh
    zerostory preview [worldDir]
    zerostory studio [dir]
    ```
+
+## Phase 3: Production Web App & Deployment
+
+When shipping a public game website (beyond local `zerostory preview`), scaffold the official **Vite 6 + Svelte 5 + Tailwind CSS v4 + Cloudflare Workers** production starter directly into the world repository:
+
+```sh
+# Add the production web starter to an existing authored world (reads world.json metadata)
+zerostory init [worldDir] --template web --json
+```
+
+Pass `--force` only if intentionally regenerating starter files.
+
+### Customization Boundary (Never Put Presentation Config in `world.json`)
+
+- **Theme & typography:** Edit semantic CSS custom properties (`--bg`, `--surface`, `--ink`, `--accent`, `--rule`) in `web/src/app.css`.
+- **Brand, OG tags & PWA manifest:** Edit `web/src/config/site.ts` and `web/index.html` (place optional `assets/og-image.png` to auto-bundle `/og-image.png`).
+- **UI chrome copy:** Edit `web/src/i18n/index.ts` (world narrative copy stays in `world.json`, `storylets/`, and `locales/`).
+- **Social share cards (`4:5` Feed & `9:16` Story):** Customize `web/src/lib/card-renderer.ts`, which renders directly from `@zerostory/engine`'s locale-live `ShareCardSnapshot` for both live game-over screens and Past Runs.
+
+### Run Archive, Story Reel & Reshareable Past Runs (`@zerostory/engine`)
+
+`@zerostory/engine` automatically persists a compact, locale-free, URL-free slide draft (`zerostory:run-draft:<slug>`) during play and archives completed runs (`zerostory:run-archives:<slug>`, capped at 20 runs / 256 KB, surviving `worldHash` updates) alongside `CompendiumState.memorialLog`:
+
+- **Live Story Reel:** Read `view.slides` (`RunSlideView[]`, live-retranslated on `switchLocale`).
+- **Past Runs & Reshareable Cards:** Use `loadRunArchives(storage, slug)`, `findRunArchive(archives, query)`, and `await projectMemorialRun(memorialEntry, archive, globalChunk, loader)` (or `session.projectPastRun(entry)`). This lazily loads only the referenced `locales/<lang>/<chunkId>.json` files, projects live localized slides + fresh `?v=` asset URLs + character rig layers, and cleanly synthesizes a reshareable `ArchivedRunView` even for legacy runs predating archiving.
+- **Unified Card Contract:** Pass `toShareCardSnapshot(view)` for live endings and `ArchivedRunView` for Past Runs into the same card renderer. Use `extractStatTransitions(slides, statId)` to derive era paths or stat milestone timelines without custom storage.
+
+### Build, Verify & Deploy
+
+```sh
+bun install
+bun run build          # runs build:pack (dist/) then build:site (dist-site/ with __pack__/)
+bun run check          # svelte-check TypeScript verification
+bun run preview        # verify locally with HTTP Range audio support
+npx wrangler deploy    # deploy dist-site/ via Cloudflare Workers static assets (wrangler.toml)
+```
+
+- `vite.config.ts` enforces a **Zero-Zod client bundle guard** (failing `vite build` if `zod` enters the client bundle) and serves `/__pack__/` with HTTP `Range` support for iOS/Safari audio.
+- Because `vite.config.ts` sets `base: "./"` and outputs a self-contained static directory at `dist-site/`, you can also deploy `dist-site/` directly to Cloudflare Pages, Netlify, Vercel, or GitHub Pages.
 
 ## Source Layout
 

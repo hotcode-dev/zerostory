@@ -7,6 +7,8 @@ export interface LifeChronicleEntry {
   phase: number;
   age?: number;
   title: string;
+  choiceLabel?: string;
+  actionId?: string;
   summary: string;
   bgTag?: string;
   bgUrl?: string;

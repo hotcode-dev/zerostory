@@ -38,6 +38,8 @@ import {
 } from "./command-reducer.ts";
 import {
   type CompendiumView,
+  type MemorialEntry,
+  type MemorialEntryView,
   createEmptyCompendium,
   loadCompendium,
   projectCompendiumView,
@@ -64,6 +66,25 @@ import { isNpcAvailable } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { SeededRNG } from "./rng.ts";
 import { DeterministicButtonRouter } from "./router.ts";
+import {
+  type RunArchiveRecord,
+  type RunSlideNpcRef,
+  type RunSlideRecord,
+  capRunSlides,
+  clearRunDraft,
+  findRunArchive,
+  loadRunArchives,
+  loadRunDraft,
+  recordRunArchive,
+  saveRunDraft,
+} from "./run-archive-store.ts";
+import {
+  type ArchivedRunView,
+  type RunSlideView,
+  projectMemorialRun,
+  projectRunSlides,
+  slidesToChronicleEntries,
+} from "./run-projection.ts";
 import {
   type HydrationStatus,
   type StateStorage,
@@ -285,6 +306,7 @@ export interface SessionView {
   activeFocusId?: string;
   journal: JournalEntryView[];
   chronicle: LifeChronicleEntry[];
+  slides: RunSlideView[];
   idleBgUrl?: string;
   idleBgAsset?: AssetManifestEntry;
   idleAudioUrl?: string;
@@ -381,7 +403,7 @@ export class GameSession {
   private lastDeflectionReason: DeflectionReason | null = null;
   private lastOutcomeNpcId: string | null = null;
   private journal: JournalEntry[] = [];
-  private chronicle: LifeChronicleEntry[] = [];
+  private runTrace: RunSlideRecord[] = [];
   private recordedTerminalRun = false;
   private choiceTraceLength = 0;
   private mutexChain: Promise<void> = Promise.resolve();
@@ -485,42 +507,53 @@ export class GameSession {
     return this.loader.translate(pres.labelKey, state);
   }
 
-  private pushChronicleEntry(entry: LifeChronicleEntry): void {
-    this.chronicle.push(entry);
-    if (this.chronicle.length > 40) {
-      this.chronicle = [this.chronicle[0] as LifeChronicleEntry, ...this.chronicle.slice(-39)];
-    }
-  }
-
-  private seedBirthChronicle(state: GameState, globalChunk: GlobalChunk): void {
-    const persona = this.resolvePersona(state, this.loader.getLocale());
-    const badge = this.resolveBadgeLabel(state, globalChunk);
-    const title = persona ? `${persona.displayName} · ${persona.job}` : `#${state.seed}`;
-    const summary = persona
-      ? [persona.subtitle, persona.rarityLabel].filter(Boolean).join(" · ")
-      : "";
-    this.pushChronicleEntry({
-      id: `birth-${state.seed}`,
-      kind: "birth",
-      turn: state.turn,
-      phase: state.phase,
-      ...(state.age !== undefined ? { age: state.age } : {}),
-      title,
-      summary,
-      ...(badge ? { badge } : {}),
-      statSnapshot: { ...state.stats },
+  private pushSlideRecord(record: RunSlideRecord, worldHash: string, seed: number): void {
+    this.runTrace = capRunSlides([...this.runTrace, record]);
+    saveRunDraft(this.storage, this.loader.getManifest().slug, {
+      v: 1,
+      worldHash,
+      seed,
+      slides: this.runTrace,
     });
   }
 
-  private recordChoiceChronicle(
+  private seedBirthSlide(state: GameState, globalChunk: GlobalChunk): void {
+    this.pushSlideRecord(
+      {
+        kind: "birth",
+        turn: state.turn,
+        phase: state.phase,
+        ...(state.age !== undefined ? { age: state.age } : {}),
+        stats: { ...state.stats },
+      },
+      globalChunk.worldHash,
+      state.seed,
+    );
+  }
+
+  private extractSlideNpcRef(state: GameState): RunSlideNpcRef | undefined {
+    const npcId = state.activeNpcId;
+    if (!npcId || !state.cast) return undefined;
+    const npc = state.cast[npcId];
+    if (!npc) return undefined;
+    return {
+      templateId: npc.templateId,
+      nameIndex: npc.nameIndex,
+      affinity: npc.affinity,
+      ...(npc.countryIndex !== undefined ? { countryIndex: npc.countryIndex } : {}),
+      ...(npc.traitIndices.length > 0 ? { traitIndices: [...npc.traitIndices] } : {}),
+    };
+  }
+
+  private recordChoiceSlide(
     beforeState: GameState,
     afterState: GameState,
     storylet: Storylet,
+    actionId: string | undefined,
     outcomeTextKey: string,
     delta: TurnDelta,
     globalChunk: GlobalChunk,
   ): void {
-    const persona = this.resolvePersona(afterState, this.loader.getLocale());
     const beforeBadge = this.resolveBadgeLabel(beforeState, globalChunk);
     const afterBadge = this.resolveBadgeLabel(afterState, globalChunk);
     const badgeChanged = beforeBadge !== afterBadge && afterBadge !== undefined;
@@ -528,7 +561,7 @@ export class GameSession {
       delta.addedFlags.some((f) => f.includes("job_")) ||
       delta.removedFlags.some((f) => f.includes("job_"));
     const milestoneAdded = delta.addedMilestones.length > 0;
-    const kind: LifeChronicleEntry["kind"] = badgeChanged
+    const kind: RunSlideRecord["kind"] = badgeChanged
       ? "era"
       : milestoneAdded
         ? "milestone"
@@ -536,46 +569,59 @@ export class GameSession {
           ? "career"
           : "choice";
 
-    this.pushChronicleEntry({
-      id: `turn-${afterState.turn}-${storylet.id}`,
-      kind,
-      turn: afterState.turn,
-      phase: afterState.phase,
-      ...(afterState.age !== undefined ? { age: afterState.age } : {}),
-      title: this.loader.translate(storylet.titleKey, beforeState, { persona }),
-      summary: this.loader.translate(outcomeTextKey, afterState, { persona }),
-      bgTag: storylet.bgTag,
-      bgUrl: this.loader.getAssetUrl(storylet.bgTag),
-      ...(afterBadge ? { badge: afterBadge } : {}),
-      statSnapshot: { ...afterState.stats },
-    });
+    const canonicalOutcomeKey = actionId
+      ? `storylet.${storylet.id}.action.${actionId}.outcome`
+      : undefined;
+    const npcRef = this.extractSlideNpcRef(beforeState);
+
+    this.pushSlideRecord(
+      {
+        kind,
+        turn: afterState.turn,
+        phase: afterState.phase,
+        ...(afterState.age !== undefined ? { age: afterState.age } : {}),
+        chunkId: storylet.chunkId,
+        storyletId: storylet.id,
+        ...(actionId ? { actionId } : {}),
+        ...(outcomeTextKey && outcomeTextKey !== canonicalOutcomeKey
+          ? { outcomeKey: outcomeTextKey }
+          : {}),
+        bgTag: storylet.bgTag,
+        stats: { ...afterState.stats },
+        ...(npcRef ? { npcRef } : {}),
+      },
+      globalChunk.worldHash,
+      afterState.seed,
+    );
   }
 
   private recordTerminalRun(state: GameState, ending: Ending, globalChunk: GlobalChunk): void {
     if (this.recordedTerminalRun) return;
     this.recordedTerminalRun = true;
-    const persona = this.resolvePersona(state, this.loader.getLocale());
-    const badge = this.resolveBadgeLabel(state, globalChunk);
-    this.pushChronicleEntry({
-      id: `ending-${ending.id}-${state.turn}`,
-      kind: "ending",
-      turn: state.turn,
-      phase: state.phase,
-      ...(state.age !== undefined ? { age: state.age } : {}),
-      title: this.loader.translate(ending.titleKey, state, { persona }),
-      summary: this.loader.translate(ending.epilogueKey, state, { persona }),
-      bgTag: ending.bgTag,
-      bgUrl: this.loader.getAssetUrl(ending.bgTag),
-      ...(badge ? { badge } : {}),
-      statSnapshot: { ...state.stats },
-    });
+    const slug = this.loader.getManifest().slug;
+    const endedAt = this.getNow();
+
+    this.runTrace = capRunSlides([
+      ...this.runTrace,
+      {
+        kind: "ending",
+        turn: state.turn,
+        phase: state.phase,
+        ...(state.age !== undefined ? { age: state.age } : {}),
+        endingId: ending.id,
+        bgTag: ending.bgTag,
+        stats: { ...state.stats },
+      },
+    ]);
+    clearRunDraft(this.storage, slug);
+
     if (!this.storage) return;
 
     const archetype = evaluateArchetype(state, globalChunk);
     const topMilestoneIds = selectTopMilestones(state.milestones, 3, globalChunk.milestones);
-    recordCompletedRun(this.storage, this.loader.getManifest().slug, {
+    recordCompletedRun(this.storage, slug, {
       seed: state.seed,
-      endedAt: this.getNow(),
+      endedAt,
       endingId: ending.id,
       ...(archetype ? { archetypeId: archetype.id } : {}),
       earnedMilestoneIds: state.milestones,
@@ -587,6 +633,37 @@ export class GameSession {
       ...(state.startAge !== undefined ? { startAge: state.startAge } : {}),
       ...(state.age !== undefined ? { finalAge: state.age } : {}),
       ...(this.activeDailyDate ? { dailyDate: this.activeDailyDate } : {}),
+    });
+
+    const chunkIds: string[] = [];
+    const seenChunks = new Set<string>();
+    for (const slide of this.runTrace) {
+      if (slide.chunkId && slide.chunkId !== "global" && !seenChunks.has(slide.chunkId)) {
+        seenChunks.add(slide.chunkId);
+        chunkIds.push(slide.chunkId);
+      }
+    }
+
+    recordRunArchive(this.storage, slug, {
+      seed: state.seed,
+      endedAt,
+      endingId: ending.id,
+      ...(archetype ? { archetypeId: archetype.id } : {}),
+      topMilestoneIds,
+      finalPhase: state.phase,
+      finalTurn: state.turn,
+      finalFocusTicks: state.focusTicks ?? 0,
+      ...(state.startAge !== undefined ? { startAge: state.startAge } : {}),
+      ...(state.age !== undefined ? { finalAge: state.age } : {}),
+      ...(this.activeDailyDate ? { dailyDate: this.activeDailyDate } : {}),
+      chunkIds,
+      snapshot: {
+        stats: { ...state.stats },
+        axes: { ...state.axes },
+        flags: [...state.flags],
+        ...(ending.bgTag ? { endingBgTag: ending.bgTag } : {}),
+      },
+      slides: this.runTrace,
     });
   }
 
@@ -742,7 +819,7 @@ export class GameSession {
       this.hydrationStatus = status;
       this.turnDelta = null;
       this.journal = [];
-      this.chronicle = [];
+      this.runTrace = [];
       this.recordedTerminalRun = false;
       this.choiceTraceLength = Math.max(0, state.turn - 1) + (state.focusTicks ?? 0);
 
@@ -752,7 +829,18 @@ export class GameSession {
           persona: rollPersonaIndices(state.seed, identityPool, manifest.defaultLocale),
         };
       }
-      this.seedBirthChronicle(state, globalChunk);
+      const restoredDraft =
+        status === "restored"
+          ? loadRunDraft(this.storage, manifest.slug, globalChunk.worldHash, state.seed)
+          : null;
+      if (restoredDraft && restoredDraft.length > 0) {
+        this.runTrace = restoredDraft;
+      } else {
+        if (status !== "restored") {
+          clearRunDraft(this.storage, manifest.slug);
+        }
+        this.seedBirthSlide(state, globalChunk);
+      }
 
       if (globalChunk.focusLoop) {
         const reconciled = reconcileActiveFocus(state, globalChunk);
@@ -839,10 +927,11 @@ export class GameSession {
       this.hydrationStatus = "fresh";
       this.turnDelta = null;
       this.journal = [];
-      this.chronicle = [];
+      this.runTrace = [];
       this.recordedTerminalRun = false;
       this.choiceTraceLength = 0;
-      this.seedBirthChronicle(state, globalChunk);
+      clearRunDraft(this.storage, manifest.slug);
+      this.seedBirthSlide(state, globalChunk);
 
       const allLoaded = this.loader.getAllLoadedStorylets(state.loadedChunkIds);
       return this.openStoryletForTurn(state, allLoaded, globalChunk);
@@ -889,10 +978,12 @@ export class GameSession {
       this.lastDeflectionReason = null;
       this.turnDelta = projectTurnDelta(diffLog, globalChunk, afterEffects);
       this.choiceTraceLength += 1;
-      this.recordChoiceChronicle(
+      const chosenActionId = input.kind === "button" ? input.actionId : undefined;
+      this.recordChoiceSlide(
         this.state,
         afterEffects,
         this.currentStorylet,
+        chosenActionId,
         routeResult.outcomeTextKey,
         this.turnDelta,
         globalChunk,
@@ -1081,6 +1172,25 @@ export class GameSession {
 
   getLoader(): ChunkLoader {
     return this.loader;
+  }
+
+  getArchivedRuns(): RunArchiveRecord[] {
+    const slug = this.loader.getManifest().slug;
+    return loadRunArchives(this.storage, slug).runs;
+  }
+
+  async projectPastRun(entry: MemorialEntry | MemorialEntryView): Promise<ArchivedRunView> {
+    const slug = this.loader.getManifest().slug;
+    const globalChunk = this.loader.getGlobalChunk();
+    const archives = loadRunArchives(this.storage, slug);
+    const matched = findRunArchive(archives, {
+      seed: entry.seed,
+      endingId: entry.endingId,
+      endedAt: entry.endedAt,
+      finalPhase: entry.finalPhase,
+      finalTurn: entry.finalTurn,
+    });
+    return projectMemorialRun(entry, matched, globalChunk, this.loader);
   }
 
   async getAssetSvg(bgTag: string): Promise<string> {
@@ -1688,6 +1798,20 @@ export class GameSession {
     const activeNpcView =
       state.activeNpcId && cast ? cast.find((n) => n.id === state.activeNpcId) : undefined;
 
+    const slides = projectRunSlides(
+      this.runTrace,
+      {
+        seed: state.seed,
+        startAge: state.startAge,
+        flags: state.flags,
+        persona,
+        axes: state.axes,
+      },
+      globalChunk,
+      this.loader,
+    );
+    const chronicle = slidesToChronicleEntries(slides);
+
     return {
       state,
       hydrationStatus: this.hydrationStatus,
@@ -1734,7 +1858,8 @@ export class GameSession {
       ...(focusInfo.focusModes ? { focusModes: focusInfo.focusModes } : {}),
       ...(focusInfo.activeFocusId ? { activeFocusId: focusInfo.activeFocusId } : {}),
       journal,
-      chronicle: [...this.chronicle],
+      chronicle,
+      slides,
       ...(focusInfo.idleBgUrl ? { idleBgUrl: focusInfo.idleBgUrl } : {}),
       ...(focusInfo.idleBgAsset ? { idleBgAsset: focusInfo.idleBgAsset } : {}),
       ...(focusInfo.idleAudioUrl ? { idleAudioUrl: focusInfo.idleAudioUrl } : {}),

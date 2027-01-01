@@ -17,7 +17,7 @@ function printHelp(): void {
   process.stdout.write(`zerostory v${getCliVersion()} — Deterministic interactive fiction toolchain
 
 Usage:
-  zerostory init [dir] [--template minimal|lighthouse] [--json]
+  zerostory init [dir] [--template minimal|lighthouse|web] [--with-web] [--force] [--json]
   zerostory schema <world|storylet|locale|identity|manifest|diagnostics|all> [--json]
   zerostory validate [worldDir] [--only static,dedup,i18n,media] [--chunk <id>] [--storylet <id>] [--locale <lang>] [--limit 50|--all] [--strict] [--json]
   zerostory i18n diff [worldDir] [--locale <lang>] [--update-lock] [--all-locales] [--allow-partial] [--json]

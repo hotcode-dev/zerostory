@@ -33,3 +33,11 @@ export function resolveLighthouseTemplateDir(): string | undefined {
   const candidate = resolve(here, "../../../worlds/lighthouse-test");
   return existsSync(join(candidate, "world.json")) ? candidate : undefined;
 }
+
+export function resolveWebStarterDir(): string {
+  const here = import.meta.dir;
+  return resolveCandidate(
+    [resolve(here, "../../../templates/web-starter"), resolve(here, "../assets/web-starter")],
+    "templates/web-starter",
+  );
+}

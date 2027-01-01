@@ -419,6 +419,55 @@ export class ChunkLoader {
     return allIds;
   }
 
+  /**
+   * Lazily fetch only locale JSON files (`locales/<currentLocale>/<chunkId>.json`)
+   * without fetching storylet chunks. When `ignoreMissing` is true, chunks that were
+   * removed in a newer World Pack version are skipped instead of throwing.
+   */
+  async ensureLocaleChunks(
+    chunkIds: ReadonlyArray<string>,
+    options: { ignoreMissing?: boolean } = {},
+  ): Promise<string[]> {
+    const manifest = this.getManifest();
+    const locale = this.currentLocale;
+    const localeMap = this.getLocaleMap(locale);
+    const ignoreMissing = options.ignoreMissing ?? false;
+
+    const uniqueIds: string[] = [];
+    const seen = new Set<string>();
+    for (const id of chunkIds) {
+      if (!id || id === "global" || seen.has(id)) continue;
+      seen.add(id);
+      if (ignoreMissing && !Object.hasOwn(manifest.chunks, id)) {
+        continue;
+      }
+      uniqueIds.push(id);
+    }
+
+    const loaded: string[] = [];
+    await Promise.all(
+      uniqueIds.map(async (chunkId) => {
+        if (localeMap.has(chunkId)) {
+          loaded.push(chunkId);
+          return;
+        }
+        try {
+          const raw = await this.fetchJsonWithRetry(
+            this.buildUrl(`locales/${locale}/${chunkId}.json`),
+          );
+          localeMap.set(chunkId, assertLocaleChunk(raw));
+          loaded.push(chunkId);
+        } catch (err) {
+          if (!ignoreMissing) {
+            throw err;
+          }
+        }
+      }),
+    );
+
+    return loaded;
+  }
+
   private prefetchForChunk(chunkId: string): void {
     const manifest = this.manifest;
     if (!manifest) return;

@@ -1,0 +1,33 @@
+{
+  "name": "my-world",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive fiction powered by ZeroStory.",
+  "scripts": {
+    "validate": "zerostory validate . --strict --json",
+    "i18n:diff": "zerostory i18n diff . --all-locales --json",
+    "simulate": "zerostory simulate . --runs 5000 --seed 42 --report --json",
+    "build:pack": "zerostory build . --strict --json",
+    "build:site": "vite build",
+    "build": "bun run build:pack && bun run build:site",
+    "dev": "vite",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "deploy": "npx wrangler deploy"
+  },
+  "dependencies": {
+    "@zerostory/engine": "^0.1.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@tailwindcss/vite": "^4.1.0",
+    "@zerostory/cli": "^0.1.0",
+    "@zerostory/schema": "^0.1.0",
+    "svelte": "^5.25.0",
+    "svelte-check": "^4.1.6",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0"
+  }
+}

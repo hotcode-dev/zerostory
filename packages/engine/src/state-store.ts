@@ -36,6 +36,7 @@ export type HydrationStatus = "fresh" | "restored" | "reset_world_changed" | "in
 export interface StateStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
 
 export interface StateDiffEntry {

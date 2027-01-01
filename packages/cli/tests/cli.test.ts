@@ -379,8 +379,8 @@ describe("@zerostory/cli", () => {
       [...SUMMARY_KEYS, "sampleTraces", "reportJsonPath", "reportHtmlPath"].sort(),
     );
     expect(env.data.sampleTraces?.length).toBeLessThanOrEqual(1);
-    expect(env.data.reportJsonPath).toBe(join(worldDir, "report.json"));
-    expect(env.data.reportHtmlPath).toBe(join(worldDir, "report.html"));
+    expect(env.data.reportJsonPath).toBe(join(realpathSync(worldDir), "report.json"));
+    expect(env.data.reportHtmlPath).toBe(join(realpathSync(worldDir), "report.html"));
 
     const reportJson = JSON.parse(readFileSync(join(worldDir, "report.json"), "utf8")) as {
       worldTitle: string;
@@ -409,5 +409,47 @@ describe("@zerostory/cli", () => {
       tmp,
     );
     expect(JSON.parse(singleAgain.stdout)).toEqual(singleEnv);
+  });
+
+  test("init --with-web and init --template web scaffold production web starter cleanly", () => {
+    const tmp = makeTemp("zs-web-cli-");
+    const greenfield = join(tmp, "greenfield-game");
+
+    const gfRes = runCli(
+      ["init", greenfield, "--template", "minimal", "--with-web", "--json"],
+      tmp,
+    );
+    expect(gfRes.exitCode).toBe(0);
+    const gfEnv = JSON.parse(gfRes.stdout) as { ok: boolean; data: { withWeb: boolean } };
+    expect(gfEnv.ok).toBe(true);
+    expect(gfEnv.data.withWeb).toBe(true);
+    expect(existsSync(join(greenfield, "world.json"))).toBe(true);
+    expect(existsSync(join(greenfield, "vite.config.ts"))).toBe(true);
+    expect(existsSync(join(greenfield, "wrangler.toml"))).toBe(true);
+    expect(existsSync(join(greenfield, "web/src/App.svelte"))).toBe(true);
+
+    // Greenfield world still validates & builds cleanly alongside web starter
+    expect(runCli(["validate", greenfield, "--json"], tmp).exitCode).toBe(0);
+    expect(runCli(["build", greenfield, "--json"], tmp).exitCode).toBe(0);
+
+    // Adding web starter onto an existing world via --template web
+    const existing = join(tmp, "existing-world");
+    expect(runCli(["init", existing, "--template", "minimal", "--json"], tmp).exitCode).toBe(0);
+    const addWeb = runCli(["init", existing, "--template", "web", "--json"], tmp);
+    expect(addWeb.exitCode).toBe(0);
+    const addEnv = JSON.parse(addWeb.stdout) as {
+      ok: boolean;
+      data: { template: string; slug: string };
+    };
+    expect(addEnv.ok).toBe(true);
+    expect(addEnv.data.template).toBe("web");
+    expect(addEnv.data.slug).toBe("existing-world");
+    expect(existsSync(join(existing, "web/src/lib/card-renderer.ts"))).toBe(true);
+
+    // Non-destructive guard without --force
+    const retryNoForce = runCli(["init", existing, "--template", "web", "--json"], tmp);
+    expect(retryNoForce.exitCode).toBe(2);
+    const retryForce = runCli(["init", existing, "--template", "web", "--force", "--json"], tmp);
+    expect(retryForce.exitCode).toBe(0);
   });
 });

@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 const ROOT_DIR = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT_DIR, ".zerofactory", "prestart.sh");
-const BASH = "/usr/bin/bash";
+const BASH = Bun.which("bash") ?? "/bin/bash";
 
 // Fake bun stub: deterministic offline stand-in for the real runtime.
 // `bun --version` -> fixed version; `bun install` -> creates node_modules

@@ -9,5 +9,6 @@ export * from "./media/asset-bundler.ts";
 export * from "./media/image-probe.ts";
 export * from "./media/svg-sanitizer.ts";
 export * from "./preview-server.ts";
+export * from "./scaffold-web.ts";
 export * from "./scaffold.ts";
 export * from "./source-loader.ts";
