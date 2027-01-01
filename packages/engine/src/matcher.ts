@@ -165,6 +165,26 @@ function pickCandidateNpc(
   return candidates[rng.nextInt(candidates.length)];
 }
 
+function nullMatchResult(rng: SeededRNG): MatchStoryletResult {
+  return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+}
+
+function finalizePicked(
+  picked: Storylet | null,
+  eligibleNpcsByStorylet: Map<string, NpcRecord[]>,
+  rng: SeededRNG,
+): MatchStoryletResult {
+  if (!picked) {
+    return nullMatchResult(rng);
+  }
+  let activeNpcId: string | undefined;
+  if (picked.targetNpc) {
+    const candidates = eligibleNpcsByStorylet.get(picked.id) ?? [];
+    activeNpcId = pickCandidateNpc(candidates, picked.targetNpc, rng)?.id;
+  }
+  return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
+}
+
 function collectEligibleStorylets(
   state: GameState,
   storylets: ReadonlyArray<Storylet>,
@@ -252,19 +272,11 @@ export function selectBeatCheckpointOnly(
     castConfig,
   );
   if (eligible.length === 0) {
-    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+    return nullMatchResult(rng);
   }
   const pool = splitReadyPool(state, eligible);
   const picked = pickFromBeatCheckpoints(pool, rng);
-  if (!picked) {
-    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
-  }
-  let activeNpcId: string | undefined;
-  if (picked.targetNpc) {
-    const candidates = eligibleNpcsByStorylet.get(picked.id) ?? [];
-    activeNpcId = pickCandidateNpc(candidates, picked.targetNpc, rng)?.id;
-  }
-  return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
+  return finalizePicked(picked, eligibleNpcsByStorylet, rng);
 }
 
 function predicateMatchesPositiveHeldItem(predicate: Predicate, state: GameState): boolean {
@@ -374,7 +386,7 @@ export function selectNonBeatStorylet(
     castConfig,
   );
   if (eligible.length === 0) {
-    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+    return nullMatchResult(rng);
   }
   const pool = splitReadyPool(state, eligible);
   const picked = rng.pickWeighted(
@@ -388,15 +400,7 @@ export function selectNonBeatStorylet(
       ),
     })),
   );
-  if (!picked) {
-    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
-  }
-  let activeNpcId: string | undefined;
-  if (picked.targetNpc) {
-    const candidates = eligibleNpcsByStorylet.get(picked.id) ?? [];
-    activeNpcId = pickCandidateNpc(candidates, picked.targetNpc, rng)?.id;
-  }
-  return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
+  return finalizePicked(picked, eligibleNpcsByStorylet, rng);
 }
 
 export function selectNextStorylet(
@@ -413,7 +417,7 @@ export function selectNextStorylet(
   );
 
   if (eligible.length === 0) {
-    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
+    return nullMatchResult(rng);
   }
 
   const pool = splitReadyPool(state, eligible);
@@ -433,15 +437,5 @@ export function selectNextStorylet(
           })),
         );
 
-  if (!picked) {
-    return { storylet: null, activeNpcId: undefined, nextRngState: rng.getState() };
-  }
-
-  let activeNpcId: string | undefined;
-  if (picked.targetNpc) {
-    const candidates = eligibleNpcsByStorylet.get(picked.id) ?? [];
-    activeNpcId = pickCandidateNpc(candidates, picked.targetNpc, rng)?.id;
-  }
-
-  return { storylet: picked, activeNpcId, nextRngState: rng.getState() };
+  return finalizePicked(picked, eligibleNpcsByStorylet, rng);
 }
