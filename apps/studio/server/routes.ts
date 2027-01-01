@@ -41,6 +41,7 @@ import {
   type Predicate,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
+  type StoryletSource,
   StoryletSourceSchema,
   type StoryletTargetNpc,
   WorldSourceConfigSchema,
@@ -181,6 +182,63 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
       ...headers,
     },
   });
+}
+
+// Shared If-Match / strong-ETag precondition guard for mutation routes.
+// Returns null when the precondition holds, otherwise the error Response.
+export function enforceIfMatchEtag(
+  req: Request,
+  safePath: string,
+  fileLabel: string,
+  extraBody?: (currentBytes: Buffer) => Record<string, unknown>,
+): Response | null {
+  const ifMatch = req.headers.get("if-match");
+  if (!ifMatch) {
+    return jsonResponse({ error: "If-Match header required." }, 428);
+  }
+  if (!isStrongQuotedEtag(ifMatch)) {
+    return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
+  }
+  const currentBytes = readFileSync(safePath);
+  const currentEtag = sha256Quoted(currentBytes);
+  if (ifMatch.trim() !== currentEtag) {
+    return jsonResponse(
+      {
+        error: `Precondition failed: ${fileLabel} changed on disk.`,
+        etag: currentEtag,
+        ...extraBody?.(currentBytes),
+      },
+      412,
+      { ETag: currentEtag },
+    );
+  }
+  return null;
+}
+
+// Shared write-and-respond shape for storylet mutations: atomically persist
+// the parsed storylet, then answer with the rotated ETag + refreshed payload.
+export function writeStoryletAndRespond(
+  world: DiscoveredWorld,
+  safePath: string,
+  parsedData: StoryletSource,
+  status: number,
+  extraBody?: Record<string, unknown>,
+): Response {
+  const nextText = `${JSON.stringify(parsedData, null, 2)}\n`;
+  writeFileAtomic(safePath, nextText);
+  const nextEtag = sha256Quoted(nextText);
+  const refreshed = buildStoryletsPayload(world);
+  return jsonResponse(
+    {
+      ok: true,
+      ...extraBody,
+      etag: nextEtag,
+      stale: true,
+      payload: refreshed,
+    },
+    status,
+    { ETag: nextEtag },
+  );
 }
 
 function buildEnvelope(
@@ -1119,25 +1177,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         return jsonResponse({ error: `Symlink rejected for ${relFile}.` }, 400);
       }
 
-      const ifMatch = req.headers.get("if-match");
-      if (!ifMatch) {
-        return jsonResponse({ error: "If-Match header required." }, 428);
-      }
-      if (!isStrongQuotedEtag(ifMatch)) {
-        return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
-      }
-      const currentBytes = readFileSync(safePath);
-      const currentEtag = sha256Quoted(currentBytes);
-      if (ifMatch.trim() !== currentEtag) {
-        return jsonResponse(
-          {
-            error: `Precondition failed: ${relFile} changed on disk.`,
-            etag: currentEtag,
-          },
-          412,
-          { ETag: currentEtag },
-        );
-      }
+      const precondition = enforceIfMatchEtag(req, safePath, relFile);
+      if (precondition) return precondition;
 
       if (req.method === "PUT") {
         let body: unknown;
@@ -1161,20 +1202,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             400,
           );
         }
-        const nextText = `${JSON.stringify(parsed.data, null, 2)}\n`;
-        writeFileAtomic(safePath, nextText);
-        const nextEtag = sha256Quoted(nextText);
-        const refreshed = buildStoryletsPayload(world);
-        return jsonResponse(
-          {
-            ok: true,
-            etag: nextEtag,
-            stale: true,
-            payload: refreshed,
-          },
-          200,
-          { ETag: nextEtag },
-        );
+        return writeStoryletAndRespond(world, safePath, parsed.data, 200);
       }
 
       if (req.method === "DELETE") {
@@ -1237,13 +1265,6 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // PUT /api/projects/:slug/world
     if (action === "world" && req.method === "PUT") {
-      const ifMatch = req.headers.get("if-match");
-      if (!ifMatch) {
-        return jsonResponse({ error: "If-Match header required." }, 428);
-      }
-      if (!isStrongQuotedEtag(ifMatch)) {
-        return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
-      }
       let safePath: string;
       try {
         safePath = confinePath(world.dir, "world.json", "world.json");
@@ -1254,19 +1275,10 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
 
-      const currentBytes = readFileSync(safePath);
-      const currentEtag = sha256Quoted(currentBytes);
-      if (ifMatch.trim() !== currentEtag) {
-        return jsonResponse(
-          {
-            error: "Precondition failed: world.json changed on disk.",
-            etag: currentEtag,
-            world: JSON.parse(currentBytes.toString("utf8")),
-          },
-          412,
-          { ETag: currentEtag },
-        );
-      }
+      const precondition = enforceIfMatchEtag(req, safePath, "world.json", (currentBytes) => ({
+        world: JSON.parse(currentBytes.toString("utf8")),
+      }));
+      if (precondition) return precondition;
 
       let body: unknown;
       try {
@@ -1622,22 +1634,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         if (existsSync(safePath)) {
           return jsonResponse({ error: `Storylet "${relFile}" already exists.` }, 409);
         }
-        const nextText = `${JSON.stringify(parsed.data, null, 2)}\n`;
-        writeFileAtomic(safePath, nextText);
-        const nextEtag = sha256Quoted(nextText);
-        const refreshed = buildStoryletsPayload(world);
-        return jsonResponse(
-          {
-            ok: true,
-            id,
-            chunkId,
-            etag: nextEtag,
-            stale: true,
-            payload: refreshed,
-          },
-          201,
-          { ETag: nextEtag },
-        );
+        return writeStoryletAndRespond(world, safePath, parsed.data, 201, { id, chunkId });
       } catch (err) {
         return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
