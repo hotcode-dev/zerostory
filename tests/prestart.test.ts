@@ -123,6 +123,8 @@ describe("prestart.sh metadata", () => {
 });
 
 describe("warm run in this worktree", () => {
+  // Each prestart.sh warm run takes ~5s on slow hosts (full biome + build
+  // probes); two consecutive runs plus git probes exceed bun's 5s default.
   it("exits 0, prints the contract block, and stays idempotent + git-clean", () => {
     const before = gitOutput("status", "--porcelain");
     const branch = gitOutput("rev-parse", "--abbrev-ref", "HEAD");
@@ -156,7 +158,7 @@ describe("warm run in this worktree", () => {
     expect(second.stdout).toBe(first.stdout);
 
     expect(gitOutput("status", "--porcelain")).toBe(before);
-  });
+  }, 60_000);
 });
 
 describe("hard block when the runtime is missing", () => {

@@ -118,6 +118,8 @@ describe("@zerostory/studio v2 server", () => {
     expect(getWorldOpKey(join(root, "siam-alias-local"))).toBe(getWorldOpKey(extWorldA));
   });
 
+  // Heavy integration test (auth + ETag flows + simulate/build/export) runs
+  // ~5s on slow hosts, over bun's 5s default; 60s keeps the gate deterministic.
   test("handles auth, ETag 428/412, weak/* rejection, validation, simulate, build, export, and cookie-free preview", async () => {
     const root = makeTemp("zs-studio-ext-");
     const worldDir = join(root, "lighthouse-copy");
@@ -543,7 +545,7 @@ describe("@zerostory/studio v2 server", () => {
     } finally {
       srv.stop();
     }
-  });
+  }, 60_000);
 
   test("reports hasCharacterPack, characterPack, and MISSING_CHARACTER_PACK warning when pack is absent", async () => {
     const root = makeTemp("zs-studio-rig-");
@@ -790,6 +792,98 @@ describe("@zerostory/studio v2 server", () => {
       );
       expect(badWorld.status).toBe(400);
       expect(ctx.activeWorldOps.has(opKey)).toBe(false);
+    } finally {
+      ctx.hub.closeAll();
+    }
+  });
+
+  test("storylet mutation guard: shared worldConfig/chunk-allowlist preamble pins 400 bodies on all three storylet write routes and guard order", async () => {
+    const root = makeTemp("zs-studio-mutguard-");
+    const worldDir = join(root, "lighthouse-copy");
+    cpSync(LIGHTHOUSE_DIR, worldDir, { recursive: true });
+    const worldJsonPath = join(worldDir, "world.json");
+    const goodWorldJson = readFileSync(worldJsonPath, "utf8");
+
+    const ctx: StudioContext = {
+      rootDir: root,
+      uiBuildDir: join(root, "unused-ui-build"),
+      launchSecret: "storylet-guard-secret",
+      studioPort: 4173,
+      previewPort: 0,
+      studioHost: "127.0.0.1",
+      previewHost: "localhost",
+      hub: new StudioEventHub(),
+      activeWorldOps: new Set<string>(),
+    };
+    const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(ctx.launchSecret)}`;
+    const apiReq = (method: string, path: string, body?: unknown): Request =>
+      new Request(`http://127.0.0.1:4173${path}`, {
+        method,
+        headers: {
+          Host: "127.0.0.1:4173",
+          Cookie: cookie,
+          Origin: "http://127.0.0.1:4173",
+          "Content-Type": "application/json",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    // The three routes sharing the guard preamble: locale-overlay PUT,
+    // storylet-item PUT, and storylet-create POST.
+    const guardRoutes: Array<{ make: (chunkId: string) => Request }> = [
+      {
+        make: (chunkId) =>
+          apiReq("PUT", `/api/projects/lighthouse-test/storylets/${chunkId}/s01_arrival/locale/th`),
+      },
+      {
+        make: (chunkId) => apiReq("PUT", `/api/projects/lighthouse-test/storylets/${chunkId}/s99`),
+      },
+      {
+        make: (chunkId) =>
+          apiReq("POST", "/api/projects/lighthouse-test/storylets", {
+            chunkId,
+            storylet: {},
+          }),
+      },
+    ];
+
+    try {
+      // Phase 1: world.json is valid JSON but schema-invalid (maxPhase < 1)
+      // -> every guarded route must 400 with the schema-validation body.
+      const brokenWorld = JSON.parse(goodWorldJson) as Record<string, unknown>;
+      brokenWorld.maxPhase = -1;
+      writeFileSync(worldJsonPath, JSON.stringify(brokenWorld, null, 2));
+      for (const route of guardRoutes) {
+        const res = await handleStudioRequest(route.make("chunk_day1"), ctx);
+        expect(res.status).toBe(400);
+        expect((await res.json()) as { error: string }).toEqual({
+          error: "world.json failed schema validation.",
+        });
+      }
+
+      // Phase 2: guard order — the schema-validation null-check fires BEFORE
+      // the chunk allowlist, even when the chunk is also undeclared.
+      const orderRes = await handleStudioRequest(
+        apiReq("POST", "/api/projects/lighthouse-test/storylets", {
+          chunkId: "chunk_missing",
+          storylet: {},
+        }),
+        ctx,
+      );
+      expect(orderRes.status).toBe(400);
+      expect((await orderRes.json()) as { error: string }).toEqual({
+        error: "world.json failed schema validation.",
+      });
+
+      // Phase 3: valid world.json + undeclared chunk -> chunk-allowlist body.
+      writeFileSync(worldJsonPath, goodWorldJson);
+      for (const route of guardRoutes) {
+        const res = await handleStudioRequest(route.make("chunk_missing"), ctx);
+        expect(res.status).toBe(400);
+        expect((await res.json()) as { error: string }).toEqual({
+          error: `Chunk "chunk_missing" is not declared in world.json.`,
+        });
+      }
     } finally {
       ctx.hub.closeAll();
     }

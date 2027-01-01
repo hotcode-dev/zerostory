@@ -451,5 +451,5 @@ describe("@zerostory/cli", () => {
     expect(retryNoForce.exitCode).toBe(2);
     const retryForce = runCli(["init", existing, "--template", "web", "--force", "--json"], tmp);
     expect(retryForce.exitCode).toBe(0);
-  });
+  }, 60_000);
 });
