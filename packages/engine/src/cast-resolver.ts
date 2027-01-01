@@ -223,10 +223,11 @@ export function spawnNpcFromTemplate(
   return { npc, nextCast, nextSpawnCount: nextIdx + 1 };
 }
 
-export function resolveNpcTarget(
+export function resolveNpcTargetImpl(
   state: GameState,
   target: string,
-  overrideActiveNpcId?: string,
+  overrideActiveNpcId: string | undefined,
+  available?: (npc: NpcRecord) => boolean,
 ): NpcRecord | null {
   const cast = state.cast;
   if (!cast) return null;
@@ -234,15 +235,20 @@ export function resolveNpcTarget(
   if (target === "$active" || target === "$self") {
     const activeId = overrideActiveNpcId ?? state.activeNpcId;
     if (!activeId || !Object.hasOwn(cast, activeId)) return null;
-    return cast[activeId] ?? null;
+    const npc = cast[activeId] ?? null;
+    return npc && (!available || available(npc)) ? npc : null;
   }
 
   if (Object.hasOwn(cast, target)) {
-    return cast[target] ?? null;
+    const npc = cast[target] ?? null;
+    return npc && (!available || available(npc)) ? npc : null;
   }
 
   const matchingByTemplate = Object.values(cast)
-    .filter((npc) => npc.status === "alive" && npc.templateId === target)
+    .filter(
+      (npc) =>
+        npc.status === "alive" && npc.templateId === target && (!available || available(npc)),
+    )
     .sort((a, b) => {
       if (a.joinedPhase !== b.joinedPhase) {
         return a.joinedPhase - b.joinedPhase;
@@ -251,6 +257,14 @@ export function resolveNpcTarget(
     });
 
   return matchingByTemplate[0] ?? null;
+}
+
+export function resolveNpcTarget(
+  state: GameState,
+  target: string,
+  overrideActiveNpcId?: string,
+): NpcRecord | null {
+  return resolveNpcTargetImpl(state, target, overrideActiveNpcId);
 }
 
 export function matchesNpcFilter(npc: NpcRecord, filter: NpcFilter): boolean {
