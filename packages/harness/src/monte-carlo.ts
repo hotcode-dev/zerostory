@@ -159,27 +159,6 @@ function bindInitialStorylet(
   return { state: nextState, storylet: match.storylet };
 }
 
-function bindNextStoryletClassic(
-  state: GameState,
-  globalChunk: GlobalChunk,
-  chunks: Record<string, StoryletChunk>,
-): { state: GameState; storylet: Storylet | null } {
-  const engineRng = SeededRNG.fromState(state.rngState);
-  const match = selectNextStorylet(
-    state,
-    collectLoadedStorylets(globalChunk, chunks, state.loadedChunkIds),
-    engineRng,
-    globalChunk.cast,
-    { itemStoryletBoost: globalChunk.itemStoryletBoost },
-  );
-  const nextState = withActiveStoryletFields(
-    { ...state, rngState: match.nextRngState },
-    match.storylet?.id,
-    match.activeNpcId,
-  );
-  return { state: nextState, storylet: match.storylet };
-}
-
 function evaluateEndingOrMaxPhase(state: GameState, globalChunk: GlobalChunk): Ending | null {
   const ending = evaluateEnding(state, globalChunk);
   if (ending) return ending;
@@ -456,7 +435,7 @@ function stepStoryletTurn(
     ctx.state = withActiveStoryletFields(hydrated, undefined, undefined);
     ctx.currentStorylet = null;
   } else {
-    const selected = bindNextStoryletClassic(hydrated, globalChunk, ctx.chunks);
+    const selected = bindInitialStorylet(hydrated, globalChunk, ctx.chunks);
     ctx.state = selected.state;
     ctx.currentStorylet = selected.storylet;
   }
@@ -1334,7 +1313,7 @@ export function replayChoiceTrace(
         state = withActiveStoryletFields(state, undefined, undefined);
         currentStorylet = null;
       } else {
-        const selected = bindNextStoryletClassic(state, globalChunk, chunks);
+        const selected = bindInitialStorylet(state, globalChunk, chunks);
         state = selected.state;
         currentStorylet = selected.storylet;
       }
