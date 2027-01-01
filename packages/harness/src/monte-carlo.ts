@@ -16,6 +16,7 @@ import {
   selectNextStorylet,
   withActiveStoryletFields,
 } from "@zerostory/engine";
+import type { OffStoryletResult } from "@zerostory/engine";
 import type {
   Action,
   BotStrategy,
@@ -228,9 +229,33 @@ function initRunState(
   return { state, finishedEnding, currentStorylet };
 }
 
+// Applies a successful (res.ok) off-storylet result to the run context: records
+// the trace token + turn, resolves the ending, and hydrates the next state.
+// Callers keep their own !res.ok handling (break vs throw).
+function applyOffStoryletResult(
+  ctx: RunStepContext,
+  res: Extract<OffStoryletResult, { ok: true }>,
+  globalChunk: GlobalChunk,
+): void {
+  ctx.choiceTrace.push(res.traceToken);
+  ctx.turns?.push({
+    kind: "off_storylet",
+    turn: ctx.state.turn,
+    phase: ctx.state.phase,
+    commandToken: res.traceToken,
+    predicateChecks: [],
+    statsAfter: { ...res.nextState.stats },
+    axesAfter: { ...res.nextState.axes },
+  });
+  ctx.finishedEnding = res.triggeredEnding ?? evaluateEndingOrMaxPhase(res.nextState, globalChunk);
+  ctx.state = ctx.finishedEnding
+    ? res.nextState
+    : { ...res.nextState, loadedChunkIds: hydrateChunks(ctx.manifest, res.nextState) };
+}
+
 // Bot-driven off-storylet sampling: 0..2 valid commands per turn-loop iteration.
 function stepOffStorylets(ctx: RunStepContext): void {
-  const { globalChunk, manifest, strategy, botRng } = ctx;
+  const { globalChunk, strategy, botRng } = ctx;
   for (let k = 0; k < 2 && !ctx.finishedEnding; k++) {
     const validCmds = enumerateValidOffStoryletCommands(
       ctx.state,
@@ -251,21 +276,7 @@ function stepOffStorylets(ctx: RunStepContext): void {
     if (pickedCmd.kind === "cast_action") {
       ctx.visitedCastActions.add(`${pickedCmd.npcId}:${pickedCmd.actionId}`);
     }
-    ctx.choiceTrace.push(res.traceToken);
-    ctx.turns?.push({
-      kind: "off_storylet",
-      turn: ctx.state.turn,
-      phase: ctx.state.phase,
-      commandToken: res.traceToken,
-      predicateChecks: [],
-      statsAfter: { ...res.nextState.stats },
-      axesAfter: { ...res.nextState.axes },
-    });
-    ctx.finishedEnding =
-      res.triggeredEnding ?? evaluateEndingOrMaxPhase(res.nextState, globalChunk);
-    ctx.state = ctx.finishedEnding
-      ? res.nextState
-      : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
+    applyOffStoryletResult(ctx, res, globalChunk);
   }
 }
 
@@ -1442,21 +1453,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
             `Invalid or unavailable off-storylet command "${requested}" (${res.reason}) at turn ${ctx.state.turn}.`,
           );
         }
-        choiceTrace.push(res.traceToken);
-        turns.push({
-          kind: "off_storylet",
-          turn: ctx.state.turn,
-          phase: ctx.state.phase,
-          commandToken: res.traceToken,
-          predicateChecks: [],
-          statsAfter: { ...res.nextState.stats },
-          axesAfter: { ...res.nextState.axes },
-        });
-        ctx.finishedEnding =
-          res.triggeredEnding ?? evaluateEndingOrMaxPhase(res.nextState, globalChunk);
-        ctx.state = ctx.finishedEnding
-          ? res.nextState
-          : { ...res.nextState, loadedChunkIds: hydrateChunks(manifest, res.nextState) };
+        applyOffStoryletResult(ctx, res, globalChunk);
         continue;
       }
 
