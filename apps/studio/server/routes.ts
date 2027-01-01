@@ -184,6 +184,12 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
   });
 }
 
+// Shared JSON-body parse guard: undefined means the body was not valid JSON
+// (req.json() never legitimately resolves to undefined).
+export function readJsonBody(req: Request): Promise<unknown> {
+  return req.json().catch(() => undefined);
+}
+
 // Shared If-Match / strong-ETag precondition guard for mutation routes.
 // Returns null when the precondition holds, otherwise the error Response.
 export function enforceIfMatchEtag(
@@ -475,6 +481,20 @@ function inspectCharacterPack(
     hasCharacterPack: mc.hasPack,
     ...(mc.pack ? { characterPack: mc.pack } : {}),
     characterPacks,
+  };
+}
+
+// Shared response-field spread for character-pack info (hasCharacterPack
+// always; characterPack/characterPacks only when present/non-empty).
+export function packInfoFields(
+  packInfo: ReturnType<typeof inspectCharacterPack>,
+): Record<string, unknown> {
+  return {
+    hasCharacterPack: packInfo.hasCharacterPack,
+    ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
+    ...(Object.keys(packInfo.characterPacks).length > 0
+      ? { characterPacks: packInfo.characterPacks }
+      : {}),
   };
 }
 
@@ -1076,16 +1096,13 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           400,
         );
       }
-      let body: {
+      const rawBody = await readJsonBody(req);
+      if (rawBody === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
+      const body = rawBody as {
         title?: string;
         body?: string;
         actions?: Record<string, { label?: string; outcomeText?: string }>;
       };
-      try {
-        body = (await req.json()) as typeof body;
-      } catch {
-        return jsonResponse({ error: "Invalid JSON body." }, 400);
-      }
       const globalSplitRel = `locales/${lang}/global_storylets.json`;
       const hasGlobalSplit =
         chunkId === "global" &&
@@ -1181,12 +1198,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (precondition) return precondition;
 
       if (req.method === "PUT") {
-        let body: unknown;
-        try {
-          body = await req.json();
-        } catch {
-          return jsonResponse({ error: "Invalid JSON body." }, 400);
-        }
+        const body = await readJsonBody(req);
+        if (body === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
         const parsed = StoryletSourceSchema.safeParse(body);
         if (!parsed.success) {
           return jsonResponse(
@@ -1249,11 +1262,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             dir: world.dir,
             disambiguated: world.disambiguated,
             diagnostics: validation.diagnostics,
-            hasCharacterPack: packInfo.hasCharacterPack,
-            ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
-            ...(Object.keys(packInfo.characterPacks).length > 0
-              ? { characterPacks: packInfo.characterPacks }
-              : {}),
+            ...packInfoFields(packInfo),
           },
           200,
           { ETag: etag },
@@ -1280,12 +1289,8 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       }));
       if (precondition) return precondition;
 
-      let body: unknown;
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: "Invalid JSON body." }, 400);
-      }
+      const body = await readJsonBody(req);
+      if (body === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
       const parsed = WorldSourceConfigSchema.safeParse(body);
       if (!parsed.success) {
         return jsonResponse(
@@ -1323,11 +1328,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           sourceHash,
           stale: true,
           diagnostics,
-          hasCharacterPack: packInfo.hasCharacterPack,
-          ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
-          ...(Object.keys(packInfo.characterPacks).length > 0
-            ? { characterPacks: packInfo.characterPacks }
-            : {}),
+          ...packInfoFields(packInfo),
         },
         200,
         { ETag: nextEtag },
@@ -1505,11 +1506,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             rebuilt,
             stale: staleInfo.stale,
             diagnostics,
-            hasCharacterPack: packInfo.hasCharacterPack,
-            ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
-            ...(Object.keys(packInfo.characterPacks).length > 0
-              ? { characterPacks: packInfo.characterPacks }
-              : {}),
+            ...packInfoFields(packInfo),
           });
         } catch (err) {
           return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -1604,12 +1601,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // POST /api/projects/:slug/storylets (create new storylet)
     if (action === "storylets" && req.method === "POST") {
-      let body: { chunkId?: string; storylet?: unknown };
-      try {
-        body = (await req.json()) as { chunkId?: string; storylet?: unknown };
-      } catch {
-        return jsonResponse({ error: "Invalid JSON body." }, 400);
-      }
+      const rawBody = await readJsonBody(req);
+      if (rawBody === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
+      const body = rawBody as { chunkId?: string; storylet?: unknown };
       const chunkId = typeof body.chunkId === "string" ? body.chunkId.trim() : "";
       if (!EntityIdSchema.safeParse(chunkId).success) {
         return jsonResponse({ error: `Invalid chunkId "${chunkId}".` }, 400);
