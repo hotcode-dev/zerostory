@@ -1,7 +1,7 @@
 # Deterministic Life-Sim Layer: Procedural Cast, Active Relationships, and Unified Inventory
 
 *   **Author:** ntsd
-*   **Status:** Proposed
+*   **Status:** Implemented (shipped on `schemaVersion: 4` / `sourceSchemaVersion: 2` and subsequently advanced to `schemaVersion: 5` / `sourceSchemaVersion: 3` in ZeroStory `v0.2.0`; multi-profile reactive NPC character rigs were also added, `apps/web` expanded to a 3/4-tab layout with a Logs tab, and `smoke-runner.ts` was replaced by direct Playwright tests in `apps/web/tests/smoke.test.ts`. Deferred future improvements: dominant-stat percentage archetype predicates, NPC `health` / `ageStage` / keepsake `onPhaseAdvance` hooks, Result Card top-bond/top-keepsake highlights, and co-op / secondary playable character.)
 *   **Date:** 2026-12-22
 
 --------------------------------------------------------------------------------

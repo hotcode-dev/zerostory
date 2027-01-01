@@ -1,7 +1,7 @@
 # ZeroStory v3/v5 Multi-Era Life-Sim Platform Upgrade
 
 *   **Author**: ntsd
-*   **Status**: Proposed
+*   **Status**: Implemented (Track 0 & Track 1 shipped in `v0.2.0` on `SOURCE_SCHEMA_VERSION = 3` / `SCHEMA_VERSION = 5`, including per-asset `sha256` `?v=` cache-busting and the Studio Focus Loop Sandbox Inspector; world-level `theme` / `themeRules[]` / `resultCard.stampRules[]` / OG-image config were subsequently removed in commit `134f79a` so `world.json` stays presentation-agnostic while `apps/web` uses `PREVIEW_THEME`. Deferred: standalone `siam-chronos` content/media in `<siam-chronos-repo>` and optional tightening of `MAX_SHELL_GZIP_BYTES` below `1 MB`.)
 *   **Date**: 2026-12-26
 
 --------------------------------------------------------------------------------
