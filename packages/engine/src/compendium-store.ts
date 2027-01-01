@@ -4,6 +4,7 @@ import { isIsoDateString } from "./daily-seed.ts";
 import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
 import { UNSAFE_KEYS, isNonNegativeInt, isRecord, sanitizeIdList } from "./json-guards.ts";
 import {
+  type RunCompletionCore,
   loadStoredRunState,
   matchesCompletionSignature,
   sanitizeRunCompletionCore,
@@ -14,18 +15,8 @@ export const COMPENDIUM_VERSION = 1 as const;
 export const MAX_COMPENDIUM_UNLOCKS = 256;
 export const MAX_MEMORIAL_LOG_ENTRIES = 20;
 
-export interface MemorialEntry {
-  seed: number;
-  endedAt: number;
-  endingId: string;
-  archetypeId?: string;
-  topMilestoneIds: string[];
-  finalPhase: number;
-  finalTurn: number;
-  finalFocusTicks: number;
+export interface MemorialEntry extends RunCompletionCore {
   choiceTraceLength: number;
-  startAge?: number;
-  finalAge?: number;
 }
 
 export interface CompendiumState {

@@ -9,6 +9,7 @@ import {
   sanitizeIdList,
 } from "./json-guards.ts";
 import {
+  type RunCompletionCore,
   loadStoredRunState,
   matchesCompletionSignature,
   sanitizeRunCompletionCore,
@@ -70,17 +71,7 @@ export interface RunArchiveSnapshot {
   endingBgTag?: string;
 }
 
-export interface RunArchiveRecord {
-  seed: number;
-  endedAt: number;
-  endingId: string;
-  archetypeId?: string;
-  topMilestoneIds: string[];
-  finalPhase: number;
-  finalTurn: number;
-  finalFocusTicks: number;
-  startAge?: number;
-  finalAge?: number;
+export interface RunArchiveRecord extends RunCompletionCore {
   dailyDate?: string;
   chunkIds: string[];
   snapshot: RunArchiveSnapshot;
