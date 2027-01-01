@@ -3313,4 +3313,194 @@ describe("dispatchOffStoryletCommand: shared cast-target validation preamble", (
     expect(res.nextState.inventory.flower).toBeUndefined();
     expect(res.nextState.phaseActionCounts?.socialUsed).toBe(1);
   });
+
+  // Pins for the resolveCommandItem extraction (zf-hdz-ece91c60): the items-config
+  // guard and the unknown-item guard are shared across use_item/gift_item/buy_item,
+  // while the item-budget check stays at the use_item/buy_item call sites only.
+  test("use_item and buy_item reject missing items config with no_items_config", () => {
+    for (const command of [
+      { kind: "use_item" as const, itemId: "flower" },
+      { kind: "buy_item" as const, itemId: "flower" },
+    ]) {
+      const res = dispatchOffStoryletCommand(
+        baseDispatchState(),
+        command,
+        makeChunk("no_items"),
+        dummyStorylet,
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("no_items_config");
+    }
+  });
+
+  test("use_item and buy_item reject unknown item ids with unknown_item", () => {
+    for (const command of [
+      { kind: "use_item" as const, itemId: "ghost_item" },
+      { kind: "buy_item" as const, itemId: "ghost_item" },
+    ]) {
+      const res = dispatchOffStoryletCommand(
+        baseDispatchState(),
+        command,
+        makeChunk("base"),
+        dummyStorylet,
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("unknown_item");
+    }
+  });
+
+  test("gift_item rejects unknown item ids with unknown_item", () => {
+    const res = dispatchOffStoryletCommand(
+      baseDispatchState(),
+      { kind: "gift_item" as const, npcId: "npc_mom", itemId: "ghost_item" },
+      makeChunk("base"),
+      dummyStorylet,
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe("unknown_item");
+  });
+
+  test("exhausted item budget still rejects use_item and buy_item with item_budget_exhausted", () => {
+    const state = baseDispatchState({
+      phaseActionCounts: { phase: 1, socialUsed: 0, itemUsed: 4 },
+    });
+    for (const command of [
+      { kind: "use_item" as const, itemId: "flower" },
+      { kind: "buy_item" as const, itemId: "flower" },
+    ]) {
+      const res = dispatchOffStoryletCommand(state, command, makeChunk("base"), dummyStorylet);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("item_budget_exhausted");
+    }
+  });
+
+  test("gift_item ignores the item budget and consumes the social budget instead", () => {
+    const state = baseDispatchState({
+      inventory: { flower: 1 },
+      phaseActionCounts: { phase: 1, socialUsed: 0, itemUsed: 4 },
+    });
+    const res = dispatchOffStoryletCommand(state, giftCommand, makeChunk("base"), dummyStorylet);
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("expected ok");
+    expect(res.nextState.phaseActionCounts?.socialUsed).toBe(1);
+    expect(res.nextState.inventory.flower).toBeUndefined();
+  });
+});
+
+describe("resolveFocusInterrupt: focus-idle reconcile result", () => {
+  // Pins for the focusIdleResult extraction (zf-hdz-ece91c60): all three
+  // focus-idle returns reconcile activeFocusId and persist the rng state,
+  // with the rngState source differing per site (unconsumed seed, post-roll
+  // state, and the matcher's nextRngState).
+  function makeIdleChunk(
+    minTicksBetweenInterrupts: number,
+    maxTicksWithoutInterrupt: number,
+    defaultInterruptChance: number,
+  ): GlobalChunk {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      worldHash: "focus-idle",
+      ticksPerPhase: 3,
+      maxPhase: 3,
+      stats: [{ id: "money", labelKey: "stat.money", initial: 100, min: 0 }],
+      axes: [],
+      milestones: [],
+      endings: [
+        {
+          id: "end_none",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 99 },
+          titleKey: "e.t",
+          epilogueKey: "e.e",
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_none",
+      archetypes: [],
+      globalStorylets: [],
+      focusLoop: {
+        defaultFocusId: "rest",
+        defaultInterruptChance,
+        minTicksBetweenInterrupts,
+        maxTicksWithoutInterrupt,
+        maxJournalEntries: 30,
+        modes: [
+          {
+            id: "rest",
+            labelKey: "focus.rest.label",
+            timeCost: 1,
+            effects: [],
+            logTextKeys: ["focus.rest.log.0"],
+          },
+        ],
+      },
+    };
+  }
+
+  function idleState(overrides: Partial<GameState> = {}): GameState {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      worldHash: "focus-idle",
+      phase: 1,
+      tick: 0,
+      turn: 1,
+      stats: { money: 100 },
+      axes: {},
+      inventory: {},
+      flags: [],
+      visitedStorylets: {},
+      milestones: [],
+      loadedChunkIds: [],
+      seed: 7,
+      rngState: 7,
+      activeFocusId: "bogus_focus",
+      ticksSinceLastStorylet: 0,
+      ...overrides,
+    };
+  }
+
+  test("min-ticks gate returns focus-idle without consuming interrupt RNG", () => {
+    const chunk = makeIdleChunk(5, 10, 0);
+    const res = resolveFocusInterrupt(
+      idleState({ ticksSinceLastStorylet: 2 }),
+      "rest",
+      chunk,
+      [],
+      new SeededRNG(7),
+    );
+    expect(res.interrupted).toBe(false);
+    // No storylet matched and no roll happened: rngState stays at the seed.
+    expect(res.state.rngState).toBe(7);
+    // reconcileActiveFocus replaces the stale activeFocusId with the default mode.
+    expect(res.state.activeFocusId).toBe("rest");
+  });
+
+  test("sub-threshold interrupt roll returns focus-idle with the advanced rng state", () => {
+    const chunk = makeIdleChunk(0, 10, 0);
+    const rng = new SeededRNG(7);
+    const res = resolveFocusInterrupt(idleState(), "rest", chunk, [], rng);
+    expect(res.interrupted).toBe(false);
+    // The interrupt roll was consumed even though the interrupt did not fire.
+    const expected = new SeededRNG(7);
+    expected.nextFloat();
+    expect(res.state.rngState).toBe(expected.getState());
+    expect(res.state.activeFocusId).toBe("rest");
+  });
+
+  test("forced interrupt over an empty non-beat pool stays focus-idle with the matcher rng state", () => {
+    const chunk = makeIdleChunk(0, 10, 0);
+    const res = resolveFocusInterrupt(
+      idleState({ ticksSinceLastStorylet: 10 }),
+      "rest",
+      chunk,
+      [],
+      new SeededRNG(7),
+    );
+    expect(res.interrupted).toBe(false);
+    // forceInterrupt short-circuits the interrupt roll (nextFloat never runs)
+    // and selectNonBeatStorylet over [] consumes nothing either: seed stands.
+    expect(res.state.rngState).toBe(7);
+    expect(res.state.activeFocusId).toBe("rest");
+  });
 });

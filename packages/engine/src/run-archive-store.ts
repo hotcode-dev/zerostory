@@ -1,6 +1,13 @@
 import type { LifeChronicleKind } from "./chronicle.ts";
 import { isIsoDateString } from "./daily-seed.ts";
-import { UNSAFE_KEYS, isNonNegativeInt, isPositiveInt, isRecord } from "./json-guards.ts";
+import {
+  UNSAFE_KEYS,
+  isNonNegativeInt,
+  isPositiveInt,
+  isRecord,
+  isSafeNonEmptyString,
+  sanitizeIdList,
+} from "./json-guards.ts";
 import type { StateStorage } from "./state-store.ts";
 
 export const RUN_ARCHIVE_VERSION = 1 as const;
@@ -108,23 +115,6 @@ export function createEmptyRunArchives(): RunArchiveState {
     v: RUN_ARCHIVE_VERSION,
     runs: [],
   };
-}
-
-function isSafeNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && !UNSAFE_KEYS.has(value);
-}
-
-function sanitizeIdList(raw: unknown, cap: number): string[] {
-  if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of raw) {
-    if (!isSafeNonEmptyString(item) || seen.has(item)) continue;
-    seen.add(item);
-    out.push(item);
-    if (out.length >= cap) break;
-  }
-  return out;
 }
 
 function sanitizeFiniteNumberMap(raw: unknown, cap = 64): Record<string, number> {

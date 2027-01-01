@@ -4,6 +4,7 @@ import type {
   Ending,
   GameState,
   GlobalChunk,
+  ItemDefinition,
   NpcRecord,
   OffStoryletCommand,
   Storylet,
@@ -100,6 +101,27 @@ function validateCastTarget(
   return { ok: true, npc, castConfig };
 }
 
+/**
+ * Shared item-command preamble: items-config guard + item lookup + unknown-item guard.
+ * The item-budget check is intentionally NOT folded in here — it applies only to
+ * use_item/buy_item (gift_item consumes the social budget instead), so it stays at
+ * those call sites.
+ */
+function resolveCommandItem(
+  globalChunk: GlobalChunk,
+  command: Extract<OffStoryletCommand, { itemId: string }>,
+): { ok: false; reason: OffStoryletRejectReason } | { ok: true; item: ItemDefinition } {
+  const items = globalChunk.items;
+  if (!items) {
+    return { ok: false, reason: "no_items_config" };
+  }
+  const item = items.find((i) => i.id === command.itemId);
+  if (!item) {
+    return { ok: false, reason: "unknown_item" };
+  }
+  return { ok: true, item };
+}
+
 export function dispatchOffStoryletCommand(
   state: GameState,
   command: OffStoryletCommand,
@@ -178,17 +200,14 @@ export function dispatchOffStoryletCommand(
     }
 
     case "use_item": {
-      const items = globalChunk.items;
-      if (!items) {
-        return { ok: false, reason: "no_items_config" };
+      const resolved = resolveCommandItem(globalChunk, command);
+      if (!resolved.ok) {
+        return { ok: false, reason: resolved.reason };
       }
       if (budgets.remainingItem <= 0) {
         return { ok: false, reason: "item_budget_exhausted" };
       }
-      const item = items.find((i) => i.id === command.itemId);
-      if (!item) {
-        return { ok: false, reason: "unknown_item" };
-      }
+      const item = resolved.item;
       if (item.kind !== "consumable") {
         return { ok: false, reason: "wrong_item_kind" };
       }
@@ -212,19 +231,16 @@ export function dispatchOffStoryletCommand(
       if (!globalChunk.cast) {
         return { ok: false, reason: "no_cast_config" };
       }
-      const items = globalChunk.items;
-      if (!items) {
-        return { ok: false, reason: "no_items_config" };
+      const resolved = resolveCommandItem(globalChunk, command);
+      if (!resolved.ok) {
+        return { ok: false, reason: resolved.reason };
       }
       const validated = validateCastTarget(state, globalChunk, command.npcId, budgets);
       if (!validated.ok) {
         return { ok: false, reason: validated.reason };
       }
       const { npc } = validated;
-      const item = items.find((i) => i.id === command.itemId);
-      if (!item) {
-        return { ok: false, reason: "unknown_item" };
-      }
+      const item = resolved.item;
       if (item.kind !== "gift") {
         return { ok: false, reason: "wrong_item_kind" };
       }
@@ -247,17 +263,14 @@ export function dispatchOffStoryletCommand(
     }
 
     case "buy_item": {
-      const items = globalChunk.items;
-      if (!items) {
-        return { ok: false, reason: "no_items_config" };
+      const resolved = resolveCommandItem(globalChunk, command);
+      if (!resolved.ok) {
+        return { ok: false, reason: resolved.reason };
       }
       if (budgets.remainingItem <= 0) {
         return { ok: false, reason: "item_budget_exhausted" };
       }
-      const item = items.find((i) => i.id === command.itemId);
-      if (!item) {
-        return { ok: false, reason: "unknown_item" };
-      }
+      const item = resolved.item;
       if (!item.price) {
         return { ok: false, reason: "item_not_in_shop" };
       }

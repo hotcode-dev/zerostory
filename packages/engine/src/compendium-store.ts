@@ -2,7 +2,14 @@ import type { Ending, GlobalChunk, ResolvedPersonaView } from "@zerostory/schema
 import type { ChunkLoader } from "./chunk-loader.ts";
 import { isIsoDateString } from "./daily-seed.ts";
 import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
-import { UNSAFE_KEYS, isNonNegativeInt, isPositiveInt, isRecord } from "./json-guards.ts";
+import {
+  UNSAFE_KEYS,
+  isNonNegativeInt,
+  isPositiveInt,
+  isRecord,
+  isSafeNonEmptyString,
+  sanitizeIdList,
+} from "./json-guards.ts";
 import type { StateStorage } from "./state-store.ts";
 
 export const COMPENDIUM_VERSION = 1 as const;
@@ -111,39 +118,16 @@ export function createEmptyCompendium(): CompendiumState {
   };
 }
 
-function sanitizeIdList(raw: unknown, cap: number): string[] {
-  if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of raw) {
-    if (typeof item !== "string" || item.length === 0 || UNSAFE_KEYS.has(item)) continue;
-    if (seen.has(item)) continue;
-    seen.add(item);
-    out.push(item);
-    if (out.length >= cap) break;
-  }
-  return out;
-}
-
 function sanitizeMemorialEntry(raw: unknown): MemorialEntry | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.seed !== "number" || !Number.isInteger(raw.seed)) return null;
   if (typeof raw.endedAt !== "number" || !Number.isFinite(raw.endedAt) || raw.endedAt < 0) {
     return null;
   }
-  if (
-    typeof raw.endingId !== "string" ||
-    raw.endingId.length === 0 ||
-    UNSAFE_KEYS.has(raw.endingId)
-  ) {
+  if (!isSafeNonEmptyString(raw.endingId)) {
     return null;
   }
-  if (
-    raw.archetypeId !== undefined &&
-    (typeof raw.archetypeId !== "string" ||
-      raw.archetypeId.length === 0 ||
-      UNSAFE_KEYS.has(raw.archetypeId))
-  ) {
+  if (raw.archetypeId !== undefined && !isSafeNonEmptyString(raw.archetypeId)) {
     return null;
   }
   if (!isPositiveInt(raw.finalPhase) || !isPositiveInt(raw.finalTurn)) return null;
