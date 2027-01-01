@@ -14,6 +14,7 @@ import PredicateView from "$lib/components/PredicateView.svelte";
 import ProseText from "$lib/components/ProseText.svelte";
 import StoryletEditorForm from "$lib/components/StoryletEditorForm.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
+import { toLabelMap } from "$lib/label-map";
 import { workspace } from "$lib/stores/workspace.svelte";
 import { type PendingSwitchTarget, resolvePendingSwitchHistory } from "$lib/storylet-nav";
 import { formatZodError } from "$lib/zod-errors";
@@ -110,29 +111,10 @@ const compareLocale = $derived.by(() => {
   return availableLocales.find((l) => l !== defaultLocale) ?? "";
 });
 
-const statLabels = $derived.by(() => {
-  const map: Record<string, string> = {};
-  for (const st of data?.stats ?? []) map[st.id] = st.label;
-  return map;
-});
-
-const axisLabels = $derived.by(() => {
-  const map: Record<string, string> = {};
-  for (const ax of data?.axes ?? []) map[ax.id] = ax.label;
-  return map;
-});
-
-const itemLabels = $derived.by(() => {
-  const map: Record<string, string> = {};
-  for (const it of data?.items ?? []) map[it.id] = it.label;
-  return map;
-});
-
-const milestoneLabels = $derived.by(() => {
-  const map: Record<string, string> = {};
-  for (const m of data?.milestones ?? []) map[m.id] = m.label;
-  return map;
-});
+const statLabels = $derived(toLabelMap(data?.stats ?? []));
+const axisLabels = $derived(toLabelMap(data?.axes ?? []));
+const itemLabels = $derived(toLabelMap(data?.items ?? []));
+const milestoneLabels = $derived(toLabelMap(data?.milestones ?? []));
 
 const knownFlags = $derived.by(() => Object.keys(data?.producerConsumerMap.flags ?? {}).sort());
 
