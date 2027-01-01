@@ -2428,6 +2428,10 @@ describe("@zerostory/engine", () => {
     seed: number;
     storylets: Storylet[];
     focusLoop?: GlobalChunk["focusLoop"];
+    ticksPerPhase?: number;
+    maxPhase?: number;
+    endingTrigger?: GlobalChunk["endings"][number]["trigger"];
+    items?: GlobalChunk["items"];
   }): { session: GameSession; loader: ChunkLoader; storage: Map<string, string> } {
     const manifest: WorldManifest = {
       schemaVersion: 5,
@@ -2452,17 +2456,18 @@ describe("@zerostory/engine", () => {
     const globalChunk: GlobalChunk = {
       schemaVersion: 5,
       worldHash: "opening-tail",
-      ticksPerPhase: 2,
-      maxPhase: 10,
+      ticksPerPhase: options.ticksPerPhase ?? 2,
+      maxPhase: options.maxPhase ?? 10,
       stats: [{ id: "hp", labelKey: "stat.hp", initial: 50, min: 0, max: 100 }],
       axes: [],
       milestones: [],
+      ...(options.items ? { items: options.items } : {}),
       endings: [
         {
           id: "end_fallback",
           priority: 1,
           category: "rescue",
-          trigger: { op: "cmp_phase", cmp: "gte", value: 10 },
+          trigger: options.endingTrigger ?? { op: "cmp_phase", cmp: "gte", value: 10 },
           titleKey: "ending.fallback.title",
           epilogueKey: "ending.fallback.epilogue",
           bgTag: "bg",
@@ -2632,6 +2637,86 @@ describe("@zerostory/engine", () => {
     expect(afterChooseB.ending?.id).toBe("end_fallback");
     expect(afterChooseB.currentStorylet).toBeNull();
     expect(afterChooseB.compendium.endings.unlockedCount).toBe(1);
+  });
+
+  test("tickFocus() enters the terminal state when a tick overruns maxPhase and records the run once", async () => {
+    const focusLoop: GlobalChunk["focusLoop"] = {
+      defaultFocusId: "rest",
+      defaultInterruptChance: 0,
+      minTicksBetweenInterrupts: 1,
+      maxTicksWithoutInterrupt: 99,
+      maxJournalEntries: 10,
+      modes: [
+        {
+          id: "rest",
+          labelKey: "focus.rest.label",
+          timeCost: 1,
+          effects: [],
+          logTextKeys: ["focus.rest.log.0"],
+        },
+      ],
+    };
+    const { session, storage } = makeOpeningSession({
+      seed: 31,
+      storylets: [],
+      focusLoop,
+      ticksPerPhase: 1,
+      maxPhase: 1,
+    });
+    const v0 = await session.init();
+    expect(v0.isGameOver).toBe(false);
+    expect(v0.currentStorylet).toBeNull();
+
+    const res = await session.tickFocus("rest");
+    expect(res.ok).toBe(true);
+    expect(res.interrupted).toBe(false);
+    expect(res.journalEntry?.focusId).toBe("rest");
+    expect(res.view.isGameOver).toBe(true);
+    expect(res.view.ending?.id).toBe("end_fallback");
+    expect(res.view.currentStorylet).toBeNull();
+    expect(res.view.state.currentStoryletId).toBeUndefined();
+    expect(res.view.turnDelta).not.toBeNull();
+    expect(res.view.journal).toHaveLength(1);
+    // choiceTraceLength is bumped before the terminal run is recorded
+    const compendium = JSON.parse(storage.get(getCompendiumKey("opening-tail")) ?? "{}") as {
+      memorialLog: { endingId: string; choiceTraceLength: number }[];
+    };
+    expect(compendium.memorialLog).toHaveLength(1);
+    expect(compendium.memorialLog[0].endingId).toBe("end_fallback");
+    expect(compendium.memorialLog[0].choiceTraceLength).toBe(1);
+  });
+
+  test("dispatchOffStorylet() enters the terminal state when a command triggers an ending", async () => {
+    const { session, loader, storage } = makeOpeningSession({
+      seed: 41,
+      storylets: [openingStorylet({})],
+      endingTrigger: { op: "has_flag", flag: "done" },
+      items: [
+        {
+          id: "snack",
+          labelKey: "item.snack.label",
+          kind: "consumable",
+          useEffects: [{ op: "set_flag", flag: "done" }],
+        },
+      ],
+    });
+    await loader.init("en");
+    const base = createInitialState(loader.getGlobalChunk(), loader.getManifest(), 41);
+    const initView = await session.init({ ...base, inventory: { snack: 1 } });
+    expect(initView.isGameOver).toBe(false);
+    expect(initView.currentStorylet?.id).toBe("s_open");
+
+    const res = await session.dispatchOffStorylet({ kind: "use_item", itemId: "snack" });
+    expect(res.ok).toBe(true);
+    expect(res.view.isGameOver).toBe(true);
+    expect(res.view.ending?.id).toBe("end_fallback");
+    expect(res.view.currentStorylet).toBeNull();
+    expect(res.view.state.currentStoryletId).toBeUndefined();
+    const compendium = JSON.parse(storage.get(getCompendiumKey("opening-tail")) ?? "{}") as {
+      memorialLog: { endingId: string }[];
+    };
+    expect(compendium.memorialLog).toHaveLength(1);
+    expect(compendium.memorialLog[0].endingId).toBe("end_fallback");
   });
 });
 

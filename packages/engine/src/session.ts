@@ -590,6 +590,22 @@ export class GameSession {
     });
   }
 
+  // Shared terminal finalize: strip active-storylet fields, commit the ending,
+  // record the run once, and persist. Used by init/choose/tickFocus/dispatchOffStorylet.
+  private enterTerminalState(
+    candidate: GameState,
+    ending: Ending,
+    globalChunk: GlobalChunk,
+  ): GameState {
+    const terminalState = withActiveStoryletFields(candidate, undefined, undefined);
+    this.state = terminalState;
+    this.currentEnding = ending;
+    this.currentStorylet = null;
+    this.recordTerminalRun(terminalState, ending, globalChunk);
+    this.persistState(terminalState);
+    return terminalState;
+  }
+
   private canRestoreStorylet(
     storylet: Storylet,
     state: GameState,
@@ -759,12 +775,7 @@ export class GameSession {
         ending = getFallbackEnding(globalChunk);
       }
       if (ending) {
-        state = withActiveStoryletFields(state, undefined, undefined);
-        this.state = state;
-        this.currentEnding = ending;
-        this.currentStorylet = null;
-        this.recordTerminalRun(state, ending, globalChunk);
-        this.persistState(state);
+        this.enterTerminalState(state, ending, globalChunk);
         return this.getView();
       }
 
@@ -892,12 +903,7 @@ export class GameSession {
         triggeredEnding = getFallbackEnding(globalChunk);
       }
       if (triggeredEnding) {
-        const terminalState = withActiveStoryletFields(afterEffects, undefined, undefined);
-        this.state = terminalState;
-        this.currentEnding = triggeredEnding;
-        this.currentStorylet = null;
-        this.recordTerminalRun(terminalState, triggeredEnding, globalChunk);
-        this.persistState(terminalState);
+        this.enterTerminalState(afterEffects, triggeredEnding, globalChunk);
         return this.getView();
       }
 
@@ -948,18 +954,14 @@ export class GameSession {
       const sfxUrl = mode?.sfxTag ? this.loader.getAssetUrl(mode.sfxTag) : undefined;
 
       if (stage1.triggeredEnding) {
-        const terminalState = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
-        this.state = terminalState;
-        this.currentEnding = stage1.triggeredEnding;
-        this.currentStorylet = null;
+        // choiceTraceLength must be bumped before the terminal run is recorded
         this.turnDelta = stage1.turnDelta;
         this.lastOutcomeTextKey = null;
         this.lastDeflectionReason = null;
         this.lastOutcomeNpcId = null;
         this.choiceTraceLength += 1;
         this.pushJournalEntry(stage1.journalEntry, globalChunk);
-        this.recordTerminalRun(terminalState, stage1.triggeredEnding, globalChunk);
-        this.persistState(terminalState);
+        this.enterTerminalState(stage1.candidateState, stage1.triggeredEnding, globalChunk);
         return {
           ok: true,
           interrupted: false,
@@ -1047,12 +1049,7 @@ export class GameSession {
       this.choiceTraceLength += 1;
 
       if (res.triggeredEnding) {
-        const terminalState = withActiveStoryletFields(res.nextState, undefined, undefined);
-        this.state = terminalState;
-        this.currentEnding = res.triggeredEnding;
-        this.currentStorylet = null;
-        this.recordTerminalRun(terminalState, res.triggeredEnding, globalChunk);
-        this.persistState(terminalState);
+        this.enterTerminalState(res.nextState, res.triggeredEnding, globalChunk);
         return { ok: true, view: this.getView() };
       }
 
