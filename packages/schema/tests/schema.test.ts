@@ -11,6 +11,7 @@ import {
   CastConfigSchema,
   CharacterAssetManifestSchema,
   CharacterConfigSchema,
+  CharacterMoodSchema,
   CharacterPackManifestSchema,
   CharacterRigPackManifestSchema,
   ChunkStrategySchema,
@@ -439,6 +440,19 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
         jobIndex: 1,
       }).success,
     ).toBe(true);
+  });
+
+  test("CharacterMoodSchema.options pins the canonical mood list and display order", () => {
+    // Single source of truth for the compiler's default generation mood set and
+    // the studio recipe-page mood dropdowns — both derive from this enum.
+    expect(CharacterMoodSchema.options).toEqual([
+      "neutral",
+      "happy",
+      "stressed",
+      "distressed",
+      "triumphant",
+      "dead",
+    ]);
   });
 
   test("validates events, CLI envelope, StudioEvent, Router, and GameState", () => {

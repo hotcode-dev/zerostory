@@ -19,6 +19,7 @@ import {
   type CharacterAgeStage,
   type CharacterLayerRule,
   type CharacterMood,
+  CharacterMoodSchema,
   type EndingCategory,
   type HarnessDiagnostic,
   IDENTITY_COUNTRY_CODES,
@@ -37,14 +38,7 @@ type EditorMode = "form" | "json";
 const ENDING_CATEGORIES: EndingCategory[] = ["rescue", "death", "secret"];
 const ITEM_KINDS: ItemKind[] = ["keepsake", "consumable", "gift"];
 const NPC_CATEGORIES: NpcCategory[] = ["family", "friend", "partner", "pet"];
-const CHARACTER_MOODS: CharacterMood[] = [
-  "neutral",
-  "happy",
-  "stressed",
-  "distressed",
-  "triumphant",
-  "dead",
-];
+const CHARACTER_MOODS = CharacterMoodSchema.options;
 const CHARACTER_AGE_STAGES: CharacterAgeStage[] = ["child", "young", "adult", "elder"];
 
 let mode = $state<EditorMode>("form");

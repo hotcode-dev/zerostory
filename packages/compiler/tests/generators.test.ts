@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  CharacterMoodSchema,
   CharacterPackManifestSchema,
   IdentityPoolSchema,
   WorldSourceConfigSchema,
@@ -88,6 +89,13 @@ describe("generators", () => {
     const svg = readFileSync(join(res.outDir, neutralPath), "utf8");
     expect(svg).toContain("<svg");
     expect(svg).not.toContain("<script");
+
+    // The default generation mood set derives from the canonical
+    // CharacterMoodSchema (single source of truth): exactly one adult_* entry
+    // per schema mood — no drifted literal, no missing or extra moods.
+    expect(Object.keys(manifest.entries).filter((key) => key.startsWith("adult_"))).toEqual(
+      CharacterMoodSchema.options.map((mood) => `adult_${mood}`),
+    );
   });
 
   test("generateDicebearCharacters supports dogs style on extra characterProfiles", async () => {

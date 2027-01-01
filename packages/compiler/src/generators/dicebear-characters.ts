@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type {
-  CharacterAgeStage,
-  CharacterMood,
-  CharacterPackManifest,
-  WorldSourceConfig,
+import {
+  type CharacterAgeStage,
+  type CharacterMood,
+  CharacterMoodSchema,
+  type CharacterPackManifest,
+  type WorldSourceConfig,
 } from "@zerostory/schema";
 import { confinePath, writeFileAtomic } from "../fs-security.ts";
 import { sanitizeSvg } from "../media/svg-sanitizer.ts";
@@ -19,14 +20,7 @@ export class OptionalDependencyError extends Error {
   }
 }
 
-const DEFAULT_MOODS: CharacterMood[] = [
-  "neutral",
-  "happy",
-  "stressed",
-  "distressed",
-  "triumphant",
-  "dead",
-];
+const DEFAULT_MOODS = CharacterMoodSchema.options;
 
 export interface GenerateCharactersResult {
   outDir: string;
