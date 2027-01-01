@@ -1,10 +1,13 @@
 import {
+  type ArchivedRunView,
   type AutopilotPersonality,
   ChunkLoader,
   type CohortPercentileSummary,
   DeterministicButtonRouter,
   type DispatchOffStoryletResponse,
   GameSession,
+  type MemorialEntryView,
+  type RunSlideView,
   type SessionView,
   type TickFocusResponse,
   createFetchFetcher,
@@ -16,7 +19,7 @@ import {
 } from "@zerostory/engine";
 import type { AnyCharacterAssetManifest, OffStoryletCommand } from "@zerostory/schema";
 import { createAudioPlayer } from "./audio-player.ts";
-import { buildPreviewCardPayload } from "./card-renderer.ts";
+import { buildArchivedRunCardPayload, buildPreviewCardPayload } from "./card-renderer.ts";
 import {
   type CastShopContext,
   renderCastView,
@@ -43,10 +46,12 @@ import {
 } from "./dom.ts";
 import { GameEventLog, type GameLogFilter, extractTurnDeltaChips } from "./event-log.ts";
 import { CHOOSE_RESUME_GRACE_MS, FocusScheduler } from "./focus-scheduler.ts";
+import { buildPastRunRows, renderPastRunDetailView, renderPastRunsView } from "./past-runs.ts";
 import { tPreview } from "./preview-i18n.ts";
 import { PREVIEW_THEME } from "./preview-theme.ts";
 import { promptSeedOverwrite } from "./seed-modal.ts";
 import { CardShareController } from "./share-controller.ts";
+import { type StoryReelOverlayHandle, createStoryReelOverlay } from "./story-reel.ts";
 import {
   type StoryRenderContext,
   computeMediaStageKey,
@@ -161,6 +166,15 @@ async function boot(): Promise<void> {
   let busy = false;
   let activeTab: "story" | "cast" | "logs" | "character" = "story";
   let compendiumOpen = false;
+  let pastRunsOpen = false;
+  let selectedPastRun: { entry: MemorialEntryView; run: ArchivedRunView | null } | null = null;
+  let pastRunProjectionToken = 0;
+  let storyReel: {
+    slides: RunSlideView[];
+    isPastReplay: boolean;
+    archetypeTitle?: string;
+  } | null = null;
+  let reelOverlay: StoryReelOverlayHandle | null = null;
   let activeStatTipId: string | null = null;
   let openGiftNpcId: string | null = null;
   let detailNpcId: string | null = null;
@@ -223,6 +237,11 @@ async function boot(): Promise<void> {
     ui(key, locale === "th" ? th : en);
   const audio = createAudioPlayer(storage);
   const cardShare = new CardShareController();
+  // Dedicated controller for the Past Runs detail view: `prepare()` early-returns
+  // without `onReady` on a cache-key hit (`endingId:locale:seed:dailyDate`), which
+  // would leave the detail preview empty (or serve a colliding same-key run's card).
+  // A dedicated instance — cleared before every prepare — makes that unreachable.
+  const pastRunCardShare = new CardShareController();
   const randomSeed = () => (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) & 0x7fffffff || 1;
 
   const focusScheduler = new FocusScheduler({
@@ -230,6 +249,7 @@ async function boot(): Promise<void> {
       if (
         activeTab !== "story" ||
         compendiumOpen ||
+        pastRunsOpen ||
         detailNpcId !== null ||
         busy ||
         birthRevealPending
@@ -256,6 +276,7 @@ async function boot(): Promise<void> {
       busy ||
       birthRevealPending ||
       compendiumOpen ||
+      pastRunsOpen ||
       detailNpcId !== null ||
       activeTab !== "story"
     ) {
@@ -699,6 +720,120 @@ async function boot(): Promise<void> {
     render(cur);
   }
 
+  function openLiveStoryReel(): void {
+    const view = session.getView();
+    if (view.slides.length === 0) return;
+    storyReel = {
+      slides: view.slides,
+      isPastReplay: false,
+      ...(view.ending?.archetype?.title ? { archetypeTitle: view.ending.archetype.title } : {}),
+    };
+    render(view);
+  }
+
+  function openPastRunReel(run: ArchivedRunView): void {
+    if (run.slides.length === 0) return;
+    focusScheduler.cancel();
+    storyReel = {
+      slides: run.slides,
+      isPastReplay: true,
+      ...(run.ending.archetype?.title ? { archetypeTitle: run.ending.archetype.title } : {}),
+    };
+    render(session.getView());
+  }
+
+  function preparePastRunCard(run: ArchivedRunView): void {
+    const payload = buildArchivedRunCardPayload(run);
+    // clear() before prepare() so the cache-key early-return (share-controller.ts)
+    // can never leave the detail preview empty or serve a colliding same-key run's card.
+    pastRunCardShare.clear();
+    void pastRunCardShare.prepare(
+      payload,
+      toCardLayers(rigDeps, run.characterLayers),
+      () => render(session.getView()),
+      () => {
+        errorMessage = ui("ui.card_error", "Failed to render result card.");
+        render(session.getView());
+      },
+    );
+  }
+
+  function handleSelectPastRun(index: number): void {
+    const entry = session.getView().compendium.memorialLog[index];
+    if (!entry) return;
+    // Stale-response guard: capture the token before the await; a projection
+    // resolving after a newer select/Back/Close/Reset is discarded, so replay/
+    // reset can never show stale slides (AC1).
+    const token = ++pastRunProjectionToken;
+    selectedPastRun = { entry, run: null };
+    render(session.getView());
+    void session
+      .projectPastRun(entry)
+      .then((run) => {
+        if (token !== pastRunProjectionToken) return;
+        selectedPastRun = { entry, run };
+        preparePastRunCard(run);
+        render(session.getView());
+        if (run.slides.length > 0) openPastRunReel(run);
+      })
+      .catch(() => {
+        if (token !== pastRunProjectionToken) return;
+        // Keep the list view usable; never set a broken detail.
+        selectedPastRun = null;
+        errorMessage = ui("ui.network_error", "Network error.");
+        render(session.getView());
+      });
+  }
+
+  function handleOpenPastRuns(): void {
+    focusScheduler.cancel();
+    pastRunsOpen = true;
+    selectedPastRun = null;
+    render(session.getView());
+  }
+
+  function handleClosePastRuns(): void {
+    pastRunProjectionToken += 1;
+    pastRunsOpen = false;
+    selectedPastRun = null;
+    render(session.getView());
+  }
+
+  function handlePastRunBack(): void {
+    pastRunProjectionToken += 1;
+    selectedPastRun = null;
+    render(session.getView());
+  }
+
+  /**
+   * Story Reel lifecycle: exactly one overlay instance per open. `render()` only
+   * ensures existence/absence — an open reel is never recreated (its slide
+   * index/progress survive a concurrent render, e.g. a late card `onReady`
+   * re-render); `destroy()` runs only on close. The overlay is mounted on
+   * `document.body`, outside every `#app` slot.
+   */
+  function syncStoryReel(): void {
+    if (storyReel !== null) {
+      if (reelOverlay === null) {
+        reelOverlay = createStoryReelOverlay({
+          slides: storyReel.slides,
+          isPastReplay: storyReel.isPastReplay,
+          ...(storyReel.archetypeTitle !== undefined
+            ? { archetypeTitle: storyReel.archetypeTitle }
+            : {}),
+          ui,
+          onClose: () => {
+            storyReel = null;
+            render(session.getView());
+          },
+        });
+      }
+    } else if (reelOverlay !== null) {
+      reelOverlay.destroy();
+      reelOverlay = null;
+    }
+  }
+
   function buildStoryCtx(): StoryRenderContext {
     return {
       manifest,
@@ -767,6 +902,7 @@ async function boot(): Promise<void> {
         compendiumOpen = true;
         render(session.getView());
       },
+      onPlayStoryReel: openLiveStoryReel,
       onCopySeedLink: () => {
         seedLinkCopied = true;
         if (seedCopyTimerId !== null) window.clearTimeout(seedCopyTimerId);
@@ -901,7 +1037,36 @@ async function boot(): Promise<void> {
 
     topLedgerSlot.replaceChildren(renderTopLedger(view, storyCtx));
 
-    if (compendiumOpen) {
+    if (pastRunsOpen) {
+      viewportSlot.replaceChildren(
+        selectedPastRun
+          ? renderPastRunDetailView({
+              ui,
+              seedPrefix: ui("ui.card.seedPrefix", "#"),
+              errorMessage,
+              pendingEntry: selectedPastRun.run === null ? selectedPastRun.entry : null,
+              run: selectedPastRun.run,
+              cardUrl: pastRunCardShare.getUrl(),
+              cardReady: pastRunCardShare.getFile() !== null,
+              onShareCard: () => pastRunCardShare.share(),
+              onPlayReel: () => {
+                const run = selectedPastRun?.run;
+                if (run) openPastRunReel(run);
+              },
+              onBack: handlePastRunBack,
+            })
+          : renderPastRunsView({
+              ui,
+              locale: view.locale,
+              seedPrefix: ui("ui.card.seedPrefix", "#"),
+              maxPhase: view.maxPhase,
+              errorMessage,
+              rows: buildPastRunRows(view.compendium.memorialLog, session.getArchivedRuns()),
+              onSelectRun: handleSelectPastRun,
+              onClose: handleClosePastRuns,
+            }),
+      );
+    } else if (compendiumOpen) {
       viewportSlot.replaceChildren(
         renderCompendiumView(view, {
           ui,
@@ -913,6 +1078,7 @@ async function boot(): Promise<void> {
             focusScheduler.schedule(0);
             render(session.getView());
           },
+          onOpenPastRuns: handleOpenPastRuns,
         }),
       );
     } else if (activeTab === "cast" && view.cast !== undefined) {
@@ -967,11 +1133,13 @@ async function boot(): Promise<void> {
       storySheetZoneEl.replaceChildren(renderStorySheet(view, storyCtx));
     }
 
-    const nextScreenKey = compendiumOpen
-      ? "compendium"
-      : activeTab !== "story"
-        ? `tab:${activeTab}`
-        : `story:${view.ending?.id ?? view.currentStorylet?.id ?? "focus"}`;
+    const nextScreenKey = pastRunsOpen
+      ? "past-runs"
+      : compendiumOpen
+        ? "compendium"
+        : activeTab !== "story"
+          ? `tab:${activeTab}`
+          : `story:${view.ending?.id ?? view.currentStorylet?.id ?? "focus"}`;
     if (lastRenderedScreenKey !== null && nextScreenKey !== lastRenderedScreenKey) {
       viewportSlot.scrollTop = 0;
     }
@@ -982,6 +1150,8 @@ async function boot(): Promise<void> {
     const detailModal = renderNpcDetailModal(view, castCtx);
     if (detailModal) modalSlot.replaceChildren(detailModal);
     else modalSlot.replaceChildren();
+
+    syncStoryReel();
   }
 
   async function handleFocusTick(): Promise<void> {
@@ -1088,6 +1258,9 @@ async function boot(): Promise<void> {
     busy = true;
     errorMessage = null;
     retryHandler = null;
+    // Close the reel overlay on locale switch: the re-rendered chrome
+    // re-localizes via `ui()` with no stale labels mid-overlay.
+    storyReel = null;
     render(session.getView());
     try {
       const nextView = await session.switchLocale(lang);
@@ -1129,6 +1302,10 @@ async function boot(): Promise<void> {
     retryHandler = null;
     activeTab = "story";
     compendiumOpen = false;
+    pastRunsOpen = false;
+    selectedPastRun = null;
+    pastRunProjectionToken += 1;
+    storyReel = null;
     activeStatTipId = null;
     openGiftNpcId = null;
     detailNpcId = null;
@@ -1140,6 +1317,7 @@ async function boot(): Promise<void> {
     newlyDiscoveredArchetypes.clear();
     newlyDiscoveredMilestones.clear();
     cardShare.clear();
+    pastRunCardShare.clear();
     audio.reset();
     try {
       storage.removeItem(saveKey);

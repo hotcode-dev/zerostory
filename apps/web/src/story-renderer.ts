@@ -64,6 +64,7 @@ export interface StoryRenderContext {
   onSelectFocusSpeed: (speed: FocusSpeed) => void;
   onChoice: (actionId: string) => void;
   onOpenCompendium: () => void;
+  onPlayStoryReel: () => void;
   onCopySeedLink: () => void;
   onCopyShareCaption: () => void;
   onPlayAgain: () => void;
@@ -591,6 +592,18 @@ export function renderStorySheet(view: SessionView, ctx: StoryRenderContext): HT
     shareBtn.dataset.action = "share-card";
     shareBtn.addEventListener("click", () => ctx.cardShare.share());
     actions.appendChild(shareBtn);
+
+    if (view.slides.length > 0) {
+      const reelBtn = createEl(
+        "button",
+        "action-btn secondary",
+        `▶ ${ctx.ui("ui.reel.playBtn", "Play Story Reel")} (${view.slides.length})`,
+      );
+      reelBtn.type = "button";
+      reelBtn.dataset.action = "play-story-reel";
+      reelBtn.addEventListener("click", ctx.onPlayStoryReel);
+      actions.appendChild(reelBtn);
+    }
 
     const copyCaptionBtn = createEl(
       "button",
