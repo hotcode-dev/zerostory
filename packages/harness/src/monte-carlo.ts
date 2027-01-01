@@ -16,7 +16,7 @@ import {
   selectNextStorylet,
   withActiveStoryletFields,
 } from "@zerostory/engine";
-import type { OffStoryletResult } from "@zerostory/engine";
+import type { FocusAdvanceResult, OffStoryletResult } from "@zerostory/engine";
 import type {
   Action,
   BotStrategy,
@@ -280,6 +280,43 @@ function stepOffStorylets(ctx: RunStepContext): void {
   }
 }
 
+// Focus-tick resolution core (stepFocusIdle, replayChoiceTrace, replayRun's
+// scripted branch): hydrate the post-tick candidate, collect loaded storylets,
+// resolve the interrupt, and map storyletId. Callers keep !ok handling.
+function resolveFocusTick(
+  stage1: Extract<FocusAdvanceResult, { ok: true }>,
+  focusId: string,
+  globalChunk: GlobalChunk,
+  chunks: Record<string, StoryletChunk>,
+  manifest: WorldManifest,
+  storyletById: Map<string, Storylet>,
+): {
+  state: GameState;
+  currentStorylet: Storylet | null;
+  interrupted: boolean;
+  storyletId?: string;
+} {
+  const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
+  const hydratedCandidate: GameState = {
+    ...stage1.candidateState,
+    loadedChunkIds: hydratedIds,
+  };
+  const loaded = collectLoadedStorylets(globalChunk, chunks, hydratedIds);
+  const stage2 = resolveFocusInterrupt(
+    hydratedCandidate,
+    focusId,
+    globalChunk,
+    loaded,
+    SeededRNG.fromState(hydratedCandidate.rngState),
+  );
+  return {
+    state: stage2.state,
+    currentStorylet: stage2.storyletId ? (storyletById.get(stage2.storyletId) ?? null) : null,
+    interrupted: stage2.interrupted,
+    ...(stage2.storyletId !== undefined ? { storyletId: stage2.storyletId } : {}),
+  };
+}
+
 // Idle step when no storylet is active: sticky focus horizon + advanceFocusTick +
 // interrupt resolution. Callers must only invoke it when currentStorylet is null.
 // Returns true when the turn loop must stop (no focus loop, tick rejected, or an
@@ -348,21 +385,16 @@ function stepFocusIdle(ctx: RunStepContext): boolean {
     });
     return true;
   }
-  const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
-  const hydratedCandidate: GameState = {
-    ...stage1.candidateState,
-    loadedChunkIds: hydratedIds,
-  };
-  const loaded = collectLoadedStorylets(globalChunk, ctx.chunks, hydratedIds);
-  const stage2 = resolveFocusInterrupt(
-    hydratedCandidate,
+  const resolved = resolveFocusTick(
+    stage1,
     chosenFocusId,
     globalChunk,
-    loaded,
-    SeededRNG.fromState(hydratedCandidate.rngState),
+    ctx.chunks,
+    manifest,
+    storyletById,
   );
-  ctx.state = stage2.state;
-  ctx.currentStorylet = stage2.storyletId ? (storyletById.get(stage2.storyletId) ?? null) : null;
+  ctx.state = resolved.state;
+  ctx.currentStorylet = resolved.currentStorylet;
   ctx.turns?.push({
     kind: "focus_tick",
     turn: ctx.state.turn,
@@ -370,13 +402,37 @@ function stepFocusIdle(ctx: RunStepContext): boolean {
     tick: ctx.state.tick,
     focusTicks: stage1.journalEntry.focusTicks,
     focusId: chosenFocusId,
-    interrupted: stage2.interrupted,
-    ...(stage2.storyletId ? { storyletId: stage2.storyletId } : {}),
+    interrupted: resolved.interrupted,
+    ...(resolved.storyletId ? { storyletId: resolved.storyletId } : {}),
     predicateChecks: [],
     statsAfter: { ...ctx.state.stats },
     axesAfter: { ...ctx.state.axes },
   });
   return false;
+}
+
+// Storylet-action core: apply the chosen action's effects and reconcile the
+// active focus mode. Shared by stepStoryletTurn and replayChoiceTrace; callers
+// keep their own turn records and ending/hydrate/bind tails.
+function applyStoryletActionCore(
+  state: GameState,
+  action: Action,
+  storyletId: string,
+  globalChunk: GlobalChunk,
+  identityPool: WorldBundleData["identityPool"],
+  manifest: WorldManifest,
+): GameState {
+  const { nextState: rawNext } = applyEffects(
+    state,
+    action.effects,
+    action.timeCost,
+    globalChunk,
+    storyletId,
+    identityPool,
+    manifest.defaultLocale,
+  );
+  const reconciled = reconcileActiveFocus(rawNext, globalChunk);
+  return reconciled !== undefined ? { ...rawNext, activeFocusId: reconciled } : rawNext;
 }
 
 // Storylet turn: eligible-action filter + strategy pick (or a scripted choice) +
@@ -405,18 +461,14 @@ function stepStoryletTurn(
     );
   }
   ctx.choiceTrace.push(`story:${storylet.id}:${chosen.id}`);
-  const { nextState: rawNext } = applyEffects(
+  const nextState = applyStoryletActionCore(
     ctx.state,
-    chosen.effects,
-    chosen.timeCost,
-    globalChunk,
+    chosen,
     storylet.id,
+    globalChunk,
     identityPool,
-    manifest.defaultLocale,
+    manifest,
   );
-  const reconciled = reconcileActiveFocus(rawNext, globalChunk);
-  const nextState: GameState =
-    reconciled !== undefined ? { ...rawNext, activeFocusId: reconciled } : rawNext;
   ctx.storyletTurns++;
   ctx.turns?.push({
     kind: "storylet",
@@ -1216,21 +1268,16 @@ export function replayChoiceTrace(
         });
         break;
       }
-      const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
-      const hydratedCandidate: GameState = {
-        ...stage1.candidateState,
-        loadedChunkIds: hydratedIds,
-      };
-      const loaded = collectLoadedStorylets(globalChunk, chunks, hydratedIds);
-      const stage2 = resolveFocusInterrupt(
-        hydratedCandidate,
+      const resolved = resolveFocusTick(
+        stage1,
         focusId,
         globalChunk,
-        loaded,
-        SeededRNG.fromState(hydratedCandidate.rngState),
+        chunks,
+        manifest,
+        storyletById,
       );
-      state = stage2.state;
-      currentStorylet = stage2.storyletId ? (storyletById.get(stage2.storyletId) ?? null) : null;
+      state = resolved.state;
+      currentStorylet = resolved.currentStorylet;
       turns.push({
         kind: "focus_tick",
         turn: stateBefore.turn,
@@ -1239,7 +1286,7 @@ export function replayChoiceTrace(
         focusTicks: stage1.journalEntry.focusTicks,
         focusId,
         logKey: stage1.journalEntry.logKey,
-        interrupted: stage2.interrupted,
+        interrupted: resolved.interrupted,
         stateBefore,
         stateAfter: state,
       });
@@ -1294,18 +1341,14 @@ export function replayChoiceTrace(
     if (!storylet || !action) break;
 
     const stateBefore = state;
-    const { nextState: rawNext } = applyEffects(
+    const nextState = applyStoryletActionCore(
       stateBefore,
-      action.effects,
-      action.timeCost,
-      globalChunk,
+      action,
       storylet.id,
+      globalChunk,
       identityPool,
-      manifest.defaultLocale,
+      manifest,
     );
-    const reconciled = reconcileActiveFocus(rawNext, globalChunk);
-    const nextState: GameState =
-      reconciled !== undefined ? { ...rawNext, activeFocusId: reconciled } : rawNext;
     turns.push({
       kind: "storylet",
       turn: stateBefore.turn,
@@ -1412,23 +1455,16 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
           });
           break;
         }
-        const hydratedIds = hydrateChunks(manifest, stage1.candidateState);
-        const hydratedCandidate: GameState = {
-          ...stage1.candidateState,
-          loadedChunkIds: hydratedIds,
-        };
-        const loaded = collectLoadedStorylets(globalChunk, chunks, hydratedIds);
-        const stage2 = resolveFocusInterrupt(
-          hydratedCandidate,
+        const resolved = resolveFocusTick(
+          stage1,
           focusId,
           globalChunk,
-          loaded,
-          SeededRNG.fromState(hydratedCandidate.rngState),
+          chunks,
+          manifest,
+          ctx.storyletById,
         );
-        ctx.state = stage2.state;
-        ctx.currentStorylet = stage2.storyletId
-          ? (ctx.storyletById.get(stage2.storyletId) ?? null)
-          : null;
+        ctx.state = resolved.state;
+        ctx.currentStorylet = resolved.currentStorylet;
         turns.push({
           kind: "focus_tick",
           turn: ctx.state.turn,
@@ -1436,8 +1472,8 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
           tick: ctx.state.tick,
           focusTicks: stage1.journalEntry.focusTicks,
           focusId,
-          interrupted: stage2.interrupted,
-          ...(stage2.storyletId ? { storyletId: stage2.storyletId } : {}),
+          interrupted: resolved.interrupted,
+          ...(resolved.storyletId ? { storyletId: resolved.storyletId } : {}),
           predicateChecks: [],
           statsAfter: { ...ctx.state.stats },
           axesAfter: { ...ctx.state.axes },
