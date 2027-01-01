@@ -10,6 +10,7 @@ import {
   parseArgs,
   resolveWorldDir,
 } from "../envelope.ts";
+import { parseCsvList } from "../parse-csv.ts";
 
 export function collectValidationDiagnostics(
   worldDir: string,
@@ -67,14 +68,7 @@ export async function runValidate(argv: ReadonlyArray<string>): Promise<number> 
   const json = getFlagBool(flags, "json");
   const worldDir = resolveWorldDir(positionals[0]);
   const onlyRaw = getFlagString(flags, "only");
-  const only = onlyRaw
-    ? new Set(
-        onlyRaw
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      )
-    : undefined;
+  const only = onlyRaw ? new Set(parseCsvList(onlyRaw)) : undefined;
   const strict = getFlagBool(flags, "strict");
   const limit = getFlagInt(flags, "limit", 50);
   const all = getFlagBool(flags, "all");

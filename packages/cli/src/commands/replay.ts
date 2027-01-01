@@ -10,6 +10,7 @@ import {
   parseArgs,
   resolveWorldDir,
 } from "../envelope.ts";
+import { parseCsvList } from "../parse-csv.ts";
 
 export async function runReplay(argv: ReadonlyArray<string>): Promise<number> {
   const { positionals, flags } = parseArgs(argv);
@@ -36,12 +37,7 @@ export async function runReplay(argv: ReadonlyArray<string>): Promise<number> {
     );
   }
   const choicesRaw = getFlagString(flags, "choices");
-  const choices = choicesRaw
-    ? choicesRaw
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : undefined;
+  const choices = choicesRaw ? parseCsvList(choicesRaw) : undefined;
 
   try {
     const loaded = loadWorldSource(worldDir, { skipMedia: true });
