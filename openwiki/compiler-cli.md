@@ -1,14 +1,16 @@
 ---
 type: toolchain
 title: Compiler and CLI Toolchain
-description: "@zerostory/compiler loads and validates world source under a symlink-safe filesystem confinement model, exports headless World Packs, sanitizes/probes media, diffs locales against SHA-256 lockfiles, and runs optional-dependency generators; @zerostory/cli exposes 12 commands with uniform JSON envelopes, exit codes, and a portable SKILL.md installer."
+description: "@zerostory/compiler loads and validates world source under a symlink-safe filesystem confinement model, exports headless World Packs, sanitizes/probes media, diffs locales against SHA-256 lockfiles, runs optional-dependency generators, and scaffolds a production web starter via initWebStarter; @zerostory/cli exposes 12 commands with uniform JSON envelopes, exit codes, a portable SKILL.md installer, and init --template web / --with-web / --force."
 tags: [compiler, cli, exporter, fs-security, media, i18n, generators, envelope]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-31T05:41:57.537Z
+    at: 2027-01-01T06:27:13.944Z
 sources:
   - id: openwiki-source-9495ef2a040fb7b34ad90aa3
     resource: repo://packages/cli/src/commands/build.ts
+  - id: openwiki-source-0e41e1a3ad1d86c7692fe339
+    resource: repo://packages/cli/src/commands/init.ts
   - id: openwiki-source-2e0353d3d8e9ddc617b8333b
     resource: repo://packages/cli/src/commands/preview.ts
   - id: openwiki-source-77cdae234af8169d67ee852c
@@ -27,12 +29,18 @@ sources:
     resource: repo://packages/compiler/src/i18n-diff.ts
   - id: openwiki-source-c55ede2630d60ba2f9e0e7fc
     resource: repo://packages/compiler/src/media/svg-sanitizer.ts
-generated: { by: "hermes", at: "2026-12-31T05:41:57.537Z" }
+  - id: openwiki-source-8137b6faaad2c015a1ea25c3
+    resource: repo://packages/compiler/src/scaffold-web.ts
+  - id: openwiki-source-ea9fafb43cfd9d5d1e9cbb35
+    resource: repo://templates/web-starter/package.json
+  - id: openwiki-source-0331c0e923978fd4b9ad7533
+    resource: repo://templates/web-starter/web/src/lib/game-store.svelte.ts
+generated: { by: "hermes", at: "2027-01-01T06:27:13.944Z" }
 ---
 
 # Compiler and CLI Toolchain
 
-Two packages form the deterministic delivery toolchain: `@zerostory/compiler` (source loading, security confinement, export, media, i18n, generators, preview server) and `@zerostory/cli` (the `zerostory` binary, uniform envelopes, skill installer). Both require Bun `>=1.2`.
+Two packages form the deterministic delivery toolchain: `@zerostory/compiler` (source loading, security confinement, export, media, i18n, generators, preview server, web starter scaffolding) and `@zerostory/cli` (the `zerostory` binary, uniform envelopes, skill installer). Both require Bun `>=1.2`.
 
 ## Source Loader and Confinement Model
 
@@ -47,6 +55,10 @@ Two packages form the deterministic delivery toolchain: `@zerostory/compiler` (s
 ## World Pack Export
 
 `zerostory build [worldDir] [--out <dir>] [--force] [--strict]` runs validation first: `runBuild` collects diagnostics and refuses to export when any error-severity diagnostic exists (`okOverride: false`); `--strict` tightens diagnostic collection (repo://packages/cli/src/commands/build.ts#L13-L55). `exportWorld` then writes the headless pack — `manifest.json`, `chunks/global.json`, `chunks/<chunkId>.json`, `locales/<lang>/<key>.json`, bundled asset files, and optional `assets/identity-pool.json` — defaulting to `<worldDir>/dist` and returning `{ distDir, worldHash, fileCount }` (repo://packages/compiler/src/exporter.ts#L17-L64).
+
+## Web Starter Scaffolding
+
+`templates/web-starter/` is a committed production SvelteKit starter (Vite app + Cloudflare Workers `wrangler.toml`; not a workspace member). `initWebStarter(targetDir, { templateDir, force, engineVersion })` validates the template directory, detects world metadata, and copies the starter into the world directory, refusing existing conflicting files unless `force` is set and merging missing `.gitignore` entries (repo://packages/compiler/src/scaffold-web.ts#L166-L220). The CLI exposes it as `zerostory init --template web` plus a `--with-web` overlay and `--force` flag (repo://packages/cli/src/commands/init.ts#L13-L45). The starter's game store consumes the engine's run-archive and projection primitives (`loadRunArchives`, `findRunArchive`, `projectMemorialRun`, `toShareCardSnapshot`) for past-run views and share cards (repo://templates/web-starter/web/src/lib/game-store.svelte.ts#L1-L29, repo://templates/web-starter/web/src/lib/game-store.svelte.ts#L461-L492).
 
 ## Media Pipeline
 
@@ -79,4 +91,4 @@ When a required optional dependency (`@dicebear/core`, `@dicebear/styles`, `@fak
 
 Every command returns through `emitEnvelope`: with `--json` it writes a `CliJsonEnvelope` carrying `ok`, `command`, `cliVersion`, `sourceSchemaVersion`, `runtimeSchemaVersion`, `worldDir`, optional `worldHash`, a `summary` (error/warning counts, `countsByCode`, truncation flag), diagnostics sliced to `--limit` (default 50) or `--all`, and optional `data` (repo://packages/cli/src/envelope.ts#L119-L167). Exit codes are uniform: `0` pass, `1` gate failure (any error-severity diagnostic), `2` usage/runtime error — with `LegacyWorldError` and `OptionalDependencyError` codes preserved in the diagnostic (repo://packages/cli/src/envelope.ts#L166-L198).
 
-`zerostory skills install [--target <path>] [--harness agents|claude|codex|antigravity|pi|all] [--force]` copies the bundled portable `skills/zerostory/SKILL.md` into harness-specific locations (`.agents/`, `.claude/`, `.codex/`, `.pi/` in-repo; `~/.gemini/antigravity/` for Antigravity). An existing differing file is skipped with a `SKILL_CONFLICT_SKIPPED` warning unless `--force` (repo://packages/cli/src/commands/skills.ts#L14-L85). `zerostory init` scaffolds `minimal` or `lighthouse` templates via `initWorld` (repo://packages/cli/src/commands/init.ts#L12-L38), and `zerostory schema <name>` prints JSON Schema for any `SCHEMA_REGISTRY` entry via `z.toJSONSchema` (repo://packages/cli/src/commands/schema.ts#L7-L28).
+`zerostory skills install [--target <path>] [--harness agents|claude|codex|antigravity|pi|all] [--force]` copies the bundled portable `skills/zerostory/SKILL.md` into harness-specific locations (`.agents/`, `.claude/`, `.codex/`, `.pi/` in-repo; `~/.gemini/antigravity/` for Antigravity). An existing differing file is skipped with a `SKILL_CONFLICT_SKIPPED` warning unless `--force` (repo://packages/cli/src/commands/skills.ts#L14-L105). `zerostory init` scaffolds `minimal`, `lighthouse`, or `web` templates — the `web` template copies the committed production starter via `initWebStarter` (see Web Starter Scaffolding above) — with `--with-web` overlaying the starter onto any world template and `--force` overwriting conflicts (repo://packages/cli/src/commands/init.ts#L13-L45), and `zerostory schema <name>` prints JSON Schema for any `SCHEMA_REGISTRY` entry via `z.toJSONSchema` (repo://packages/cli/src/commands/schema.ts#L7-L28).

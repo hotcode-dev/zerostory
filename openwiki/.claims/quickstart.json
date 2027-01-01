@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:318c61768a49e64e9dfa05b84cd8b4b59e80b72b2845603181bd522038d391a2",
+  "pageVersion": "sha256:1f1b9d1ea82ab2fc5cb960f69ff8e229db8bd1b52d8b659eb3afcc9af8633a9b",
   "claims": [
     {
       "id": "claim_6fccb6f6f2ce48f6b458b0c8c49ec69d",
@@ -12,7 +12,7 @@
         },
         {
           "resource": "repo://package.json#L9-L16",
-          "version": "repo-lines-v1:sha256:bcf8557b693cba2cc3fe6b4787db5ca6f0014ad216423b76d789724271120be5:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZGY2MmRkYTU5ZmJiZTdhNjJmMzA4MDJkN2M0ZWE5ODc0MWNhY2VlOWIxNDcxNDNmZjQ0YjA4YTQ4Yjg1MDI5ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTNiNmJhM2ZhMjM5OTYxOTQzN2RkNzNiNDU0ODA1MTA3ZjA3Yzg4M2ZiMTQwYjcyNjc3MWU2YmRlMWY2Y2ZiNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjdjYTIwMGJlOTgxZWM4ZjBlYjJmYzE0YmRiYTgzODBiMGYwOTFhYTQ3ZWZlMTlkMWI1YTgyNThiOTJhYTA1NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmQ1NmI4ODFjNzE4MjczNGU3YTc5ZDhkOTM0MDlhODBiYTRkOGRlMTQxZjhlNTJlZTdhMDJmYmRjYTgxMTcyMyJ9"
+          "version": "repo-lines-v1:sha256:b50b5a0fdca1feb8edd10b95234642fb132b5462df850d58aa5a48bf9b9af3a1:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZGY2MmRkYTU5ZmJiZTdhNjJmMzA4MDJkN2M0ZWE5ODc0MWNhY2VlOWIxNDcxNDNmZjQ0YjA4YTQ4Yjg1MDI5ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTNiNmJhM2ZhMjM5OTYxOTQzN2RkNzNiNDU0ODA1MTA3ZjA3Yzg4M2ZiMTQwYjcyNjc3MWU2YmRlMWY2Y2ZiNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjdjYTIwMGJlOTgxZWM4ZjBlYjJmYzE0YmRiYTgzODBiMGYwOTFhYTQ3ZWZlMTlkMWI1YTgyNThiOTJhYTA1NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmQ1NmI4ODFjNzE4MjczNGU3YTc5ZDhkOTM0MDlhODBiYTRkOGRlMTQxZjhlNTJlZTdhMDJmYmRjYTgxMTcyMyJ9"
         }
       ]
     },
@@ -57,10 +57,24 @@
           "version": "repo-lines-v1:sha256:fc4f40a8aa6dab11abf2dd1908454a06d97a3d22f3f28c7069bc2e73da9b0350:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjc1NTY5MzQ1ZTg2NDIwMTQ5YmI3YTVlOGY0Zjk3MzJlZmRmMTUzNjRiZDFmZTQ2MGIxZDhhZGFjOWIyOGFkNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjk0MTZlMDlmNzhiYTMxNmMwMzI1NjgyMTNiODU1ZWU3NTZlNDE1NjVkOTE4ZjA5NTE5YzgxZmQ2MjBmNDA2MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
         }
       ]
+    },
+    {
+      "id": "claim_7a28ce3945a146cebb87216b9bc05490",
+      "statement": "zerostory init --template web scaffolds the committed production SvelteKit starter from templates/web-starter into a world directory via the compiler's initWebStarter; --with-web overlays the starter onto any world template, and --force overwrites existing conflicting files.",
+      "evidence": [
+        {
+          "resource": "repo://packages/cli/src/commands/init.ts#L13-L45",
+          "version": "repo-lines-v1:sha256:54bc8c4ec78c6bba2a0f98cda0dad3453b33c427074d77a5cfe704977840beb0:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBiNTcwN2VhMTE1ZDhjNjBhZTdhMDljMWExMDI1OTEyYjFkNzhmNjRjOTNhNjYwMjY3MDY1ZmI4NzFlNDkyNWIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNmOGE0NjFiYjZiMDI0M2Y3YzNmOTAxZTI5MjM2YzUwY2E5ZjhmZDQ2NGQ4MDkzODliN2U3NGE1N2RkNjAwYzQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkNWIyMmM3ZGFiMWRjZDgxMTc5Mjk4YmM4MmUwOWFhMjhjMjhkNWViMzQzMmNjOTFiYWFiMDM1ZDg4OWEzZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE0NjdkZGU5Njg1ODlkYzczMWI0YjE3ODkzM2VhNDA5ZGRhY2E1NWRmZGExMzAwMWEyNTMyNTEwNDY4NjU3NjEifQ"
+        },
+        {
+          "resource": "repo://templates/web-starter/package.json#L1-L33",
+          "version": "repo-lines-v1:sha256:d9118276cd4b8c1ffe9d98df686ae1b1475954ec7cd9c8334fa824e7ca19cf2e:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2ZmIwOGZkYTFhY2I5NTdiNjExNmJkMzc4MTFhMWZlNDFhMDE2MTFjMDYzMWVkYmY3ODZkNjg4OWEyN2E1NWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-12-31T05:41:57.537Z"
+    "at": "2027-01-01T06:27:13.944Z"
   }
 }
