@@ -2,6 +2,7 @@
 import { page } from "$app/state";
 import { ApiError, type PreviewUrlResponse, connectStudioEvents, studioApi } from "$lib/api";
 import { bindOptionalFloat, bindOptionalInt } from "$lib/bind-optional-number";
+import { loadBuiltCharacterPacksFromManifest } from "$lib/character-pack-loader";
 import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
 import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
 import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
@@ -670,30 +671,9 @@ async function loadBuiltCharacterPacks(): Promise<void> {
     }
     const m = (await res.json()) as WorldManifest;
     previewHash = m.worldHash;
-    if (m.characterPack?.path) {
-      const pRes = await fetch(
-        `${u.previewUrl}__pack__/${m.characterPack.path}?v=${encodeURIComponent(m.worldHash)}`,
-      );
-      builtCharacterPack = pRes.ok ? ((await pRes.json()) as AnyCharacterAssetManifest) : null;
-    } else {
-      builtCharacterPack = null;
-    }
-    const extra: Record<string, AnyCharacterAssetManifest> = {};
-    if (m.characterPacks) {
-      await Promise.all(
-        Object.entries(m.characterPacks).map(async ([pid, ref]) => {
-          try {
-            const pRes = await fetch(
-              `${u.previewUrl}__pack__/${ref.path}?v=${encodeURIComponent(m.worldHash)}`,
-            );
-            if (pRes.ok) extra[pid] = (await pRes.json()) as AnyCharacterAssetManifest;
-          } catch {
-            // ignore individual pack load errors
-          }
-        }),
-      );
-    }
-    builtCharacterPacks = extra;
+    const loaded = await loadBuiltCharacterPacksFromManifest(u.previewUrl, m);
+    builtCharacterPack = loaded.primary;
+    builtCharacterPacks = loaded.packs;
   } catch {
     builtCharacterPack = null;
     builtCharacterPacks = {};
