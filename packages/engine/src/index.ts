@@ -27,6 +27,7 @@ export * from "./predicate-eval.ts";
 export * from "./rng.ts";
 export * from "./router.ts";
 export * from "./run-archive-store.ts";
+export * from "./run-completion.ts";
 export * from "./run-projection.ts";
 export * from "./session.ts";
 export * from "./state-store.ts";

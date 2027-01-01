@@ -14,7 +14,7 @@ import type {
 } from "@zerostory/schema";
 import { findAvailableMatchingNpcs } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
-import { SeededRNG } from "./rng.ts";
+import { SeededRNG, type WeightedItem } from "./rng.ts";
 
 export interface StoryletSelectionOptions {
   itemStoryletBoost?: number;
@@ -372,6 +372,24 @@ export function computeEffectiveStoryletWeight(
   return effective > 0 && Number.isFinite(effective) ? effective : storylet.weight;
 }
 
+/** Build the effective-weight pool for weighted storylet selection (shared by select*). */
+function weightedStoryletEntries(
+  pool: ReadonlyArray<Storylet>,
+  state: GameState,
+  options: StoryletSelectionOptions | undefined,
+  eligibleNpcsByStorylet: Map<string, NpcRecord[]>,
+): WeightedItem<Storylet>[] {
+  return pool.map((item) => ({
+    item,
+    weight: computeEffectiveStoryletWeight(
+      item,
+      state,
+      options,
+      eligibleNpcsByStorylet.get(item.id),
+    ),
+  }));
+}
+
 export function selectNonBeatStorylet(
   state: GameState,
   storylets: ReadonlyArray<Storylet>,
@@ -390,15 +408,7 @@ export function selectNonBeatStorylet(
   }
   const pool = splitReadyPool(state, eligible);
   const picked = rng.pickWeighted(
-    pool.map((item) => ({
-      item,
-      weight: computeEffectiveStoryletWeight(
-        item,
-        state,
-        options,
-        eligibleNpcsByStorylet.get(item.id),
-      ),
-    })),
+    weightedStoryletEntries(pool, state, options, eligibleNpcsByStorylet),
   );
   return finalizePicked(picked, eligibleNpcsByStorylet, rng);
 }
@@ -425,17 +435,7 @@ export function selectNextStorylet(
   const picked =
     beatCheckpoints.length > 0
       ? pickFromBeatCheckpoints(beatCheckpoints, rng)
-      : rng.pickWeighted(
-          pool.map((item) => ({
-            item,
-            weight: computeEffectiveStoryletWeight(
-              item,
-              state,
-              options,
-              eligibleNpcsByStorylet.get(item.id),
-            ),
-          })),
-        );
+      : rng.pickWeighted(weightedStoryletEntries(pool, state, options, eligibleNpcsByStorylet));
 
   return finalizePicked(picked, eligibleNpcsByStorylet, rng);
 }
