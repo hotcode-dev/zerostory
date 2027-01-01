@@ -1,15 +1,13 @@
 <script lang="ts">
+import CmpSelect from "$lib/components/CmpSelect.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import {
   type AnyCharacterPackManifest,
   type CharacterLayerRule,
-  type CmpOp,
   type Predicate,
   PredicateSchema,
   type WorldSourceConfig,
 } from "@zerostory/schema";
-
-const CMP_OPS: CmpOp[] = ["lt", "lte", "eq", "gte", "gt"];
 
 const {
   rules,
@@ -355,15 +353,7 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
                     bind:value={cmpCond.id}
                   />
                 {/if}
-                <select
-                  class="select select-sm mono cond-cmp"
-                  aria-label="Rule {i + 1} comparator"
-                  bind:value={cmpCond.cmp}
-                >
-                  {#each CMP_OPS as op}
-                    <option value={op}>{op}</option>
-                  {/each}
-                </select>
+                <CmpSelect ariaLabel="Rule {i + 1} comparator" bind:value={cmpCond.cmp} />
                 <input
                   class="input input-sm tabular cond-num"
                   type="number"
@@ -371,15 +361,7 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
                   bind:value={cmpCond.value}
                 />
               {:else if rule.condition.op === "cmp_phase"}
-                <select
-                  class="select select-sm mono cond-cmp"
-                  aria-label="Rule {i + 1} phase comparator"
-                  bind:value={rule.condition.cmp}
-                >
-                  {#each CMP_OPS as op}
-                    <option value={op}>{op}</option>
-                  {/each}
-                </select>
+                <CmpSelect ariaLabel="Rule {i + 1} phase comparator" bind:value={rule.condition.cmp} />
                 <input
                   class="input input-sm tabular cond-num"
                   type="number"
@@ -431,15 +413,7 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
                   aria-label="Rule {i + 1} NPC target"
                   bind:value={rule.condition.target}
                 />
-                <select
-                  class="select select-sm mono cond-cmp"
-                  aria-label="Rule {i + 1} affinity comparator"
-                  bind:value={rule.condition.cmp}
-                >
-                  {#each CMP_OPS as op}
-                    <option value={op}>{op}</option>
-                  {/each}
-                </select>
+                <CmpSelect ariaLabel="Rule {i + 1} affinity comparator" bind:value={rule.condition.cmp} />
                 <input
                   class="input input-sm tabular cond-num"
                   type="number"
@@ -585,9 +559,6 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
   .cond-op {
     width: auto;
     min-width: 112px;
-  }
-  .cond-cmp {
-    width: 68px;
   }
   .cond-num {
     width: 76px;

@@ -1,6 +1,7 @@
 <script lang="ts">
 import { page } from "$app/state";
 import { type PreviewUrlResponse, studioApi } from "$lib/api";
+import { loadBuiltCharacterPacksFromManifest } from "$lib/character-pack-loader";
 import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
 import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import Icon from "$lib/components/Icon.svelte";
@@ -250,34 +251,9 @@ async function loadMeta(): Promise<void> {
       const m = (await res.json()) as WorldManifest;
       manifest = m;
       if (!m.locales.includes(lang)) lang = m.defaultLocale;
-
-      if (m.characterPack?.path) {
-        const packRes = await fetch(
-          `${u.previewUrl}__pack__/${m.characterPack.path}?v=${encodeURIComponent(m.worldHash)}`,
-        );
-        characterPack = packRes.ok ? ((await packRes.json()) as AnyCharacterAssetManifest) : null;
-      } else {
-        characterPack = null;
-      }
-
-      const loadedPacks: Record<string, AnyCharacterAssetManifest> = {};
-      if (m.characterPacks) {
-        await Promise.all(
-          Object.entries(m.characterPacks).map(async ([profileId, ref]) => {
-            try {
-              const packRes = await fetch(
-                `${u.previewUrl}__pack__/${ref.path}?v=${encodeURIComponent(m.worldHash)}`,
-              );
-              if (packRes.ok) {
-                loadedPacks[profileId] = (await packRes.json()) as AnyCharacterAssetManifest;
-              }
-            } catch {
-              // ignore individual pack load errors
-            }
-          }),
-        );
-      }
-      characterPacks = loadedPacks;
+      const loaded = await loadBuiltCharacterPacksFromManifest(u.previewUrl, m);
+      characterPack = loaded.primary;
+      characterPacks = loaded.packs;
     } else {
       manifest = null;
       characterPack = null;

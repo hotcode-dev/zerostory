@@ -41,6 +41,7 @@ import {
   type Predicate,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
+  type StoryletSource,
   StoryletSourceSchema,
   type StoryletTargetNpc,
   WorldSourceConfigSchema,
@@ -181,6 +182,69 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
       ...headers,
     },
   });
+}
+
+// Shared JSON-body parse guard: undefined means the body was not valid JSON
+// (req.json() never legitimately resolves to undefined).
+export function readJsonBody(req: Request): Promise<unknown> {
+  return req.json().catch(() => undefined);
+}
+
+// Shared If-Match / strong-ETag precondition guard for mutation routes.
+// Returns null when the precondition holds, otherwise the error Response.
+export function enforceIfMatchEtag(
+  req: Request,
+  safePath: string,
+  fileLabel: string,
+  extraBody?: (currentBytes: Buffer) => Record<string, unknown>,
+): Response | null {
+  const ifMatch = req.headers.get("if-match");
+  if (!ifMatch) {
+    return jsonResponse({ error: "If-Match header required." }, 428);
+  }
+  if (!isStrongQuotedEtag(ifMatch)) {
+    return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
+  }
+  const currentBytes = readFileSync(safePath);
+  const currentEtag = sha256Quoted(currentBytes);
+  if (ifMatch.trim() !== currentEtag) {
+    return jsonResponse(
+      {
+        error: `Precondition failed: ${fileLabel} changed on disk.`,
+        etag: currentEtag,
+        ...extraBody?.(currentBytes),
+      },
+      412,
+      { ETag: currentEtag },
+    );
+  }
+  return null;
+}
+
+// Shared write-and-respond shape for storylet mutations: atomically persist
+// the parsed storylet, then answer with the rotated ETag + refreshed payload.
+export function writeStoryletAndRespond(
+  world: DiscoveredWorld,
+  safePath: string,
+  parsedData: StoryletSource,
+  status: number,
+  extraBody?: Record<string, unknown>,
+): Response {
+  const nextText = `${JSON.stringify(parsedData, null, 2)}\n`;
+  writeFileAtomic(safePath, nextText);
+  const nextEtag = sha256Quoted(nextText);
+  const refreshed = buildStoryletsPayload(world);
+  return jsonResponse(
+    {
+      ok: true,
+      ...extraBody,
+      etag: nextEtag,
+      stale: true,
+      payload: refreshed,
+    },
+    status,
+    { ETag: nextEtag },
+  );
 }
 
 function buildEnvelope(
@@ -417,6 +481,20 @@ function inspectCharacterPack(
     hasCharacterPack: mc.hasPack,
     ...(mc.pack ? { characterPack: mc.pack } : {}),
     characterPacks,
+  };
+}
+
+// Shared response-field spread for character-pack info (hasCharacterPack
+// always; characterPack/characterPacks only when present/non-empty).
+export function packInfoFields(
+  packInfo: ReturnType<typeof inspectCharacterPack>,
+): Record<string, unknown> {
+  return {
+    hasCharacterPack: packInfo.hasCharacterPack,
+    ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
+    ...(Object.keys(packInfo.characterPacks).length > 0
+      ? { characterPacks: packInfo.characterPacks }
+      : {}),
   };
 }
 
@@ -811,6 +889,22 @@ function isAllowedStoryletChunk(
   return chunkId === "global" || worldConfig.chunks.some((c) => c.id === chunkId);
 }
 
+// Shared worldConfig mutation-guard preamble for storylet write routes:
+// returns the validated config, or a ready-to-return 400 Response.
+function resolveMutableWorldChunk(
+  worldDir: string,
+  chunkId: string,
+): NonNullable<ReturnType<typeof readWorldConfigForMutation>> | Response {
+  const worldConfig = readWorldConfigForMutation(worldDir);
+  if (!worldConfig) {
+    return jsonResponse({ error: "world.json failed schema validation." }, 400);
+  }
+  if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
+    return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+  }
+  return worldConfig;
+}
+
 function runValidationSafe(worldDir: string): {
   loaded?: ReturnType<typeof loadWorldSource>;
   staticRes?: ReturnType<typeof validateWorldStatic>;
@@ -987,12 +1081,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (!LocaleTagSchema.safeParse(lang).success) {
         return jsonResponse({ error: `Invalid locale tag "${lang}".` }, 400);
       }
-      const worldConfig = readWorldConfigForMutation(world.dir);
-      if (!worldConfig) {
-        return jsonResponse({ error: "world.json failed schema validation." }, 400);
-      }
-      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
-        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      const worldConfig = resolveMutableWorldChunk(world.dir, chunkId);
+      if (worldConfig instanceof Response) {
+        return worldConfig;
       }
       if (!worldConfig.locales.includes(lang)) {
         return jsonResponse({ error: `Locale "${lang}" is not declared in world.json.` }, 400);
@@ -1005,16 +1096,13 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           400,
         );
       }
-      let body: {
+      const rawBody = await readJsonBody(req);
+      if (rawBody === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
+      const body = rawBody as {
         title?: string;
         body?: string;
         actions?: Record<string, { label?: string; outcomeText?: string }>;
       };
-      try {
-        body = (await req.json()) as typeof body;
-      } catch {
-        return jsonResponse({ error: "Invalid JSON body." }, 400);
-      }
       const globalSplitRel = `locales/${lang}/global_storylets.json`;
       const hasGlobalSplit =
         chunkId === "global" &&
@@ -1087,12 +1175,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (!EntityIdSchema.safeParse(chunkId).success || !EntityIdSchema.safeParse(id).success) {
         return jsonResponse({ error: "Invalid chunkId or storylet id." }, 400);
       }
-      const worldConfig = readWorldConfigForMutation(world.dir);
-      if (!worldConfig) {
-        return jsonResponse({ error: "world.json failed schema validation." }, 400);
-      }
-      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
-        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      const worldConfig = resolveMutableWorldChunk(world.dir, chunkId);
+      if (worldConfig instanceof Response) {
+        return worldConfig;
       }
 
       const relFile = `storylets/${chunkId}/${id}.json`;
@@ -1109,33 +1194,12 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         return jsonResponse({ error: `Symlink rejected for ${relFile}.` }, 400);
       }
 
-      const ifMatch = req.headers.get("if-match");
-      if (!ifMatch) {
-        return jsonResponse({ error: "If-Match header required." }, 428);
-      }
-      if (!isStrongQuotedEtag(ifMatch)) {
-        return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
-      }
-      const currentBytes = readFileSync(safePath);
-      const currentEtag = sha256Quoted(currentBytes);
-      if (ifMatch.trim() !== currentEtag) {
-        return jsonResponse(
-          {
-            error: `Precondition failed: ${relFile} changed on disk.`,
-            etag: currentEtag,
-          },
-          412,
-          { ETag: currentEtag },
-        );
-      }
+      const precondition = enforceIfMatchEtag(req, safePath, relFile);
+      if (precondition) return precondition;
 
       if (req.method === "PUT") {
-        let body: unknown;
-        try {
-          body = await req.json();
-        } catch {
-          return jsonResponse({ error: "Invalid JSON body." }, 400);
-        }
+        const body = await readJsonBody(req);
+        if (body === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
         const parsed = StoryletSourceSchema.safeParse(body);
         if (!parsed.success) {
           return jsonResponse(
@@ -1151,20 +1215,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             400,
           );
         }
-        const nextText = `${JSON.stringify(parsed.data, null, 2)}\n`;
-        writeFileAtomic(safePath, nextText);
-        const nextEtag = sha256Quoted(nextText);
-        const refreshed = buildStoryletsPayload(world);
-        return jsonResponse(
-          {
-            ok: true,
-            etag: nextEtag,
-            stale: true,
-            payload: refreshed,
-          },
-          200,
-          { ETag: nextEtag },
-        );
+        return writeStoryletAndRespond(world, safePath, parsed.data, 200);
       }
 
       if (req.method === "DELETE") {
@@ -1211,11 +1262,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             dir: world.dir,
             disambiguated: world.disambiguated,
             diagnostics: validation.diagnostics,
-            hasCharacterPack: packInfo.hasCharacterPack,
-            ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
-            ...(Object.keys(packInfo.characterPacks).length > 0
-              ? { characterPacks: packInfo.characterPacks }
-              : {}),
+            ...packInfoFields(packInfo),
           },
           200,
           { ETag: etag },
@@ -1227,13 +1274,6 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // PUT /api/projects/:slug/world
     if (action === "world" && req.method === "PUT") {
-      const ifMatch = req.headers.get("if-match");
-      if (!ifMatch) {
-        return jsonResponse({ error: "If-Match header required." }, 428);
-      }
-      if (!isStrongQuotedEtag(ifMatch)) {
-        return jsonResponse({ error: "If-Match must be a strong quoted ETag." }, 412);
-      }
       let safePath: string;
       try {
         safePath = confinePath(world.dir, "world.json", "world.json");
@@ -1244,26 +1284,13 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       }
 
-      const currentBytes = readFileSync(safePath);
-      const currentEtag = sha256Quoted(currentBytes);
-      if (ifMatch.trim() !== currentEtag) {
-        return jsonResponse(
-          {
-            error: "Precondition failed: world.json changed on disk.",
-            etag: currentEtag,
-            world: JSON.parse(currentBytes.toString("utf8")),
-          },
-          412,
-          { ETag: currentEtag },
-        );
-      }
+      const precondition = enforceIfMatchEtag(req, safePath, "world.json", (currentBytes) => ({
+        world: JSON.parse(currentBytes.toString("utf8")),
+      }));
+      if (precondition) return precondition;
 
-      let body: unknown;
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: "Invalid JSON body." }, 400);
-      }
+      const body = await readJsonBody(req);
+      if (body === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
       const parsed = WorldSourceConfigSchema.safeParse(body);
       if (!parsed.success) {
         return jsonResponse(
@@ -1301,11 +1328,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
           sourceHash,
           stale: true,
           diagnostics,
-          hasCharacterPack: packInfo.hasCharacterPack,
-          ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
-          ...(Object.keys(packInfo.characterPacks).length > 0
-            ? { characterPacks: packInfo.characterPacks }
-            : {}),
+          ...packInfoFields(packInfo),
         },
         200,
         { ETag: nextEtag },
@@ -1483,11 +1506,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
             rebuilt,
             stale: staleInfo.stale,
             diagnostics,
-            hasCharacterPack: packInfo.hasCharacterPack,
-            ...(packInfo.characterPack ? { characterPack: packInfo.characterPack } : {}),
-            ...(Object.keys(packInfo.characterPacks).length > 0
-              ? { characterPacks: packInfo.characterPacks }
-              : {}),
+            ...packInfoFields(packInfo),
           });
         } catch (err) {
           return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -1582,22 +1601,16 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
 
     // POST /api/projects/:slug/storylets (create new storylet)
     if (action === "storylets" && req.method === "POST") {
-      let body: { chunkId?: string; storylet?: unknown };
-      try {
-        body = (await req.json()) as { chunkId?: string; storylet?: unknown };
-      } catch {
-        return jsonResponse({ error: "Invalid JSON body." }, 400);
-      }
+      const rawBody = await readJsonBody(req);
+      if (rawBody === undefined) return jsonResponse({ error: "Invalid JSON body." }, 400);
+      const body = rawBody as { chunkId?: string; storylet?: unknown };
       const chunkId = typeof body.chunkId === "string" ? body.chunkId.trim() : "";
       if (!EntityIdSchema.safeParse(chunkId).success) {
         return jsonResponse({ error: `Invalid chunkId "${chunkId}".` }, 400);
       }
-      const worldConfig = readWorldConfigForMutation(world.dir);
-      if (!worldConfig) {
-        return jsonResponse({ error: "world.json failed schema validation." }, 400);
-      }
-      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
-        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      const worldConfig = resolveMutableWorldChunk(world.dir, chunkId);
+      if (worldConfig instanceof Response) {
+        return worldConfig;
       }
       const parsed = StoryletSourceSchema.safeParse(body.storylet);
       if (!parsed.success) {
@@ -1615,22 +1628,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
         if (existsSync(safePath)) {
           return jsonResponse({ error: `Storylet "${relFile}" already exists.` }, 409);
         }
-        const nextText = `${JSON.stringify(parsed.data, null, 2)}\n`;
-        writeFileAtomic(safePath, nextText);
-        const nextEtag = sha256Quoted(nextText);
-        const refreshed = buildStoryletsPayload(world);
-        return jsonResponse(
-          {
-            ok: true,
-            id,
-            chunkId,
-            etag: nextEtag,
-            stale: true,
-            payload: refreshed,
-          },
-          201,
-          { ETag: nextEtag },
-        );
+        return writeStoryletAndRespond(world, safePath, parsed.data, 201, { id, chunkId });
       } catch (err) {
         return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
       }

@@ -16,6 +16,7 @@ import type {
 } from "@zerostory/schema";
 import { clampAge, rollInitialAge, rollNaturalMortality } from "./age.ts";
 import { rollInitialCast, spawnNpcFromTemplate } from "./cast-resolver.ts";
+import type { ChunkLoader } from "./chunk-loader.ts";
 import { ENGINE_SCHEMA_VERSION } from "./constants.ts";
 import {
   UNSAFE_KEYS,
@@ -28,6 +29,7 @@ import { evaluateEnding } from "./matcher.ts";
 import { resolveAvailableNpcTarget } from "./npc-availability.ts";
 import { evaluatePredicate } from "./predicate-eval.ts";
 import { fnv1a32 } from "./rng.ts";
+import type { StatView } from "./session.ts";
 
 export { fnv1a32 };
 
@@ -107,6 +109,63 @@ export function resolveStatPresentation(
     labelKey: def.labelKey,
     displayMode: defaultDisplayMode,
   };
+}
+
+/**
+ * Build the localized `StatView[]` for a world's stats. Shared by live
+ * `GameSession.getView()` and archived-run projection so the two stat-view
+ * loops cannot drift. Skips hidden stats and resolves label/description/
+ * displayMode through `resolveStatPresentation`.
+ */
+export function buildStatViews(
+  globalChunk: GlobalChunk,
+  state: GameState,
+  loader: ChunkLoader,
+): StatView[] {
+  const views: StatView[] = [];
+  for (const def of globalChunk.stats) {
+    const { labelKey, displayMode } = resolveStatPresentation(def, state);
+    if (displayMode === "hidden") continue;
+    const description = def.descriptionKey
+      ? loader.tryTranslate(def.descriptionKey, state)
+      : undefined;
+    views.push({
+      id: def.id,
+      label: loader.translate(labelKey, state),
+      ...(description !== undefined ? { description } : {}),
+      value: state.stats[def.id] ?? def.initial,
+      min: def.min,
+      ...(def.max !== undefined ? { max: def.max } : {}),
+      displayMode,
+    });
+  }
+  return views;
+}
+
+/**
+ * Build the localized `StatView[]` for a world's axes (always bar-displayed).
+ * Shared by live `GameSession.getView()` and archived-run projection so the two
+ * axis-view loops cannot drift.
+ */
+export function buildAxisViews(
+  globalChunk: GlobalChunk,
+  state: GameState,
+  loader: ChunkLoader,
+): StatView[] {
+  return globalChunk.axes.map((def) => {
+    const description = def.descriptionKey
+      ? loader.tryTranslate(def.descriptionKey, state)
+      : undefined;
+    return {
+      id: def.id,
+      label: loader.translate(def.labelKey, state),
+      ...(description !== undefined ? { description } : {}),
+      value: state.axes[def.id] ?? def.initial,
+      min: def.min,
+      max: def.max,
+      displayMode: "bar",
+    };
+  });
 }
 
 export function advanceClock(

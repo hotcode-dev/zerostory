@@ -11,6 +11,7 @@ import {
   CastConfigSchema,
   CharacterAssetManifestSchema,
   CharacterConfigSchema,
+  CharacterMoodSchema,
   CharacterPackManifestSchema,
   CharacterRigPackManifestSchema,
   ChunkStrategySchema,
@@ -26,6 +27,7 @@ import {
   IdentityPoolSchema,
   ItemDefinitionSchema,
   JournalEntrySchema,
+  LeafPredicateSchema,
   LocaleChunkSchema,
   NpcTemplateSchema,
   OffStoryletCommandSchema,
@@ -104,6 +106,39 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
     expect(
       EffectSchema.safeParse({ op: "add_milestone", milestoneId: "m.first_fire" }).success,
     ).toBe(false);
+  });
+
+  test("LeafPredicateSchema and PredicateSchema agree on every leaf predicate op", () => {
+    // Representative valid instance for each of the nine leaf ops. Both unions
+    // share LEAF_PREDICATE_SCHEMAS, so both must accept all of them.
+    const validLeaves = [
+      { op: "cmp", target: "stat", id: "health", cmp: "gte", value: 20 },
+      { op: "cmp_phase", cmp: "lte", value: 7 },
+      { op: "cmp_age", cmp: "lt", value: 30 },
+      { op: "has_flag", flag: "signal_lit" },
+      { op: "has_item", item: "coffee", minQty: 2 },
+      { op: "tick_between", min: 0, max: 12 },
+      { op: "npc_exists", category: "family", status: "alive" },
+      { op: "npc_affinity", target: "$active", cmp: "gte", value: 80 },
+      { op: "npc_status", target: "$active", status: "deceased" },
+    ];
+    for (const leaf of validLeaves) {
+      expect(LeafPredicateSchema.safeParse(leaf).success).toBe(true);
+      expect(PredicateSchema.safeParse(leaf).success).toBe(true);
+    }
+
+    // Invalid inputs must be rejected identically by both unions.
+    const invalidLeaves = [
+      { op: "eval", code: "1+1" }, // unknown op
+      { op: "cmp" }, // missing required fields
+      { op: "has_flag" }, // missing flag
+      { op: "tick_between", min: -1, max: 12 }, // min below 0
+      { op: "npc_status", target: "$active", status: "undead" }, // invalid status enum
+    ];
+    for (const leaf of invalidLeaves) {
+      expect(LeafPredicateSchema.safeParse(leaf).success).toBe(false);
+      expect(PredicateSchema.safeParse(leaf).success).toBe(false);
+    }
   });
 
   test("validates WorldSourceConfigSchema invariants", () => {
@@ -405,6 +440,19 @@ describe("@zerostory/schema (v5 / SOURCE_SCHEMA_VERSION 3)", () => {
         jobIndex: 1,
       }).success,
     ).toBe(true);
+  });
+
+  test("CharacterMoodSchema.options pins the canonical mood list and display order", () => {
+    // Single source of truth for the compiler's default generation mood set and
+    // the studio recipe-page mood dropdowns — both derive from this enum.
+    expect(CharacterMoodSchema.options).toEqual([
+      "neutral",
+      "happy",
+      "stressed",
+      "distressed",
+      "triumphant",
+      "dead",
+    ]);
   });
 
   test("validates events, CLI envelope, StudioEvent, Router, and GameState", () => {
