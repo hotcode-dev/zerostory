@@ -190,7 +190,10 @@ export class ChunkLoader {
     return `${base}${separator}v=${encodeURIComponent(token)}`;
   }
 
-  private async fetchJsonWithRetry(url: string): Promise<unknown> {
+  private async fetchWithRetry<T>(
+    url: string,
+    extract: (res: FetchResponse) => Promise<T>,
+  ): Promise<T> {
     let lastError: unknown;
     const totalAttempts = 1 + this.retryDelaysMs.length;
     for (let attempt = 0; attempt < totalAttempts; attempt++) {
@@ -199,7 +202,7 @@ export class ChunkLoader {
         if (!res.ok) {
           throw new ChunkLoadError(`HTTP ${res.status} fetching ${url}`, url, res.status);
         }
-        return await res.json();
+        return await extract(res);
       } catch (err) {
         lastError = err;
         const delay = this.retryDelaysMs[attempt];
@@ -214,28 +217,12 @@ export class ChunkLoader {
     throw new ChunkLoadError(`Failed to fetch ${url}`, url);
   }
 
-  private async fetchTextWithRetry(url: string): Promise<string> {
-    let lastError: unknown;
-    const totalAttempts = 1 + this.retryDelaysMs.length;
-    for (let attempt = 0; attempt < totalAttempts; attempt++) {
-      try {
-        const res = await this.fetcher(url);
-        if (!res.ok) {
-          throw new ChunkLoadError(`HTTP ${res.status} fetching ${url}`, url, res.status);
-        }
-        return await res.text();
-      } catch (err) {
-        lastError = err;
-        const delay = this.retryDelaysMs[attempt];
-        if (delay !== undefined) {
-          await this.sleep(delay);
-        }
-      }
-    }
-    if (lastError instanceof Error) {
-      throw lastError;
-    }
-    throw new ChunkLoadError(`Failed to fetch ${url}`, url);
+  private fetchJsonWithRetry(url: string): Promise<unknown> {
+    return this.fetchWithRetry(url, (res) => res.json());
+  }
+
+  private fetchTextWithRetry(url: string): Promise<string> {
+    return this.fetchWithRetry(url, (res) => res.text());
   }
 
   private getLocaleMap(lang: string): Map<string, LocaleChunk> {
