@@ -2600,4 +2600,33 @@ describe("@zerostory/engine", () => {
       expect(view.compendium.endings.unlockedCount).toBe(1);
     }
   });
+
+  test("choose() routes through the same shared tail: opens the next eligible storylet or falls back to the terminal ending", async () => {
+    // Branch 1: the other storylet is still eligible -> the tail opens it (no fallback).
+    // Both storylets share weight, so which one init opens is RNG-dependent; pick the
+    // action from whatever opened, then assert the tail opens the OTHER one.
+    const a = makeOpeningSession({
+      seed: 7,
+      storylets: [openingStorylet({}), openingStorylet({ id: "s_next" })],
+    });
+    const initA = await a.session.init();
+    const openedAtInit = initA.currentStorylet?.id;
+    expect(openedAtInit === "s_open" || openedAtInit === "s_next").toBe(true);
+    const afterChooseA = await a.session.choose({
+      kind: "button",
+      actionId: initA.currentStorylet?.actions[0]?.id as string,
+    });
+    expect(afterChooseA.currentStorylet?.id).toBe(openedAtInit === "s_open" ? "s_next" : "s_open");
+    expect(afterChooseA.ending).toBeNull();
+    expect(afterChooseA.isGameOver).toBe(false);
+
+    // Branch 2: the only storylet is now visited -> the tail records the terminal fallback
+    const b = makeOpeningSession({ seed: 7, storylets: [openingStorylet({})] });
+    await b.session.init();
+    const afterChooseB = await b.session.choose({ kind: "button", actionId: "a_open" });
+    expect(afterChooseB.isGameOver).toBe(true);
+    expect(afterChooseB.ending?.id).toBe("end_fallback");
+    expect(afterChooseB.currentStorylet).toBeNull();
+    expect(afterChooseB.compendium.endings.unlockedCount).toBe(1);
+  });
 });

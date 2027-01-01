@@ -913,33 +913,11 @@ export class GameSession {
         return this.getView();
       }
 
-      const rng = SeededRNG.fromState(nextState.rngState);
-      const match = selectNextStorylet(
+      return this.openStoryletForTurn(
         nextState,
         this.loader.getAllLoadedStorylets(nextState.loadedChunkIds),
-        rng,
-        globalChunk.cast,
-        { itemStoryletBoost: globalChunk.itemStoryletBoost },
+        globalChunk,
       );
-      nextState = withActiveStoryletFields(
-        { ...nextState, rngState: match.nextRngState },
-        match.storylet?.id,
-        match.activeNpcId,
-      );
-      this.state = nextState;
-
-      if (match.storylet) {
-        this.currentStorylet = match.storylet;
-        this.currentEnding = null;
-      } else {
-        const fallback = getFallbackEnding(globalChunk);
-        this.currentStorylet = null;
-        this.currentEnding = fallback;
-        this.recordTerminalRun(nextState, fallback, globalChunk);
-      }
-
-      this.persistState(nextState);
-      return this.getView();
     });
   }
 
