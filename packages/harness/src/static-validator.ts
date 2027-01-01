@@ -538,6 +538,43 @@ export function validateWorldStatic(
   const npcTemplateIds = new Set(castConfig?.templates.map((t) => t.id) ?? []);
   const namePoolIds = new Set(Object.keys(castConfig?.namePoolSizes ?? {}));
 
+  // Shared predicate-ref diagnostic loop sequence: emits unknown stat/axis/NPC
+  // template refs and records flag/item consumers. Per-site message wording is
+  // preserved via the label callback; emission order is unified to
+  // stats → axes → npcTemplates (no consumer depends on array order).
+  const emitPredicateRefDiagnostics = (
+    refs: {
+      stats: string[];
+      axes: string[];
+      npcTemplates: string[];
+      flags: string[];
+      items: string[];
+    },
+    label: (kind: "stat" | "axis" | "npcTemplate", ref: string) => string,
+    meta: Record<string, string>,
+    consumerId: string,
+    pKey: string,
+  ): void => {
+    for (const s of refs.stats) {
+      emitUnknownRef(statIds, s, "UNKNOWN_STAT", label("stat", s), meta, pKey);
+    }
+    for (const a of refs.axes) {
+      emitUnknownRef(axisIds, a, "UNKNOWN_AXIS", label("axis", a), meta, pKey);
+    }
+    for (const tplId of refs.npcTemplates) {
+      emitUnknownRef(
+        npcTemplateIds,
+        tplId,
+        "UNKNOWN_NPC_TEMPLATE",
+        label("npcTemplate", tplId),
+        meta,
+        pKey,
+      );
+    }
+    for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", consumerId);
+    for (const it of refs.items) addEntry(producerConsumerMap.items, it, "consumers", consumerId);
+  };
+
   const validateOffStoryletPredicate = (
     predicate: Predicate,
     consumerId: string,
@@ -558,38 +595,16 @@ export function validateWorldStatic(
         pKey,
       );
     }
-    for (const s of refs.stats) {
-      emitUnknownRef(
-        statIds,
-        s,
-        "UNKNOWN_STAT",
-        `${consumerId} condition references unknown stat "${s}".`,
-        { entityId },
-        pKey,
-      );
-    }
-    for (const a of refs.axes) {
-      emitUnknownRef(
-        axisIds,
-        a,
-        "UNKNOWN_AXIS",
-        `${consumerId} condition references unknown axis "${a}".`,
-        { entityId },
-        pKey,
-      );
-    }
-    for (const tplId of refs.npcTemplates) {
-      emitUnknownRef(
-        npcTemplateIds,
-        tplId,
-        "UNKNOWN_NPC_TEMPLATE",
-        `${consumerId} condition references unknown NPC template "${tplId}".`,
-        { entityId },
-        pKey,
-      );
-    }
-    for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", consumerId);
-    for (const it of refs.items) addEntry(producerConsumerMap.items, it, "consumers", consumerId);
+    emitPredicateRefDiagnostics(
+      refs,
+      (kind, ref) =>
+        kind === "npcTemplate"
+          ? `${consumerId} condition references unknown NPC template "${ref}".`
+          : `${consumerId} condition references unknown ${kind} "${ref}".`,
+      { entityId },
+      consumerId,
+      pKey,
+    );
   };
 
   const validateMilestoneRefs = (
@@ -1170,76 +1185,30 @@ export function validateWorldStatic(
           pKey,
         );
       }
-      for (const tplId of refs.npcTemplates) {
-        emitUnknownRef(
-          npcTemplateIds,
-          tplId,
-          "UNKNOWN_NPC_TEMPLATE",
-          `Storylet "${storylet.id}" condition references unknown NPC template "${tplId}".`,
-          { storyletId: storylet.id, chunkId: storylet.chunkId },
-          pKey,
-        );
-      }
-      for (const s of refs.stats) {
-        emitUnknownRef(
-          statIds,
-          s,
-          "UNKNOWN_STAT",
-          `Storylet "${storylet.id}" references unknown stat "${s}".`,
-          { storyletId: storylet.id, chunkId: storylet.chunkId },
-          pKey,
-        );
-      }
-      for (const a of refs.axes) {
-        emitUnknownRef(
-          axisIds,
-          a,
-          "UNKNOWN_AXIS",
-          `Storylet "${storylet.id}" references unknown axis "${a}".`,
-          { storyletId: storylet.id, chunkId: storylet.chunkId },
-          pKey,
-        );
-      }
-      for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", storylet.id);
-      for (const item of refs.items)
-        addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
+      emitPredicateRefDiagnostics(
+        refs,
+        (kind, ref) =>
+          kind === "npcTemplate"
+            ? `Storylet "${storylet.id}" condition references unknown NPC template "${ref}".`
+            : `Storylet "${storylet.id}" references unknown ${kind} "${ref}".`,
+        { storyletId: storylet.id, chunkId: storylet.chunkId },
+        storylet.id,
+        pKey,
+      );
     }
 
     for (const mod of storylet.weightModifiers ?? []) {
       const refs = collectPredicateRefs(mod.condition);
-      for (const tplId of refs.npcTemplates) {
-        emitUnknownRef(
-          npcTemplateIds,
-          tplId,
-          "UNKNOWN_NPC_TEMPLATE",
-          `Storylet "${storylet.id}" weightModifier references unknown NPC template "${tplId}".`,
-          { storyletId: storylet.id, chunkId: storylet.chunkId },
-          pKey,
-        );
-      }
-      for (const s of refs.stats) {
-        emitUnknownRef(
-          statIds,
-          s,
-          "UNKNOWN_STAT",
-          `Storylet "${storylet.id}" weightModifier references unknown stat "${s}".`,
-          { storyletId: storylet.id, chunkId: storylet.chunkId },
-          pKey,
-        );
-      }
-      for (const a of refs.axes) {
-        emitUnknownRef(
-          axisIds,
-          a,
-          "UNKNOWN_AXIS",
-          `Storylet "${storylet.id}" weightModifier references unknown axis "${a}".`,
-          { storyletId: storylet.id, chunkId: storylet.chunkId },
-          pKey,
-        );
-      }
-      for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", storylet.id);
-      for (const item of refs.items)
-        addEntry(producerConsumerMap.items, item, "consumers", storylet.id);
+      emitPredicateRefDiagnostics(
+        refs,
+        (kind, ref) =>
+          kind === "npcTemplate"
+            ? `Storylet "${storylet.id}" weightModifier references unknown NPC template "${ref}".`
+            : `Storylet "${storylet.id}" weightModifier references unknown ${kind} "${ref}".`,
+        { storyletId: storylet.id, chunkId: storylet.chunkId },
+        storylet.id,
+        pKey,
+      );
     }
 
     for (const action of storylet.actions) {

@@ -242,6 +242,112 @@ describe("@zerostory/harness (v2 headless)", () => {
     ]);
   });
 
+  test("emitPredicateRefDiagnostics: one helper pins all three predicate-ref sites", () => {
+    const bundle = loadMiniIslandBundle();
+    const chunk = bundle.chunks["chunk-1"];
+    const storylet = chunk?.storylets[0];
+    const stat = bundle.globalChunk.stats[0];
+    if (!chunk || !storylet || !stat) throw new Error("mini-island fixture shape changed");
+
+    // Site 1: validateOffStoryletPredicate via a stat labelRule condition
+    const s1 = `stat:${stat.id}.labelRule:lr1`;
+    stat.labelRules = [
+      {
+        id: "lr1",
+        condition: {
+          op: "and",
+          predicates: [
+            { op: "cmp", target: "stat", id: "lr_stat", cmp: "gt", value: 1 },
+            { op: "cmp", target: "axis", id: "lr_axis", cmp: "gt", value: 1 },
+            { op: "npc_exists", templateId: "lr_npc" },
+            { op: "has_flag", flag: "lr_flag" },
+            { op: "has_item", item: "lr_item" },
+          ],
+        },
+        labelKey: "lr_label",
+      },
+    ];
+    // Site 2: storylet condition
+    storylet.condition = {
+      op: "and",
+      predicates: [
+        { op: "cmp", target: "stat", id: "pr_stat", cmp: "gt", value: 1 },
+        { op: "cmp", target: "axis", id: "pr_axis", cmp: "gt", value: 1 },
+        { op: "npc_exists", templateId: "pr_npc" },
+        { op: "has_flag", flag: "pr_flag" },
+        { op: "has_item", item: "pr_item" },
+      ],
+    };
+    // Site 3: weightModifier condition
+    storylet.weightModifiers = [
+      {
+        condition: {
+          op: "and",
+          predicates: [
+            { op: "cmp", target: "stat", id: "wm_stat", cmp: "gt", value: 1 },
+            { op: "cmp", target: "axis", id: "wm_axis", cmp: "gt", value: 1 },
+            { op: "npc_exists", templateId: "wm_npc" },
+            { op: "has_flag", flag: "wm_flag" },
+            { op: "has_item", item: "wm_item" },
+          ],
+        },
+        multiplier: 2,
+      },
+    ];
+
+    const res = validateWorldStatic(bundle);
+    const msg = (code: string, needle: string) =>
+      res.diagnostics.find((d) => d.code === code && d.message.includes(needle))?.message;
+    const diag = (code: string, needle: string) =>
+      res.diagnostics.find((d) => d.code === code && d.message.includes(needle));
+
+    // Site 1: off-storylet messages keep the consumerId label + entityId meta
+    expect(msg("UNKNOWN_STAT", "lr_stat")).toBe(
+      `${s1} condition references unknown stat "lr_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "lr_axis")).toBe(
+      `${s1} condition references unknown axis "lr_axis".`,
+    );
+    expect(msg("UNKNOWN_NPC_TEMPLATE", "lr_npc")).toBe(
+      `${s1} condition references unknown NPC template "lr_npc".`,
+    );
+    expect(diag("UNKNOWN_STAT", "lr_stat")?.entityId).toBe(stat.id);
+
+    // Site 2: storylet-condition messages keep per-kind wording + storylet meta
+    expect(msg("UNKNOWN_STAT", "pr_stat")).toBe(
+      `Storylet "${storylet.id}" references unknown stat "pr_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "pr_axis")).toBe(
+      `Storylet "${storylet.id}" references unknown axis "pr_axis".`,
+    );
+    expect(msg("UNKNOWN_NPC_TEMPLATE", "pr_npc")).toBe(
+      `Storylet "${storylet.id}" condition references unknown NPC template "pr_npc".`,
+    );
+    expect(diag("UNKNOWN_STAT", "pr_stat")?.storyletId).toBe(storylet.id);
+    expect(diag("UNKNOWN_STAT", "pr_stat")?.chunkId).toBe(storylet.chunkId);
+
+    // Site 3: weightModifier messages keep the weightModifier label
+    expect(msg("UNKNOWN_STAT", "wm_stat")).toBe(
+      `Storylet "${storylet.id}" weightModifier references unknown stat "wm_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "wm_axis")).toBe(
+      `Storylet "${storylet.id}" weightModifier references unknown axis "wm_axis".`,
+    );
+    expect(msg("UNKNOWN_NPC_TEMPLATE", "wm_npc")).toBe(
+      `Storylet "${storylet.id}" weightModifier references unknown NPC template "wm_npc".`,
+    );
+    expect(diag("UNKNOWN_STAT", "wm_stat")?.storyletId).toBe(storylet.id);
+    expect(diag("UNKNOWN_STAT", "wm_stat")?.chunkId).toBe(storylet.chunkId);
+
+    // addEntry consumer recording survives consolidation at every site
+    expect(res.producerConsumerMap.flags.pr_flag?.consumers).toContain(storylet.id);
+    expect(res.producerConsumerMap.items.pr_item?.consumers).toContain(storylet.id);
+    expect(res.producerConsumerMap.flags.wm_flag?.consumers).toContain(storylet.id);
+    expect(res.producerConsumerMap.items.wm_item?.consumers).toContain(storylet.id);
+    expect(res.producerConsumerMap.flags.lr_flag?.consumers).toContain(s1);
+    expect(res.producerConsumerMap.items.lr_item?.consumers).toContain(s1);
+  });
+
   test("inspectEntity resolves producers/consumers and reports ambiguity", () => {
     const bundle = loadMiniIslandBundle();
     const flagRes = inspectEntity(bundle, "flare_fired", "flag");
