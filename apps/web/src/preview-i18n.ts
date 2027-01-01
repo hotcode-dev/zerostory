@@ -1,6 +1,8 @@
 import type { EndingView, SessionView } from "@zerostory/engine";
 
-const EN_LABELS: Record<string, string> = {
+// Exported for the EN/TH key-set parity unit test (apps/web/tests/preview-i18n.test.ts);
+// additive only — `tPreview` behavior is unchanged.
+export const EN_LABELS: Record<string, string> = {
   "ui.phase_label": "Phase",
   "ui.turn_label": "Turn",
   "ui.key_milestones": "Key Milestones",
@@ -79,9 +81,20 @@ const EN_LABELS: Record<string, string> = {
   "ui.card.seedPrefix": "#",
   "ui.axes_heading": "Personality Compass",
   "ui.axis_balanced": "Balanced",
+  "ui.pastRuns.title": "Past Runs",
+  "ui.pastRuns.open": "Browse Past Runs",
+  "ui.pastRuns.empty": "No past runs yet.",
+  "ui.reel.playBtn": "Play Story Reel",
+  "ui.reel.prev": "Previous",
+  "ui.reel.next": "Next",
+  "ui.reel.finish": "Finish",
+  "ui.reel.skip": "Skip",
+  "ui.reel.pause": "Pause",
+  "ui.reel.play": "Play",
+  "ui.reel.chose": "Chose",
 };
 
-const TH_LABELS: Record<string, string> = {
+export const TH_LABELS: Record<string, string> = {
   "ui.phase_label": "บท",
   "ui.turn_label": "ตา",
   "ui.key_milestones": "เหตุการณ์สำคัญ",
@@ -159,6 +172,17 @@ const TH_LABELS: Record<string, string> = {
   "ui.card.seedPrefix": "#",
   "ui.axes_heading": "เข็มทิศบุคลิก",
   "ui.axis_balanced": "สมดุล",
+  "ui.pastRuns.title": "รอบที่ผ่านมา",
+  "ui.pastRuns.open": "ดูรอบที่ผ่านมา",
+  "ui.pastRuns.empty": "ยังไม่มีรอบที่ผ่านมา",
+  "ui.reel.playBtn": "เล่นเรื่องเล่า",
+  "ui.reel.prev": "ก่อนหน้า",
+  "ui.reel.next": "ถัดไป",
+  "ui.reel.finish": "จบ",
+  "ui.reel.skip": "ข้าม",
+  "ui.reel.pause": "หยุดชั่วคราว",
+  "ui.reel.play": "เล่น",
+  "ui.reel.chose": "เลือก",
 };
 
 export function tPreview(locale: string, key: string, fallback?: string): string {

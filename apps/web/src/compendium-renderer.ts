@@ -7,6 +7,7 @@ export interface CompendiumRenderContext {
   newArchetypes: ReadonlySet<string>;
   newMilestones: ReadonlySet<string>;
   onClose: () => void;
+  onOpenPastRuns: () => void;
 }
 
 function renderCompendiumEntryCard(
@@ -138,6 +139,15 @@ export function renderCompendiumView(view: SessionView, ctx: CompendiumRenderCon
   memHead.appendChild(
     createEl("span", "dossier-section-meta", String(view.compendium.memorialLog.length)),
   );
+  const openPastRunsBtn = createEl(
+    "button",
+    "mini-btn",
+    ctx.ui("ui.pastRuns.open", "Browse Past Runs"),
+  );
+  openPastRunsBtn.type = "button";
+  openPastRunsBtn.dataset.action = "open-past-runs";
+  openPastRunsBtn.addEventListener("click", ctx.onOpenPastRuns);
+  memHead.appendChild(openPastRunsBtn);
   memBox.appendChild(memHead);
 
   if (view.compendium.memorialLog.length === 0) {

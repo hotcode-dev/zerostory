@@ -1,4 +1,4 @@
-import type { EndingView, SessionView, StatView } from "@zerostory/engine";
+import type { ArchivedRunView, EndingView, SessionView, StatView } from "@zerostory/engine";
 import { formatEndingCategory, formatPhaseLabel, tPreview } from "./preview-i18n.ts";
 import {
   PREVIEW_THEME,
@@ -63,6 +63,46 @@ export function buildPreviewCardPayload(view: SessionView): PreviewCardPayload |
     milestonesHeading: tPreview(view.locale, "ui.key_milestones", "Key Milestones"),
     locale: view.locale,
     persona: view.persona,
+  };
+}
+
+/**
+ * Adapt a projected past run (`ArchivedRunView`) into the shared card payload,
+ * mirroring `buildPreviewCardPayload` field-for-field (including `stamps: []`)
+ * so the single `renderResultCardPng` renderer serves live endings and Past
+ * Runs with full parity. Purely additive: the live builder is untouched.
+ */
+export function buildArchivedRunCardPayload(run: ArchivedRunView): PreviewCardPayload {
+  const stats = run.stats.filter((s) => s.displayMode === "bar" || s.displayMode === "value");
+  return {
+    seed: run.seed,
+    seedPrefix: tPreview(run.locale, "ui.card.seedPrefix", "#"),
+    ...(run.dailyDate
+      ? {
+          dailyDate: run.dailyDate,
+          dailyBadgeLabel: tPreview(run.locale, "ui.daily.badge", "Daily"),
+        }
+      : {}),
+    worldTitle: run.worldTitle,
+    endingId: run.ending.id,
+    endingCategory: run.ending.category,
+    endingCategoryLabel: formatEndingCategory(run.locale, run.ending.category),
+    endingTitle: run.ending.title,
+    archetypeTitle:
+      run.ending.archetype?.title ?? tPreview(run.locale, "ui.default_archetype", "Wanderer"),
+    topMilestones: run.ending.topMilestones,
+    stamps: [],
+    stats,
+    ...(run.age !== undefined ? { age: run.age } : {}),
+    bgTag: run.ending.bgTag,
+    bgUrl: run.ending.bgUrl,
+    bgPixelated:
+      run.ending.bgAsset?.kind === "image" ? Boolean(run.ending.bgAsset.pixelated) : false,
+    theme: PREVIEW_THEME,
+    phaseLabel: formatPhaseLabel(run),
+    milestonesHeading: tPreview(run.locale, "ui.key_milestones", "Key Milestones"),
+    locale: run.locale,
+    persona: run.persona,
   };
 }
 
