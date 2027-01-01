@@ -4,6 +4,7 @@ import type {
   Effect,
   HarnessDiagnostic,
   Predicate,
+  ProjectSummary,
   StoryletSource,
   StoryletTargetNpc,
   StudioEvent,
@@ -11,19 +12,6 @@ import type {
 } from "@zerostory/schema";
 
 export type SimulateStrategy = "all" | BotStrategy;
-
-export interface ProjectSummary {
-  slug: string;
-  baseSlug: string;
-  disambiguated: boolean;
-  title: string;
-  dir: string;
-  stale: boolean;
-  hasDist: boolean;
-  hasReport: boolean;
-  worldHash?: string;
-  storyletCount?: number;
-}
 
 export interface CliEnvelope<T = unknown> {
   ok: boolean;

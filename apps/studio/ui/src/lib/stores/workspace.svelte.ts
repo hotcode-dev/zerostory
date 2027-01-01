@@ -1,4 +1,5 @@
-import { type ProjectSummary, studioApi } from "$lib/api";
+import { studioApi } from "$lib/api";
+import type { ProjectSummary } from "@zerostory/schema";
 
 class WorkspaceStore {
   projects = $state<ProjectSummary[]>([]);

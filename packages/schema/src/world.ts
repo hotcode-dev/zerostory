@@ -250,3 +250,19 @@ export const WorldManifestSchema = z.object({
   identityPool: PathRefSchema.optional(),
 });
 export type WorldManifest = z.infer<typeof WorldManifestSchema>;
+
+// Wire contract for GET /api/projects: one entry of the `projects` array.
+// Shared by the studio server (producer) and UI client (consumer) so payload
+// drift fails typecheck instead of surfacing as runtime undefined.
+export interface ProjectSummary {
+  slug: string;
+  baseSlug: string;
+  disambiguated: boolean;
+  title: string;
+  dir: string;
+  stale: boolean;
+  hasDist: boolean;
+  hasReport: boolean;
+  worldHash?: string;
+  storyletCount?: number;
+}
