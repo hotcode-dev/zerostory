@@ -82,15 +82,9 @@
     "packages/engine": {
       "name": "@zerostory/engine",
       "version": "0.1.0",
-      "devDependencies": {
+      "dependencies": {
         "@zerostory/schema": "workspace:*",
       },
-      "peerDependencies": {
-        "@zerostory/schema": "^0.1.0",
-      },
-      "optionalPeers": [
-        "@zerostory/schema",
-      ],
     },
     "packages/harness": {
       "name": "@zerostory/harness",

@@ -14,15 +14,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json"
   },
-  "peerDependencies": {
-    "@zerostory/schema": "^0.1.0"
-  },
-  "peerDependenciesMeta": {
-    "@zerostory/schema": {
-      "optional": true
-    }
-  },
-  "devDependencies": {
+  "dependencies": {
     "@zerostory/schema": "workspace:*"
   }
 }
