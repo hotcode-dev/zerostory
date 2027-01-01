@@ -12,8 +12,8 @@
 #
 # Exit codes:
 #   0  -> ready; stdout (< 4,000 chars) is injected into the worker prompt.
-#   1  -> soft warning (hydration or baseline failed); combined output is
-#         injected as "Worktree Pre-Start Warning".
+#   1  -> soft warning (conflicts pending, hydration or baseline failed);
+#         combined output is injected as "Worktree Pre-Start Warning".
 #   78 -> EX_CONFIG hard block (bun missing); aborts launch, 0 tokens spent.
 set -uo pipefail
 
@@ -22,6 +22,31 @@ cd "$ROOT_DIR"
 
 WARN=0
 warn() { WARN=1; printf 'WARNING: %s\n' "$*" >&2; }
+
+# ------------------------------------------ merge-conflict guard ---
+# The dispatcher's pull-latest-main can leave this worktree with unresolved
+# merge markers. Building or linting in that state fails on the conflict
+# markers and emits misleading WARNINGs that obscure the real state. Detect
+# unmerged index entries up front and exit early with a single, actionable
+# notice -- no hydration, build, or baseline phases run.
+#
+# Placed before bun resolution on purpose: a conflicted worktree must never
+# be hard-blocked (exit 78) before the worker sees this notice -- resolving
+# conflicts needs only git, so the notice stays actionable without bun.
+#
+# Scope: `git ls-files -u` detects unmerged index entries (merge, rebase, or
+# cherry-pick in progress) -- the dispatcher-conflict state named in the
+# task -- not conflict markers committed into HEAD or left by an aborted
+# cleanup; widening detection to those is out of scope. `cut -f2-` assumes
+# no literal TAB inside paths (git -u prints "<mode> <sha> <stage>\t<path>").
+UNMERGED="$(git ls-files -u 2>/dev/null | cut -f2- | sort -u)"
+if [ -n "$UNMERGED" ]; then
+  printf 'CONFLICT: unresolved merge conflicts in this worktree -- prestart phases skipped.\n'
+  printf 'conflicted file(s):\n'
+  printf '%s\n' "$UNMERGED"
+  printf "resolve the conflicts (see 'git status'), then re-run prestart.\n"
+  exit 1
+fi
 
 # ------------------------------------------------------- required runtime ---
 # bun is the project runtime (bun.lock, workspace scripts). Resolve it from
