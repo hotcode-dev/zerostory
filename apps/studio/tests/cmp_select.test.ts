@@ -30,6 +30,19 @@ const compiledCmpSelect = (async () => {
   return await import(file);
 })();
 
+// Client compile of the same real source: the emitted scoped CSS is what
+// styles the select in the browser. Svelte does not propagate a parent
+// component's CSS scope to a child component's root element, so the rules
+// that style this select (.cond-cmp width, .select-sm compact padding/font)
+// must be emitted here — not in CharacterRulesEditor.svelte, where they
+// would be stripped as unused and the select would render at DaisyUI
+// defaults. This pins that contract at compile level (SSR renders no CSS).
+const compiledCmpSelectCss = (async () => {
+  const source = readFileSync(CMP_SELECT, "utf8");
+  const { css } = compile(source, { generate: "client", dev: false, name: "CmpSelect" });
+  return css?.code ?? "";
+})();
+
 async function renderCmpSelect(props: Record<string, unknown>): Promise<string> {
   const mod = await compiledCmpSelect;
   const { html } = render(mod.default, { props });
@@ -78,5 +91,17 @@ describe("CmpSelect (apps/studio/ui/src/lib/components/CmpSelect.svelte)", () =>
       const html = await renderCmpSelect({ value: "gte", ariaLabel: label });
       expect(html).toContain(`aria-label="${label}"`);
     }
+  });
+
+  it("emits scoped CSS styling the select (width + compact padding/font)", async () => {
+    const css = await compiledCmpSelectCss;
+    // Both rules must ship in this component's own scoped CSS: the select is
+    // its root element, and a parent component's scoped rules cannot reach a
+    // child component's root (the compiler would strip them as unused and the
+    // select would fall back to DaisyUI defaults — a visual regression that
+    // SSR/render tests cannot see).
+    expect(css).toMatch(/\.cond-cmp[^{]*\{[^}]*width:\s*68px/);
+    expect(css).toMatch(/\.select-sm[^{]*\{[^}]*padding:\s*4px\s+8px/);
+    expect(css).toMatch(/\.select-sm[^{]*\{[^}]*font-size:\s*12px/);
   });
 });

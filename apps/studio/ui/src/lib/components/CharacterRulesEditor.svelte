@@ -560,9 +560,6 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
     width: auto;
     min-width: 112px;
   }
-  .cond-cmp {
-    width: 68px;
-  }
   .cond-num {
     width: 76px;
   }
