@@ -675,6 +675,30 @@ async function boot(): Promise<void> {
     return nav;
   }
 
+  const openNpcDetail = (npcId: string): void => {
+    focusScheduler.cancel();
+    detailNpcId = npcId;
+    render(session.getView());
+  };
+
+  function reportNetworkError(tags: string[], retry?: () => Promise<void>): void {
+    busy = false;
+    focusScheduler.setSpeed("pause");
+    errorMessage = ui("ui.network_error", "Network error.");
+    retryHandler = retry ?? null;
+    const cur = session.getView();
+    eventLog.push({
+      kind: "system",
+      phase: cur.phase,
+      tick: cur.tick,
+      turn: cur.turn,
+      title: errorMessage,
+      tags,
+      deltas: [],
+    });
+    render(cur);
+  }
+
   function buildStoryCtx(): StoryRenderContext {
     return {
       manifest,
@@ -711,11 +735,7 @@ async function boot(): Promise<void> {
         compendiumOpen = false;
         render(session.getView());
       },
-      onOpenNpcDetail: (npcId) => {
-        focusScheduler.cancel();
-        detailNpcId = npcId;
-        render(session.getView());
-      },
+      onOpenNpcDetail: openNpcDetail,
       onSelectFocusMode: (modeId, label) => {
         const prevFocusId = session.getView().activeFocusId;
         const nextView = session.setActiveFocus(modeId);
@@ -835,11 +855,7 @@ async function boot(): Promise<void> {
         openGiftNpcId = openGiftNpcId === npcId ? null : npcId;
         render(session.getView());
       },
-      onOpenNpcDetail: (npcId) => {
-        focusScheduler.cancel();
-        detailNpcId = npcId;
-        render(session.getView());
-      },
+      onOpenNpcDetail: openNpcDetail,
       onCloseNpcDetail: () => {
         detailNpcId = null;
         focusScheduler.schedule(0);
@@ -999,21 +1015,7 @@ async function boot(): Promise<void> {
         render(res.view);
       }
     } catch {
-      busy = false;
-      focusScheduler.setSpeed("pause");
-      errorMessage = ui("ui.network_error", "Network error.");
-      retryHandler = () => handleFocusTick();
-      const cur = session.getView();
-      eventLog.push({
-        kind: "system",
-        phase: cur.phase,
-        tick: cur.tick,
-        turn: cur.turn,
-        title: errorMessage,
-        tags: ["error", "focus_tick"],
-        deltas: [],
-      });
-      render(cur);
+      reportNetworkError(["error", "focus_tick"], () => handleFocusTick());
     }
   }
 
@@ -1047,21 +1049,7 @@ async function boot(): Promise<void> {
       }
       render(nextView);
     } catch {
-      busy = false;
-      focusScheduler.setSpeed("pause");
-      errorMessage = ui("ui.network_error", "Network error.");
-      retryHandler = () => handleChoice(actionId);
-      const cur = session.getView();
-      eventLog.push({
-        kind: "system",
-        phase: cur.phase,
-        tick: cur.tick,
-        turn: cur.turn,
-        title: errorMessage,
-        tags: ["error", "choice", actionId],
-        deltas: [],
-      });
-      render(cur);
+      reportNetworkError(["error", "choice", actionId], () => handleChoice(actionId));
     }
   }
 
@@ -1090,20 +1078,7 @@ async function boot(): Promise<void> {
       busy = false;
       render(res.view);
     } catch {
-      busy = false;
-      focusScheduler.setSpeed("pause");
-      errorMessage = ui("ui.network_error", "Network error.");
-      const cur = session.getView();
-      eventLog.push({
-        kind: "system",
-        phase: cur.phase,
-        tick: cur.tick,
-        turn: cur.turn,
-        title: errorMessage,
-        tags: ["error", cmd.kind],
-        deltas: [],
-      });
-      render(cur);
+      reportNetworkError(["error", cmd.kind]);
     }
   }
 

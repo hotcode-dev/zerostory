@@ -1,4 +1,4 @@
-import { type SessionView, isDailyCompleted } from "@zerostory/engine";
+import type { SessionView } from "@zerostory/engine";
 import type { OffStoryletCommand } from "@zerostory/schema";
 import {
   CATEGORY_ICONS,
@@ -6,6 +6,7 @@ import {
   type RigRendererDeps,
   buildAxesSectionEl,
   buildCharacterRigEl,
+  buildDailyChallengeButton,
   buildEffectChipsEl,
   createEl,
   createIconSvg,
@@ -37,6 +38,16 @@ export interface CastShopContext {
   onReset: () => void;
   onStartDaily: () => void;
   onReturnToStory: () => void;
+}
+
+export function buildAffinityBar(npc: { affinity: number }): HTMLDivElement {
+  const row = createEl("div", "npc-affinity-row");
+  const bar = createEl("div", "dossier-bar");
+  const fill = createEl("div", "dossier-bar-fill");
+  fill.style.width = `${Math.max(0, Math.min(100, npc.affinity))}%`;
+  bar.appendChild(fill);
+  row.appendChild(bar);
+  return row;
 }
 
 export function renderCastView(view: SessionView, ctx: CastShopContext): HTMLElement {
@@ -117,12 +128,7 @@ export function renderCastView(view: SessionView, ctx: CastShopContext): HTMLEle
     top.appendChild(meta);
     card.appendChild(top);
 
-    const affRow = createEl("div", "npc-affinity-row");
-    const affBar = createEl("div", "dossier-bar");
-    const affFill = createEl("div", "dossier-bar-fill");
-    affFill.style.width = `${Math.max(0, Math.min(100, npc.affinity))}%`;
-    affBar.appendChild(affFill);
-    affRow.appendChild(affBar);
+    const affRow = buildAffinityBar(npc);
     const affText = createEl("span", "npc-affinity-val", `${npc.affinity}/100`);
     const castDelta = view.turnDelta?.castDeltas[npc.id];
     if (castDelta) {
@@ -234,19 +240,7 @@ export function renderCharacterView(view: SessionView, ctx: CastShopContext): HT
   compBtn.addEventListener("click", ctx.onOpenCompendium);
   inner.appendChild(compBtn);
 
-  const dailyDone = isDailyCompleted(view.compendium, ctx.todayIso);
-  const dailyLabel = ctx.logText(view.locale, "ui.daily.play", "Daily Challenge", "ชาเลนจ์รายวัน");
-  const dailyDoneLabel = ctx.logText(view.locale, "ui.daily.completed", "Completed", "พิชิตแล้ว");
-  const dailyBtn = createEl(
-    "button",
-    "action-btn secondary",
-    dailyDone ? `${dailyLabel} · ${dailyDoneLabel}` : dailyLabel,
-  );
-  dailyBtn.type = "button";
-  dailyBtn.dataset.action = "start-daily";
-  dailyBtn.dataset.dailyCompleted = String(dailyDone);
-  dailyBtn.disabled = ctx.busy;
-  dailyBtn.addEventListener("click", ctx.onStartDaily);
+  const dailyBtn = buildDailyChallengeButton(view, ctx, { markCompleted: true });
   inner.appendChild(dailyBtn);
 
   if (!view.isGameOver) {
@@ -509,12 +503,7 @@ export function renderNpcDetailModal(view: SessionView, ctx: CastShopContext): H
     modal.appendChild(traitRow);
   }
 
-  const affRow = createEl("div", "npc-affinity-row");
-  const affBar = createEl("div", "dossier-bar");
-  const affFill = createEl("div", "dossier-bar-fill");
-  affFill.style.width = `${Math.max(0, Math.min(100, npc.affinity))}%`;
-  affBar.appendChild(affFill);
-  affRow.appendChild(affBar);
+  const affRow = buildAffinityBar(npc);
   affRow.appendChild(createEl("span", "npc-affinity-val", `${npc.affinity}/100`));
   modal.appendChild(affRow);
 
