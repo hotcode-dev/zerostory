@@ -811,6 +811,22 @@ function isAllowedStoryletChunk(
   return chunkId === "global" || worldConfig.chunks.some((c) => c.id === chunkId);
 }
 
+// Shared worldConfig mutation-guard preamble for storylet write routes:
+// returns the validated config, or a ready-to-return 400 Response.
+function resolveMutableWorldChunk(
+  worldDir: string,
+  chunkId: string,
+): NonNullable<ReturnType<typeof readWorldConfigForMutation>> | Response {
+  const worldConfig = readWorldConfigForMutation(worldDir);
+  if (!worldConfig) {
+    return jsonResponse({ error: "world.json failed schema validation." }, 400);
+  }
+  if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
+    return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+  }
+  return worldConfig;
+}
+
 function runValidationSafe(worldDir: string): {
   loaded?: ReturnType<typeof loadWorldSource>;
   staticRes?: ReturnType<typeof validateWorldStatic>;
@@ -987,12 +1003,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (!LocaleTagSchema.safeParse(lang).success) {
         return jsonResponse({ error: `Invalid locale tag "${lang}".` }, 400);
       }
-      const worldConfig = readWorldConfigForMutation(world.dir);
-      if (!worldConfig) {
-        return jsonResponse({ error: "world.json failed schema validation." }, 400);
-      }
-      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
-        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      const worldConfig = resolveMutableWorldChunk(world.dir, chunkId);
+      if (worldConfig instanceof Response) {
+        return worldConfig;
       }
       if (!worldConfig.locales.includes(lang)) {
         return jsonResponse({ error: `Locale "${lang}" is not declared in world.json.` }, 400);
@@ -1087,12 +1100,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (!EntityIdSchema.safeParse(chunkId).success || !EntityIdSchema.safeParse(id).success) {
         return jsonResponse({ error: "Invalid chunkId or storylet id." }, 400);
       }
-      const worldConfig = readWorldConfigForMutation(world.dir);
-      if (!worldConfig) {
-        return jsonResponse({ error: "world.json failed schema validation." }, 400);
-      }
-      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
-        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      const worldConfig = resolveMutableWorldChunk(world.dir, chunkId);
+      if (worldConfig instanceof Response) {
+        return worldConfig;
       }
 
       const relFile = `storylets/${chunkId}/${id}.json`;
@@ -1592,12 +1602,9 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (!EntityIdSchema.safeParse(chunkId).success) {
         return jsonResponse({ error: `Invalid chunkId "${chunkId}".` }, 400);
       }
-      const worldConfig = readWorldConfigForMutation(world.dir);
-      if (!worldConfig) {
-        return jsonResponse({ error: "world.json failed schema validation." }, 400);
-      }
-      if (!isAllowedStoryletChunk(worldConfig, chunkId)) {
-        return jsonResponse({ error: `Chunk "${chunkId}" is not declared in world.json.` }, 400);
+      const worldConfig = resolveMutableWorldChunk(world.dir, chunkId);
+      if (worldConfig instanceof Response) {
+        return worldConfig;
       }
       const parsed = StoryletSourceSchema.safeParse(body.storylet);
       if (!parsed.success) {
