@@ -2432,6 +2432,8 @@ describe("@zerostory/engine", () => {
     maxPhase?: number;
     endingTrigger?: GlobalChunk["endings"][number]["trigger"];
     items?: GlobalChunk["items"];
+    assets?: WorldManifest["assets"];
+    endingOverrides?: Partial<GlobalChunk["endings"][number]>;
   }): { session: GameSession; loader: ChunkLoader; storage: Map<string, string> } {
     const manifest: WorldManifest = {
       schemaVersion: 5,
@@ -2451,7 +2453,7 @@ describe("@zerostory/engine", () => {
           prefetchNext: [],
         },
       },
-      assets: {},
+      assets: options.assets ?? {},
     };
     const globalChunk: GlobalChunk = {
       schemaVersion: 5,
@@ -2471,6 +2473,7 @@ describe("@zerostory/engine", () => {
           titleKey: "ending.fallback.title",
           epilogueKey: "ending.fallback.epilogue",
           bgTag: "bg",
+          ...(options.endingOverrides ?? {}),
         },
       ],
       fallbackEndingId: "end_fallback",
@@ -2684,6 +2687,200 @@ describe("@zerostory/engine", () => {
     expect(compendium.memorialLog).toHaveLength(1);
     expect(compendium.memorialLog[0].endingId).toBe("end_fallback");
     expect(compendium.memorialLog[0].choiceTraceLength).toBe(1);
+  });
+
+  const ASSET_FIELDS: WorldManifest["assets"] = {
+    bg: {
+      kind: "image",
+      path: "assets/bg.png",
+      format: "png",
+      width: 2,
+      height: 2,
+      bytes: 10,
+      sha256: "a".repeat(64),
+    },
+    bg_img: {
+      kind: "image",
+      path: "assets/bg2.png",
+      format: "png",
+      width: 2,
+      height: 2,
+      bytes: 10,
+      sha256: "a".repeat(64),
+    },
+    rain_loop: {
+      kind: "audio",
+      path: "assets/audio/rain.ogg",
+      format: "ogg",
+      bytes: 20,
+      sha256: "b".repeat(64),
+      loop: true,
+    },
+    click_sfx: {
+      kind: "audio",
+      path: "assets/audio/click.wav",
+      format: "wav",
+      bytes: 20,
+      sha256: "b".repeat(64),
+      loop: false,
+    },
+  };
+
+  test("getView() pins focus-mode asset triples and idle url+asset pairs (no idle *Tag keys)", async () => {
+    const focusLoop: GlobalChunk["focusLoop"] = {
+      defaultFocusId: "rest",
+      defaultInterruptChance: 0,
+      minTicksBetweenInterrupts: 1,
+      maxTicksWithoutInterrupt: 99,
+      maxJournalEntries: 10,
+      modes: [
+        {
+          id: "rest",
+          labelKey: "focus.rest.label",
+          timeCost: 1,
+          bgTag: "bg_img",
+          audioTag: "rain_loop",
+          sfxTag: "click_sfx",
+          effects: [],
+          logTextKeys: ["focus.rest.log.0"],
+        },
+        {
+          id: "work",
+          labelKey: "focus.work.label",
+          timeCost: 1,
+          effects: [],
+          logTextKeys: ["focus.work.log.0"],
+        },
+      ],
+    };
+    const { session } = makeOpeningSession({
+      seed: 13,
+      storylets: [],
+      focusLoop,
+      assets: ASSET_FIELDS,
+    });
+    const view = await session.init();
+
+    const [rest, work] = view.focusModes ?? [];
+    expect(view.activeFocusId).toBe("rest");
+    // Tagged mode: full bg/audio/sfx triples with resolved url + asset.
+    expect(rest?.bgTag).toBe("bg_img");
+    expect(rest?.bgUrl).toContain("assets/bg2.png?v=");
+    expect(rest?.bgAsset?.kind).toBe("image");
+    expect(rest?.audioTag).toBe("rain_loop");
+    expect(rest?.audioUrl).toContain("assets/audio/rain.ogg?v=");
+    expect(rest?.audioAsset?.loop).toBe(true);
+    expect(rest?.sfxTag).toBe("click_sfx");
+    expect(rest?.sfxUrl).toContain("assets/audio/click.wav?v=");
+    expect(rest?.sfxAsset?.loop).toBe(false);
+    // Untagged mode: none of the nine asset keys are present.
+    for (const key of [
+      "bgTag",
+      "bgUrl",
+      "bgAsset",
+      "audioTag",
+      "audioUrl",
+      "audioAsset",
+      "sfxTag",
+      "sfxUrl",
+      "sfxAsset",
+    ]) {
+      expect(key in (work ?? {})).toBe(false);
+    }
+    // Idle pair: url + asset only (derived from the active mode), no *Tag keys.
+    expect(view.idleBgUrl).toContain("assets/bg2.png?v=");
+    expect(view.idleBgAsset?.kind).toBe("image");
+    expect(view.idleAudioUrl).toContain("assets/audio/rain.ogg?v=");
+    expect(view.idleAudioAsset?.loop).toBe(true);
+    expect("idleBgTag" in view).toBe(false);
+    expect("idleAudioTag" in view).toBe(false);
+  });
+
+  test("getView() pins storylet/ending asset fields: bg unconditional, audio/sfx conditional, action sfx", async () => {
+    const tagged = openingStorylet({
+      bgTag: "bg_img",
+      audioTag: "rain_loop",
+      sfxTag: "click_sfx",
+      actions: [
+        {
+          id: "a_sfx",
+          labelKey: "s_open.a_sfx.label",
+          outcomeTextKey: "s_open.a_sfx.outcome",
+          timeCost: 1,
+          sfxTag: "click_sfx",
+          effects: [],
+        },
+        {
+          id: "a_plain",
+          labelKey: "s_open.a_plain.label",
+          outcomeTextKey: "s_open.a_plain.outcome",
+          timeCost: 1,
+          effects: [],
+        },
+      ],
+    });
+    const a = makeOpeningSession({
+      seed: 17,
+      storylets: [tagged],
+      assets: ASSET_FIELDS,
+      endingOverrides: { audioTag: "rain_loop", sfxTag: "click_sfx" },
+    });
+    const initA = await a.session.init();
+    const storyletA = initA.currentStorylet;
+    expect(storyletA?.bgTag).toBe("bg_img");
+    expect(storyletA?.bgUrl).toContain("assets/bg2.png?v=");
+    expect("bgAsset" in (storyletA ?? {})).toBe(true);
+    expect(storyletA?.audioTag).toBe("rain_loop");
+    expect(storyletA?.audioUrl).toContain("assets/audio/rain.ogg?v=");
+    expect(storyletA?.audioAsset?.loop).toBe(true);
+    expect(storyletA?.sfxTag).toBe("click_sfx");
+    expect(storyletA?.sfxUrl).toContain("assets/audio/click.wav?v=");
+    expect(storyletA?.sfxAsset?.loop).toBe(false);
+    expect(storyletA?.actions[0]?.sfxTag).toBe("click_sfx");
+    expect(storyletA?.actions[0]?.sfxUrl).toContain("assets/audio/click.wav?v=");
+    expect("sfxTag" in (storyletA?.actions[1] ?? {})).toBe(false);
+    expect("sfxUrl" in (storyletA?.actions[1] ?? {})).toBe(false);
+    expect("sfxAsset" in (storyletA?.actions[1] ?? {})).toBe(false);
+
+    const afterA = await a.session.choose({ kind: "button", actionId: "a_sfx" });
+    expect(afterA.isGameOver).toBe(true);
+    const endingA = afterA.ending;
+    expect(endingA?.bgTag).toBe("bg");
+    expect(endingA?.bgUrl).toContain("assets/bg.png?v=");
+    expect("bgAsset" in (endingA ?? {})).toBe(true);
+    expect(endingA?.audioTag).toBe("rain_loop");
+    expect(endingA?.audioUrl).toContain("assets/audio/rain.ogg?v=");
+    expect(endingA?.audioAsset?.loop).toBe(true);
+    expect(endingA?.sfxTag).toBe("click_sfx");
+    expect(endingA?.sfxUrl).toContain("assets/audio/click.wav?v=");
+    expect(endingA?.sfxAsset?.loop).toBe(false);
+
+    // Untagged world: audio/sfx keys absent at storylet + ending; bg stays unconditional.
+    const b = makeOpeningSession({ seed: 17, storylets: [openingStorylet({})] });
+    const initB = await b.session.init();
+    const storyletB = initB.currentStorylet;
+    expect(storyletB?.bgTag).toBe("bg");
+    expect("bgUrl" in (storyletB ?? {})).toBe(true);
+    expect("bgAsset" in (storyletB ?? {})).toBe(true);
+    expect("audioTag" in (storyletB ?? {})).toBe(false);
+    expect("audioUrl" in (storyletB ?? {})).toBe(false);
+    expect("audioAsset" in (storyletB ?? {})).toBe(false);
+    expect("sfxTag" in (storyletB ?? {})).toBe(false);
+    expect("sfxUrl" in (storyletB ?? {})).toBe(false);
+    expect("sfxAsset" in (storyletB ?? {})).toBe(false);
+
+    const afterB = await b.session.choose({ kind: "button", actionId: "a_open" });
+    expect(afterB.isGameOver).toBe(true);
+    const endingB = afterB.ending;
+    expect(endingB?.bgTag).toBe("bg");
+    expect("bgUrl" in (endingB ?? {})).toBe(true);
+    expect("bgAsset" in (endingB ?? {})).toBe(true);
+    expect("audioTag" in (endingB ?? {})).toBe(false);
+    expect("audioUrl" in (endingB ?? {})).toBe(false);
+    expect("audioAsset" in (endingB ?? {})).toBe(false);
+    expect("sfxTag" in (endingB ?? {})).toBe(false);
+    expect("sfxUrl" in (endingB ?? {})).toBe(false);
+    expect("sfxAsset" in (endingB ?? {})).toBe(false);
   });
 
   test("dispatchOffStorylet() enters the terminal state when a command triggers an ending", async () => {

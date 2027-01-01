@@ -387,6 +387,10 @@ export async function createGameSession(
   return { session, view };
 }
 
+type AssetFieldValue<G extends "entry" | "audio"> = G extends "entry"
+  ? AssetManifestEntry | undefined
+  : AudioAssetManifestEntry | undefined;
+
 export class GameSession {
   private readonly loader: ChunkLoader;
   private readonly router: ActionRouter;
@@ -1488,6 +1492,45 @@ export class GameSession {
     });
   }
 
+  // Builds the "<prefix>Tag/<prefix>Url/<prefix>Asset" (or, with includeTag=false,
+  // the "<prefix>Url/<prefix>Asset" pair) fields for an asset tag. Returns {} for
+  // a falsy tag so conditional spreads keep their exact presence semantics.
+  private assetFields<
+    P extends "bg" | "audio" | "sfx" | "idleBg" | "idleAudio",
+    G extends "entry" | "audio",
+  >(
+    tag: string,
+    prefix: P,
+    getter: G,
+  ): { [K in `${P}Tag`]: string } & { [K in `${P}Url`]: string } & {
+    [K in `${P}Asset`]: AssetFieldValue<G>;
+  };
+  private assetFields<
+    P extends "bg" | "audio" | "sfx" | "idleBg" | "idleAudio",
+    G extends "entry" | "audio",
+  >(
+    tag: string | undefined,
+    prefix: P,
+    getter: G,
+    includeTag?: boolean,
+  ): { [K in `${P}Tag`]?: string } & { [K in `${P}Url`]?: string } & {
+    [K in `${P}Asset`]?: AssetFieldValue<G>;
+  };
+  private assetFields(
+    tag: string | undefined,
+    prefix: string,
+    getter: "entry" | "audio",
+    includeTag = true,
+  ): Record<string, unknown> {
+    if (!tag) return {};
+    const fields: Record<string, unknown> = {};
+    if (includeTag) fields[`${prefix}Tag`] = tag;
+    fields[`${prefix}Url`] = this.loader.getAssetUrl(tag);
+    fields[`${prefix}Asset`] =
+      getter === "entry" ? this.loader.getAssetEntry(tag) : this.loader.getAudioAsset(tag);
+    return fields;
+  }
+
   private buildFocusModeViews(
     state: GameState,
     globalChunk: GlobalChunk,
@@ -1513,27 +1556,9 @@ export class GameSession {
         active: mode.id === activeFocusId,
         timeCost: mode.timeCost,
         ...(statEffects ? { statEffects } : {}),
-        ...(mode.bgTag
-          ? {
-              bgTag: mode.bgTag,
-              bgUrl: this.loader.getAssetUrl(mode.bgTag),
-              bgAsset: this.loader.getAssetEntry(mode.bgTag),
-            }
-          : {}),
-        ...(mode.audioTag
-          ? {
-              audioTag: mode.audioTag,
-              audioUrl: this.loader.getAssetUrl(mode.audioTag),
-              audioAsset: this.loader.getAudioAsset(mode.audioTag),
-            }
-          : {}),
-        ...(mode.sfxTag
-          ? {
-              sfxTag: mode.sfxTag,
-              sfxUrl: this.loader.getAssetUrl(mode.sfxTag),
-              sfxAsset: this.loader.getAudioAsset(mode.sfxTag),
-            }
-          : {}),
+        ...this.assetFields(mode.bgTag, "bg", "entry"),
+        ...this.assetFields(mode.audioTag, "audio", "audio"),
+        ...this.assetFields(mode.sfxTag, "sfx", "audio"),
       };
     });
 
@@ -1544,18 +1569,8 @@ export class GameSession {
     return {
       focusModes,
       ...(activeFocusId ? { activeFocusId } : {}),
-      ...(idleBgTag
-        ? {
-            idleBgUrl: this.loader.getAssetUrl(idleBgTag),
-            idleBgAsset: this.loader.getAssetEntry(idleBgTag),
-          }
-        : {}),
-      ...(idleAudioTag
-        ? {
-            idleAudioUrl: this.loader.getAssetUrl(idleAudioTag),
-            idleAudioAsset: this.loader.getAudioAsset(idleAudioTag),
-          }
-        : {}),
+      ...this.assetFields(idleBgTag, "idleBg", "entry", false),
+      ...this.assetFields(idleAudioTag, "idleAudio", "audio", false),
     };
   }
 
@@ -1660,13 +1675,7 @@ export class GameSession {
             timeCost: a.timeCost,
             ...(statEffects ? { statEffects } : {}),
             ...(itemEffects ? { itemEffects } : {}),
-            ...(a.sfxTag
-              ? {
-                  sfxTag: a.sfxTag,
-                  sfxUrl: this.loader.getAssetUrl(a.sfxTag),
-                  sfxAsset: this.loader.getAudioAsset(a.sfxTag),
-                }
-              : {}),
+            ...this.assetFields(a.sfxTag, "sfx", "audio"),
           };
         });
 
@@ -1692,23 +1701,9 @@ export class GameSession {
         chunkId: this.currentStorylet.chunkId,
         title: this.loader.translate(this.currentStorylet.titleKey, state, ctx),
         body: this.loader.translate(this.currentStorylet.bodyKey, state, ctx),
-        bgTag: this.currentStorylet.bgTag,
-        bgUrl: this.loader.getAssetUrl(this.currentStorylet.bgTag),
-        bgAsset: this.loader.getAssetEntry(this.currentStorylet.bgTag),
-        ...(this.currentStorylet.audioTag
-          ? {
-              audioTag: this.currentStorylet.audioTag,
-              audioUrl: this.loader.getAssetUrl(this.currentStorylet.audioTag),
-              audioAsset: this.loader.getAudioAsset(this.currentStorylet.audioTag),
-            }
-          : {}),
-        ...(this.currentStorylet.sfxTag
-          ? {
-              sfxTag: this.currentStorylet.sfxTag,
-              sfxUrl: this.loader.getAssetUrl(this.currentStorylet.sfxTag),
-              sfxAsset: this.loader.getAudioAsset(this.currentStorylet.sfxTag),
-            }
-          : {}),
+        ...this.assetFields(this.currentStorylet.bgTag, "bg", "entry"),
+        ...this.assetFields(this.currentStorylet.audioTag, "audio", "audio"),
+        ...this.assetFields(this.currentStorylet.sfxTag, "sfx", "audio"),
         actions: visibleActions,
         ...(lockedActions.length > 0 ? { lockedActions } : {}),
       };
@@ -1736,23 +1731,9 @@ export class GameSession {
         topMilestones: topMilestoneIds.map((id) =>
           this.translateMilestoneId(id, globalChunk, state, persona),
         ),
-        bgTag: this.currentEnding.bgTag,
-        bgUrl: this.loader.getAssetUrl(this.currentEnding.bgTag),
-        bgAsset: this.loader.getAssetEntry(this.currentEnding.bgTag),
-        ...(this.currentEnding.audioTag
-          ? {
-              audioTag: this.currentEnding.audioTag,
-              audioUrl: this.loader.getAssetUrl(this.currentEnding.audioTag),
-              audioAsset: this.loader.getAudioAsset(this.currentEnding.audioTag),
-            }
-          : {}),
-        ...(this.currentEnding.sfxTag
-          ? {
-              sfxTag: this.currentEnding.sfxTag,
-              sfxUrl: this.loader.getAssetUrl(this.currentEnding.sfxTag),
-              sfxAsset: this.loader.getAudioAsset(this.currentEnding.sfxTag),
-            }
-          : {}),
+        ...this.assetFields(this.currentEnding.bgTag, "bg", "entry"),
+        ...this.assetFields(this.currentEnding.audioTag, "audio", "audio"),
+        ...this.assetFields(this.currentEnding.sfxTag, "sfx", "audio"),
       };
     }
 
