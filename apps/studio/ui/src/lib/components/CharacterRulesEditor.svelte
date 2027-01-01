@@ -86,20 +86,12 @@ function removeRule(index: number): void {
   compoundErrors = nextErrors;
 }
 
-function setRulePart(index: number, value: string): void {
+function setRuleField(index: number, field: "part" | "variant", value: string): void {
   const rule = rules[index];
   if (!rule) return;
   const trimmed = value.trim();
-  if (trimmed) rule.part = trimmed;
-  else rule.part = undefined;
-}
-
-function setRuleVariant(index: number, value: string): void {
-  const rule = rules[index];
-  if (!rule) return;
-  const trimmed = value.trim();
-  if (trimmed) rule.variant = trimmed;
-  else rule.variant = undefined;
+  if (trimmed) rule[field] = trimmed;
+  else rule[field] = undefined;
 }
 
 function setRuleHide(index: number, checked: boolean): void {
@@ -265,7 +257,8 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
                   list={partList.length > 0 ? `rig-parts-${i}` : undefined}
                   aria-label="Rule {i + 1} part"
                   value={rule.part ?? ""}
-                  oninput={(e) => setRulePart(i, (e.currentTarget as HTMLInputElement).value)}
+                  oninput={(e) =>
+                    setRuleField(i, "part", (e.currentTarget as HTMLInputElement).value)}
                 />
                 {#if partList.length > 0}
                   <datalist id="rig-parts-{i}">
@@ -285,7 +278,8 @@ function targetOptions(target: "stat" | "axis"): Array<{ id: string; label: stri
                   list={variantList.length > 0 ? `rig-variants-${i}` : undefined}
                   aria-label="Rule {i + 1} variant"
                   value={rule.variant ?? ""}
-                  oninput={(e) => setRuleVariant(i, (e.currentTarget as HTMLInputElement).value)}
+                  oninput={(e) =>
+                    setRuleField(i, "variant", (e.currentTarget as HTMLInputElement).value)}
                 />
                 {#if variantList.length > 0}
                   <datalist id="rig-variants-{i}">
