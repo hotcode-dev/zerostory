@@ -14,6 +14,7 @@ import {
   parseArgs,
   resolveWorldDir,
 } from "../envelope.ts";
+import { parseCsvList } from "../parse-csv.ts";
 
 export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> {
   const { positionals, flags } = parseArgs(argv);
@@ -101,12 +102,7 @@ export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> 
 
     if (providerRaw === "elevenlabs") {
       const onlyRaw = getFlagString(flags, "only");
-      const only = onlyRaw
-        ? onlyRaw
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : undefined;
+      const only = onlyRaw ? parseCsvList(onlyRaw) : undefined;
       const res = await generateElevenLabsAudio(worldDir, loaded.world, {
         promptsPath: getFlagString(flags, "prompts"),
         skipExisting: getFlagBool(flags, "skip-existing"),
