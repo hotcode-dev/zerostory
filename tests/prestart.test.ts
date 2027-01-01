@@ -100,6 +100,79 @@ function gitOutput(...args: string[]): string {
   return new TextDecoder().decode(result.stdout).trim();
 }
 
+// Hermetic git runner for fixture repos: neutralize host global/system git
+// config (commit.gpgsign, core.hooksPath, templates, defaultBranch, ...) so
+// fixture commits/merges cannot fail for host-config reasons unrelated to
+// the state under test. Per-repo identity is set by the caller.
+function gitIn(dir: string, ...args: string[]) {
+  const result = Bun.spawnSync({
+    cmd: [
+      "git",
+      "-C",
+      dir,
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      ...args,
+    ],
+    env: {
+      ...(process.env as Record<string, string>),
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    code: result.exitCode ?? -1,
+    stdout: new TextDecoder().decode(result.stdout),
+    stderr: new TextDecoder().decode(result.stderr),
+  };
+}
+
+// Repo fixture frozen mid-merge: unmerged index entries (the dispatcher
+// pull-latest-main conflict state the guard must detect) + a copy of the
+// script under test. Built entirely through gitIn() so it is hermetic.
+function makeConflictFixture(): string {
+  const dir = makeTempDir("zf-prestart-conflict-");
+  writeFileSync(
+    join(dir, "package.json"),
+    '{ "name": "fixture", "version": "0.0.0", "private": true }\n',
+  );
+  writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
+  mkdirSync(join(dir, ".zerofactory"), { recursive: true });
+  cpSync(SCRIPT, join(dir, ".zerofactory", "prestart.sh"));
+
+  expect(gitIn(dir, "init", "-q").code).toBe(0);
+  // Default branch name is whatever git init picked on this host (never
+  // assume master/main): capture it while HEAD is still unborn. symbolic-ref
+  // works on unborn HEAD across git versions (no >=2.22 requirement).
+  const branch = gitIn(dir, "symbolic-ref", "--short", "HEAD").stdout.trim();
+  expect(branch).not.toBe("");
+  gitIn(dir, "config", "user.name", "ZF Fixture");
+  gitIn(dir, "config", "user.email", "fixture@zerofactory.local");
+
+  mkdirSync(join(dir, "pkg", "src"), { recursive: true });
+  const file = join(dir, "pkg", "src", "file.ts");
+  writeFileSync(file, "export const v = 1;\n");
+  expect(gitIn(dir, "add", ".").code).toBe(0);
+  expect(gitIn(dir, "commit", "-qm", "base").code).toBe(0);
+
+  expect(gitIn(dir, "checkout", "-qb", "side").code).toBe(0);
+  writeFileSync(file, "export const v = 2;\n");
+  expect(gitIn(dir, "commit", "-qam", "side").code).toBe(0);
+
+  expect(gitIn(dir, "checkout", "-q", branch).code).toBe(0);
+  writeFileSync(file, "export const v = 3;\n");
+  expect(gitIn(dir, "commit", "-qam", "main side").code).toBe(0);
+
+  // The merge must conflict: a non-zero exit is the point (spec Assumption 9).
+  expect(gitIn(dir, "merge", "side").code).not.toBe(0);
+  expect(gitIn(dir, "ls-files", "-u").stdout).toContain("pkg/src/file.ts");
+  return dir;
+}
+
 afterAll(() => {
   for (const dir of tempDirs) {
     rmSync(dir, { recursive: true, force: true });
@@ -338,4 +411,76 @@ describe("fixture runs (hermetic, fake bun)", () => {
     expect(run.stdout).toContain("built (bun run build:packages)");
     expect(existsSync(log)).toBe(true);
   });
+});
+
+describe("merge-conflict guard (unmerged index entries)", () => {
+  it("exits 1 with a single conflict notice and no build/baseline warnings", () => {
+    const dir = makeConflictFixture();
+    const binDir = join(dir, "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeBunStub(join(binDir, "bun"));
+    const log = join(dir, "bun-calls.log");
+    const env = {
+      PATH: `${binDir}:/usr/bin:/bin`,
+      HOME: makeTempDir("zf-prestart-home-"),
+      FAKE_BUN_LOG: log,
+    } as Record<string, string>;
+
+    const run = runScript({ cwd: dir, script: fixtureScript(dir), env });
+    expect(run.code).toBe(1);
+    // Exactly one notice: the CONFLICT line plus each conflicted path once.
+    expect(run.stdout).toContain("CONFLICT:");
+    expect(run.stdout).toContain("pkg/src/file.ts");
+    expect(run.stdout.split("pkg/src/file.ts").length - 1).toBe(1);
+    // Zero WARNING noise -- the point is one clear reason, not two alarming
+    // phase failures that obscure the real state.
+    expect(`${run.stdout}\n${run.stderr}`).not.toContain("WARNING");
+    // No phase ran: the build was never invoked (stub `run` branch logs) and
+    // hydration never ran (no node_modules).
+    expect(existsSync(log)).toBe(false);
+    expect(existsSync(join(dir, "node_modules"))).toBe(false);
+    // Sanity pin: the fixture genuinely has unmerged entries.
+    expect(gitIn(dir, "ls-files", "-u").stdout).not.toBe("");
+  }, 30_000);
+
+  it("shows the conflict notice instead of the exit-78 hard block when bun is missing", () => {
+    // Precedence pin: the guard runs before bun resolution, so a conflicted
+    // worktree is never hard-blocked before the worker sees the notice
+    // (resolving conflicts needs only git).
+    const dir = makeConflictFixture();
+    const run = runScript({
+      cwd: dir,
+      script: fixtureScript(dir),
+      env: {
+        PATH: "/usr/bin:/bin",
+        HOME: makeTempDir("zf-prestart-home-"),
+      },
+    });
+    expect(run.code).toBe(1);
+    expect(run.stdout).toContain("CONFLICT:");
+    expect(run.stdout).toContain("pkg/src/file.ts");
+    expect(run.stderr).not.toContain("HARD BLOCK");
+  }, 30_000);
+
+  it("proceeds normally once the conflicts are resolved", () => {
+    const dir = makeConflictFixture();
+    // Resolve the in-progress merge the way a worker would.
+    expect(gitIn(dir, "merge", "--abort").code).toBe(0);
+    const binDir = join(dir, "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeBunStub(join(binDir, "bun"));
+    const log = join(dir, "bun-calls.log");
+    const env = {
+      PATH: `${binDir}:/usr/bin:/bin`,
+      HOME: makeTempDir("zf-prestart-home-"),
+      FAKE_BUN_LOG: log,
+    } as Record<string, string>;
+
+    const run = runScript({ cwd: dir, script: fixtureScript(dir), env });
+    expect(run.code).toBe(0);
+    expect(run.stdout).not.toContain("CONFLICT:");
+    // Guard is a no-op on the clean path: phases run, build invoked.
+    expect(existsSync(log)).toBe(true);
+    expect(run.stdout).toContain("built (bun run build:packages)");
+  }, 30_000);
 });
