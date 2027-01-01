@@ -12,6 +12,7 @@ import {
   parseArgs,
   resolveWorldDir,
 } from "../envelope.ts";
+import { parseCsvList } from "../parse-csv.ts";
 
 export const MAX_SIMULATE_RUNS = 10_000;
 
@@ -31,10 +32,7 @@ export async function runSimulate(argv: ReadonlyArray<string>): Promise<number> 
   let strategies: BotStrategy[] | undefined;
   if (strategyRaw && strategyRaw !== "all") {
     const parsed: BotStrategy[] = [];
-    for (const part of strategyRaw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)) {
+    for (const part of parseCsvList(strategyRaw)) {
       const check = BotStrategySchema.safeParse(part);
       if (!check.success) {
         return emitUsageOrRuntimeError(
