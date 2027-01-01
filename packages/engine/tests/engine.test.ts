@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  type CastConfig,
   type GameState,
   type GlobalChunk,
   type IdentityPool,
+  type NpcRecord,
   SCHEMA_VERSION,
   type Storylet,
   type StoryletChunk,
@@ -48,7 +50,9 @@ import {
   resolveStatPresentation,
   rollInitialCast,
   rollPersonaIndices,
+  selectBeatCheckpointOnly,
   selectNextStorylet,
+  selectNonBeatStorylet,
   selectTopMilestones,
   serializeState,
   spawnNpcFromTemplate,
@@ -2628,5 +2632,403 @@ describe("@zerostory/engine", () => {
     expect(afterChooseB.ending?.id).toBe("end_fallback");
     expect(afterChooseB.currentStorylet).toBeNull();
     expect(afterChooseB.compendium.endings.unlockedCount).toBe(1);
+  });
+});
+
+describe("matcher: shared null-result tail and picked-storylet finalization", () => {
+  function baseState(overrides: Partial<GameState> = {}): GameState {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      worldHash: "matcher-tail",
+      phase: 1,
+      tick: 0,
+      turn: 1,
+      stats: { money: 100 },
+      axes: {},
+      inventory: {},
+      flags: [],
+      visitedStorylets: {},
+      milestones: [],
+      loadedChunkIds: [],
+      seed: 42,
+      rngState: 42,
+      ...overrides,
+    };
+  }
+
+  function makeStorylet(overrides: Partial<Storylet> = {}): Storylet {
+    return {
+      id: "s1",
+      chunkId: "c1",
+      titleKey: "t",
+      bodyKey: "b",
+      bgTag: "bg",
+      isBeatCheckpoint: false,
+      priority: 1,
+      weight: 1,
+      cooldownTurns: 0,
+      repeatable: true,
+      actions: [{ id: "a1", labelKey: "l", outcomeTextKey: "o", timeCost: 1, effects: [] }],
+      ...overrides,
+    };
+  }
+
+  function makeNpc(id: string, affinity: number, status: NpcRecord["status"] = "alive"): NpcRecord {
+    return {
+      id,
+      templateId: "mom",
+      category: "family",
+      nameIndex: 0,
+      traitIndices: [],
+      status,
+      affinity,
+      joinedPhase: 1,
+    };
+  }
+
+  test("empty and fully-ineligible pools return the shared null result without consuming RNG", () => {
+    const rng = new SeededRNG(42);
+    const untouched = rng.getState();
+
+    for (const match of [
+      selectBeatCheckpointOnly(baseState(), [], rng),
+      selectNonBeatStorylet(baseState(), [], rng),
+      selectNextStorylet(baseState(), [], rng),
+    ]) {
+      expect(match.storylet).toBeNull();
+      expect(match.activeNpcId).toBeUndefined();
+      expect(match.nextRngState).toBe(untouched);
+    }
+    expect(rng.getState()).toBe(untouched);
+
+    // Non-empty input where nothing is eligible (visited non-repeatable) hits the same tail.
+    const visitedBeat = makeStorylet({ repeatable: false, isBeatCheckpoint: true });
+    const visitedPlain = makeStorylet({ repeatable: false });
+    const ineligibleState = baseState({ visitedStorylets: { s1: 1 } });
+    for (const match of [
+      selectBeatCheckpointOnly(ineligibleState, [visitedBeat], rng),
+      selectNonBeatStorylet(ineligibleState, [visitedPlain], rng),
+      selectNextStorylet(ineligibleState, [visitedBeat], rng),
+    ]) {
+      expect(match.storylet).toBeNull();
+      expect(match.activeNpcId).toBeUndefined();
+      expect(match.nextRngState).toBe(untouched);
+    }
+    expect(rng.getState()).toBe(untouched);
+  });
+
+  test("finalizePicked resolves targetNpc candidates by pick mode in all three selectors", () => {
+    const state = baseState({
+      cast: { npc_hi: makeNpc("npc_hi", 90), npc_lo: makeNpc("npc_lo", 20) },
+    });
+    const highest = {
+      category: "family" as const,
+      status: "alive" as const,
+      pick: "highest_affinity" as const,
+    };
+    const lowest = {
+      category: "family" as const,
+      status: "alive" as const,
+      pick: "lowest_affinity" as const,
+    };
+
+    const beat = selectBeatCheckpointOnly(
+      state,
+      [makeStorylet({ isBeatCheckpoint: true, targetNpc: highest })],
+      new SeededRNG(7),
+    );
+    expect(beat.storylet?.id).toBe("s1");
+    expect(beat.activeNpcId).toBe("npc_hi");
+
+    const nonBeat = selectNonBeatStorylet(
+      state,
+      [makeStorylet({ targetNpc: lowest })],
+      new SeededRNG(7),
+    );
+    expect(nonBeat.activeNpcId).toBe("npc_lo");
+
+    const next = selectNextStorylet(
+      state,
+      [makeStorylet({ targetNpc: highest })],
+      new SeededRNG(7),
+    );
+    expect(next.activeNpcId).toBe("npc_hi");
+  });
+
+  test("random pick mode is seed-deterministic and nextRngState tracks post-pick RNG state", () => {
+    const state = baseState({
+      cast: { npc_a: makeNpc("npc_a", 50), npc_b: makeNpc("npc_b", 51) },
+    });
+    const targetStorylet = makeStorylet({
+      targetNpc: { category: "family", status: "alive", pick: "random" },
+    });
+
+    const rngA = new SeededRNG(11);
+    const first = selectNextStorylet(state, [targetStorylet], rngA);
+    expect(first.activeNpcId === "npc_a" || first.activeNpcId === "npc_b").toBe(true);
+    expect(first.nextRngState).toBe(rngA.getState());
+
+    const rngB = new SeededRNG(11);
+    const second = selectNextStorylet(state, [targetStorylet], rngB);
+    expect(second.activeNpcId).toBe(first.activeNpcId);
+    expect(second.nextRngState).toBe(first.nextRngState);
+
+    // Storylets without targetNpc skip candidate resolution; activeNpcId stays undefined.
+    const plainRng = new SeededRNG(11);
+    const plain = selectNextStorylet(state, [makeStorylet()], plainRng);
+    expect(plain.storylet?.id).toBe("s1");
+    expect(plain.activeNpcId).toBeUndefined();
+    expect(plain.nextRngState).toBe(plainRng.getState());
+  });
+
+  test("selectNextStorylet prefers beat checkpoints through the shared finalization tail", () => {
+    const beat = makeStorylet({ id: "s_beat", isBeatCheckpoint: true, priority: 2 });
+    const filler = makeStorylet({ id: "s_filler", priority: 1, weight: 100 });
+    const match = selectNextStorylet(baseState(), [filler, beat], new SeededRNG(3));
+    expect(match.storylet?.id).toBe("s_beat");
+    expect(match.activeNpcId).toBeUndefined();
+  });
+});
+
+describe("dispatchOffStoryletCommand: shared cast-target validation preamble", () => {
+  function makeChunk(
+    variant: "base" | "no_cast" | "no_items" | "no_both" | "gated_cast",
+  ): GlobalChunk {
+    const cast: CastConfig = {
+      maxCastSize: 2,
+      maxSocialActionsPerPhase: 1,
+      namePoolSizes: { people: 2 },
+      traitPoolSize: 1,
+      templates: [
+        {
+          id: "mom",
+          category: "family",
+          roleKey: "cast.role.mom",
+          initialCount: 1,
+          initialAffinity: 50,
+          namePoolId: "people",
+          traitCount: 1,
+          ...(variant === "gated_cast"
+            ? {
+                availableCondition: {
+                  op: "cmp" as const,
+                  target: "stat" as const,
+                  id: "money",
+                  cmp: "gte" as const,
+                  value: 1000,
+                },
+              }
+            : {}),
+        },
+      ],
+      actions: [
+        {
+          id: "talk",
+          labelKey: "cast.action.talk.label",
+          outcomeTextKey: "cast.action.talk.outcome",
+          categories: ["family"],
+          cooldownPhases: 0,
+          affinityDelta: 5,
+          effects: [],
+        },
+      ],
+    };
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      worldHash: "dispatch-dedupe",
+      ticksPerPhase: 3,
+      maxPhase: 3,
+      stats: [{ id: "money", labelKey: "stat.money", initial: 100, min: 0 }],
+      axes: [],
+      milestones: [],
+      endings: [
+        {
+          id: "end_none",
+          priority: 1,
+          category: "rescue",
+          trigger: { op: "cmp_phase", cmp: "gte", value: 99 },
+          titleKey: "e.t",
+          epilogueKey: "e.e",
+          bgTag: "bg",
+        },
+      ],
+      fallbackEndingId: "end_none",
+      archetypes: [],
+      globalStorylets: [],
+      cast: variant === "no_cast" || variant === "no_both" ? undefined : cast,
+      items:
+        variant === "base" || variant === "gated_cast"
+          ? [
+              {
+                id: "flower",
+                labelKey: "item.flower",
+                kind: "gift",
+                maxStack: 5,
+                price: { stat: "money", amount: 10 },
+                giftAffinityDelta: 10,
+              },
+            ]
+          : undefined,
+    };
+  }
+
+  function baseDispatchState(overrides: Partial<GameState> = {}): GameState {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      worldHash: "dispatch-dedupe",
+      phase: 1,
+      tick: 0,
+      turn: 1,
+      stats: { money: 100 },
+      axes: {},
+      inventory: {},
+      flags: [],
+      visitedStorylets: {},
+      milestones: [],
+      loadedChunkIds: [],
+      seed: 42,
+      rngState: 42,
+      cast: { npc_mom: makeNpcForDispatch("alive") },
+      ...overrides,
+    };
+  }
+
+  function makeNpcForDispatch(status: NpcRecord["status"]): NpcRecord {
+    return {
+      id: "npc_mom",
+      templateId: "mom",
+      category: "family",
+      nameIndex: 0,
+      traitIndices: [],
+      status,
+      affinity: 50,
+      joinedPhase: 1,
+    };
+  }
+
+  const dummyStorylet: Storylet = {
+    id: "s1",
+    chunkId: "c1",
+    titleKey: "t",
+    bodyKey: "b",
+    bgTag: "bg",
+    isBeatCheckpoint: false,
+    priority: 1,
+    weight: 1,
+    cooldownTurns: 0,
+    repeatable: true,
+    actions: [{ id: "a1", labelKey: "l", outcomeTextKey: "o", timeCost: 1, effects: [] }],
+  };
+
+  const castCommand = { kind: "cast_action" as const, npcId: "npc_mom", actionId: "talk" };
+  const giftCommand = { kind: "gift_item" as const, npcId: "npc_mom", itemId: "flower" };
+
+  test("missing cast config rejects both cast_action and gift_item with no_cast_config", () => {
+    for (const command of [castCommand, giftCommand]) {
+      const res = dispatchOffStoryletCommand(
+        baseDispatchState(),
+        command,
+        makeChunk("no_cast"),
+        dummyStorylet,
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("no_cast_config");
+    }
+  });
+
+  test("gift_item keeps no_items_config when cast exists but items config is missing", () => {
+    const res = dispatchOffStoryletCommand(
+      baseDispatchState(),
+      giftCommand,
+      makeChunk("no_items"),
+      dummyStorylet,
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe("no_items_config");
+  });
+
+  test("gift_item reports no_cast_config (not no_items_config) when both configs are missing", () => {
+    const res = dispatchOffStoryletCommand(
+      baseDispatchState(),
+      giftCommand,
+      makeChunk("no_both"),
+      dummyStorylet,
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe("no_cast_config");
+  });
+
+  test("exhausted social budget rejects both command kinds with social_budget_exhausted", () => {
+    const state = baseDispatchState({
+      phaseActionCounts: { phase: 1, socialUsed: 1, itemUsed: 0 },
+    });
+    for (const command of [castCommand, giftCommand]) {
+      const res = dispatchOffStoryletCommand(state, command, makeChunk("base"), dummyStorylet);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("social_budget_exhausted");
+    }
+  });
+
+  test("unknown npc rejects both command kinds with unknown_npc", () => {
+    for (const command of [
+      { kind: "cast_action" as const, npcId: "ghost", actionId: "talk" },
+      { kind: "gift_item" as const, npcId: "ghost", itemId: "flower" },
+    ]) {
+      const res = dispatchOffStoryletCommand(
+        baseDispatchState(),
+        command,
+        makeChunk("base"),
+        dummyStorylet,
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("unknown_npc");
+    }
+  });
+
+  test("non-alive npc rejects both command kinds with npc_not_alive", () => {
+    const state = baseDispatchState({ cast: { npc_mom: makeNpcForDispatch("departed") } });
+    for (const command of [castCommand, giftCommand]) {
+      const res = dispatchOffStoryletCommand(state, command, makeChunk("base"), dummyStorylet);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("npc_not_alive");
+    }
+  });
+
+  test("template-gated npc rejects both command kinds with npc_unavailable", () => {
+    for (const command of [castCommand, giftCommand]) {
+      const res = dispatchOffStoryletCommand(
+        baseDispatchState(),
+        command,
+        makeChunk("gated_cast"),
+        dummyStorylet,
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("npc_unavailable");
+    }
+  });
+
+  test("validated cast target succeeds: affinity delta, trace token, and social budget consumption", () => {
+    const res = dispatchOffStoryletCommand(
+      baseDispatchState(),
+      castCommand,
+      makeChunk("base"),
+      dummyStorylet,
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("expected ok");
+    expect(res.traceToken).toBe("cast:npc_mom:talk");
+    expect(res.nextState.cast?.npc_mom?.affinity).toBe(55);
+    expect(res.nextState.phaseActionCounts?.socialUsed).toBe(1);
+  });
+
+  test("validated gift target succeeds: inventory decrement, affinity delta, trace token", () => {
+    const state = baseDispatchState({ inventory: { flower: 1 } });
+    const res = dispatchOffStoryletCommand(state, giftCommand, makeChunk("base"), dummyStorylet);
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("expected ok");
+    expect(res.traceToken).toBe("item:gift:npc_mom:flower");
+    expect(res.nextState.cast?.npc_mom?.affinity).toBe(60);
+    expect(res.nextState.inventory.flower).toBeUndefined();
+    expect(res.nextState.phaseActionCounts?.socialUsed).toBe(1);
   });
 });

@@ -1,8 +1,10 @@
 import type {
   AtomicEffect,
+  CastConfig,
   Ending,
   GameState,
   GlobalChunk,
+  NpcRecord,
   OffStoryletCommand,
   Storylet,
 } from "@zerostory/schema";
@@ -70,6 +72,34 @@ export function getPhaseBudgets(
   };
 }
 
+function validateCastTarget(
+  state: GameState,
+  globalChunk: GlobalChunk,
+  npcId: string,
+  budgets: { remainingSocial: number; remainingItem: number },
+):
+  | { ok: false; reason: OffStoryletRejectReason }
+  | { ok: true; npc: NpcRecord; castConfig: CastConfig } {
+  const castConfig = globalChunk.cast;
+  if (!castConfig) {
+    return { ok: false, reason: "no_cast_config" };
+  }
+  if (budgets.remainingSocial <= 0) {
+    return { ok: false, reason: "social_budget_exhausted" };
+  }
+  const npc = state.cast?.[npcId];
+  if (!npc) {
+    return { ok: false, reason: "unknown_npc" };
+  }
+  if (npc.status !== "alive") {
+    return { ok: false, reason: "npc_not_alive" };
+  }
+  if (!isNpcAvailable(npc, state, castConfig)) {
+    return { ok: false, reason: "npc_unavailable" };
+  }
+  return { ok: true, npc, castConfig };
+}
+
 export function dispatchOffStoryletCommand(
   state: GameState,
   command: OffStoryletCommand,
@@ -96,23 +126,11 @@ export function dispatchOffStoryletCommand(
 
   switch (command.kind) {
     case "cast_action": {
-      const castConfig = globalChunk.cast;
-      if (!castConfig) {
-        return { ok: false, reason: "no_cast_config" };
+      const validated = validateCastTarget(state, globalChunk, command.npcId, budgets);
+      if (!validated.ok) {
+        return { ok: false, reason: validated.reason };
       }
-      if (budgets.remainingSocial <= 0) {
-        return { ok: false, reason: "social_budget_exhausted" };
-      }
-      const npc = state.cast?.[command.npcId];
-      if (!npc) {
-        return { ok: false, reason: "unknown_npc" };
-      }
-      if (npc.status !== "alive") {
-        return { ok: false, reason: "npc_not_alive" };
-      }
-      if (!isNpcAvailable(npc, state, castConfig)) {
-        return { ok: false, reason: "npc_unavailable" };
-      }
+      const { npc, castConfig } = validated;
       const action = castConfig.actions.find((a) => a.id === command.actionId);
       if (!action) {
         return { ok: false, reason: "unknown_action" };
@@ -189,27 +207,20 @@ export function dispatchOffStoryletCommand(
     }
 
     case "gift_item": {
-      const castConfig = globalChunk.cast;
-      if (!castConfig) {
+      // Preserve the original check order (cast config before items config) so compound
+      // failures keep reporting the same reason as before the validateCastTarget extraction.
+      if (!globalChunk.cast) {
         return { ok: false, reason: "no_cast_config" };
       }
       const items = globalChunk.items;
       if (!items) {
         return { ok: false, reason: "no_items_config" };
       }
-      if (budgets.remainingSocial <= 0) {
-        return { ok: false, reason: "social_budget_exhausted" };
+      const validated = validateCastTarget(state, globalChunk, command.npcId, budgets);
+      if (!validated.ok) {
+        return { ok: false, reason: validated.reason };
       }
-      const npc = state.cast?.[command.npcId];
-      if (!npc) {
-        return { ok: false, reason: "unknown_npc" };
-      }
-      if (npc.status !== "alive") {
-        return { ok: false, reason: "npc_not_alive" };
-      }
-      if (!isNpcAvailable(npc, state, castConfig)) {
-        return { ok: false, reason: "npc_unavailable" };
-      }
+      const { npc } = validated;
       const item = items.find((i) => i.id === command.itemId);
       if (!item) {
         return { ok: false, reason: "unknown_item" };
