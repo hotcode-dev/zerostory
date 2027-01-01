@@ -27,3 +27,21 @@ export function isNonNegativeInt(value: unknown): value is number {
 export function isPositiveInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1;
 }
+
+export function isSafeNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && !UNSAFE_KEYS.has(value);
+}
+
+/** Dedupe + cap a raw id list, dropping non-strings, empties, and UNSAFE_KEYS entries. */
+export function sanitizeIdList(raw: unknown, cap: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!isSafeNonEmptyString(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+    if (out.length >= cap) break;
+  }
+  return out;
+}

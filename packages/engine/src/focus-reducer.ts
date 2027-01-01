@@ -180,6 +180,22 @@ export function advanceFocusTick(
   };
 }
 
+function focusIdleResult(
+  candidateState: GameState,
+  rngState: number,
+  globalChunk: GlobalChunk,
+): FocusInterruptResult {
+  const reconciled = reconcileActiveFocus(candidateState, globalChunk);
+  return {
+    state: {
+      ...candidateState,
+      rngState,
+      ...(reconciled !== undefined ? { activeFocusId: reconciled } : {}),
+    },
+    interrupted: false,
+  };
+}
+
 export function resolveFocusInterrupt(
   candidateState: GameState,
   focusId: string,
@@ -236,15 +252,7 @@ export function resolveFocusInterrupt(
   // Stage 2b: Non-beat interrupt roll once minTicksBetweenInterrupts is satisfied
   const ticksSince = candidateState.ticksSinceLastStorylet ?? 0;
   if (ticksSince < focusLoop.minTicksBetweenInterrupts) {
-    const reconciled = reconcileActiveFocus(candidateState, globalChunk);
-    return {
-      state: {
-        ...candidateState,
-        rngState: rng.getState(),
-        ...(reconciled !== undefined ? { activeFocusId: reconciled } : {}),
-      },
-      interrupted: false,
-    };
+    return focusIdleResult(candidateState, rng.getState(), globalChunk);
   }
 
   const mode = focusLoop.modes.find((m) => m.id === focusId);
@@ -253,15 +261,7 @@ export function resolveFocusInterrupt(
   const shouldInterrupt = forceInterrupt || rng.nextFloat() < effectiveChance;
 
   if (!shouldInterrupt) {
-    const reconciled = reconcileActiveFocus(candidateState, globalChunk);
-    return {
-      state: {
-        ...candidateState,
-        rngState: rng.getState(),
-        ...(reconciled !== undefined ? { activeFocusId: reconciled } : {}),
-      },
-      interrupted: false,
-    };
+    return focusIdleResult(candidateState, rng.getState(), globalChunk);
   }
 
   const match = selectNonBeatStorylet(candidateState, loadedStorylets, rng, globalChunk.cast, {
@@ -272,13 +272,5 @@ export function resolveFocusInterrupt(
   }
 
   // Empty non-beat pool stays in focus-idle (never triggers getFallbackEnding early)
-  const reconciled = reconcileActiveFocus(candidateState, globalChunk);
-  return {
-    state: {
-      ...candidateState,
-      rngState: match.nextRngState,
-      ...(reconciled !== undefined ? { activeFocusId: reconciled } : {}),
-    },
-    interrupted: false,
-  };
+  return focusIdleResult(candidateState, match.nextRngState, globalChunk);
 }
