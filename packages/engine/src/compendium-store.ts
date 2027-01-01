@@ -2,14 +2,12 @@ import type { Ending, GlobalChunk, ResolvedPersonaView } from "@zerostory/schema
 import type { ChunkLoader } from "./chunk-loader.ts";
 import { isIsoDateString } from "./daily-seed.ts";
 import { resolvePersonaView, rollPersonaIndices } from "./identity-resolver.ts";
+import { UNSAFE_KEYS, isNonNegativeInt, isRecord, sanitizeIdList } from "./json-guards.ts";
 import {
-  UNSAFE_KEYS,
-  isNonNegativeInt,
-  isPositiveInt,
-  isRecord,
-  isSafeNonEmptyString,
-  sanitizeIdList,
-} from "./json-guards.ts";
+  loadStoredRunState,
+  matchesCompletionSignature,
+  sanitizeRunCompletionCore,
+} from "./run-completion.ts";
 import type { StateStorage } from "./state-store.ts";
 
 export const COMPENDIUM_VERSION = 1 as const;
@@ -119,39 +117,10 @@ export function createEmptyCompendium(): CompendiumState {
 }
 
 function sanitizeMemorialEntry(raw: unknown): MemorialEntry | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.seed !== "number" || !Number.isInteger(raw.seed)) return null;
-  if (typeof raw.endedAt !== "number" || !Number.isFinite(raw.endedAt) || raw.endedAt < 0) {
-    return null;
-  }
-  if (!isSafeNonEmptyString(raw.endingId)) {
-    return null;
-  }
-  if (raw.archetypeId !== undefined && !isSafeNonEmptyString(raw.archetypeId)) {
-    return null;
-  }
-  if (!isPositiveInt(raw.finalPhase) || !isPositiveInt(raw.finalTurn)) return null;
-  if (!isNonNegativeInt(raw.finalFocusTicks) || !isNonNegativeInt(raw.choiceTraceLength)) {
-    return null;
-  }
-  const startAge =
-    raw.startAge !== undefined && isNonNegativeInt(raw.startAge) ? raw.startAge : undefined;
-  const finalAge =
-    raw.finalAge !== undefined && isNonNegativeInt(raw.finalAge) ? raw.finalAge : undefined;
-
-  return {
-    seed: raw.seed,
-    endedAt: Math.trunc(raw.endedAt),
-    endingId: raw.endingId,
-    ...(typeof raw.archetypeId === "string" ? { archetypeId: raw.archetypeId } : {}),
-    topMilestoneIds: sanitizeIdList(raw.topMilestoneIds, 3),
-    finalPhase: raw.finalPhase,
-    finalTurn: raw.finalTurn,
-    finalFocusTicks: raw.finalFocusTicks,
-    choiceTraceLength: raw.choiceTraceLength,
-    ...(startAge !== undefined ? { startAge } : {}),
-    ...(finalAge !== undefined ? { finalAge } : {}),
-  };
+  const core = sanitizeRunCompletionCore(raw);
+  if (!core) return null;
+  if (!isRecord(raw) || !isNonNegativeInt(raw.choiceTraceLength)) return null;
+  return { ...core, choiceTraceLength: raw.choiceTraceLength };
 }
 
 export function sanitizeCompendiumState(raw: unknown): CompendiumState {
@@ -179,20 +148,12 @@ export function sanitizeCompendiumState(raw: unknown): CompendiumState {
 }
 
 export function loadCompendium(storage: StateStorage | undefined, slug: string): CompendiumState {
-  if (!storage) return createEmptyCompendium();
-  let rawText: string | null = null;
-  try {
-    rawText = storage.getItem(getCompendiumKey(slug));
-  } catch {
-    return createEmptyCompendium();
-  }
-  if (!rawText) return createEmptyCompendium();
-  try {
-    const parsed: unknown = JSON.parse(rawText);
-    return sanitizeCompendiumState(parsed);
-  } catch {
-    return createEmptyCompendium();
-  }
+  return loadStoredRunState(
+    storage,
+    getCompendiumKey(slug),
+    sanitizeCompendiumState,
+    createEmptyCompendium,
+  );
 }
 
 function mergeUnlocks(existing: ReadonlyArray<string>, additions: ReadonlyArray<string>): string[] {
@@ -205,17 +166,6 @@ function mergeUnlocks(existing: ReadonlyArray<string>, additions: ReadonlyArray<
     out.push(id);
   }
   return out;
-}
-
-function matchesCompletionSignature(a: MemorialEntry | undefined, b: MemorialEntry): boolean {
-  if (!a) return false;
-  return (
-    a.seed === b.seed &&
-    a.endingId === b.endingId &&
-    a.finalPhase === b.finalPhase &&
-    a.finalTurn === b.finalTurn &&
-    a.finalFocusTicks === b.finalFocusTicks
-  );
 }
 
 export function recordCompletedRun(
