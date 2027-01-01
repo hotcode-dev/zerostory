@@ -19,23 +19,34 @@ const BASH = Bun.which("bash") ?? "/bin/bash";
 
 // Fake bun stub: deterministic offline stand-in for the real runtime.
 // `bun --version` -> fixed version; `bun install` -> creates node_modules
-// (or fails when FAKE_BUN_INSTALL_FAIL=1); `bun x <anything>` -> success
-// (or fails when FAKE_BUN_BASELINE_FAIL=1).
+// (or fails when FAKE_BUN_INSTALL_FAIL=1, emitting a stderr diagnostic
+// unless FAKE_BUN_QUIET_FAIL=1 silences it); `bun x <anything>` -> success
+// (or fails when FAKE_BUN_BASELINE_FAIL=1, emitting a file-naming stdout
+// diagnostic like real biome); `bun run <anything>` -> logs the call (or
+// fails when FAKE_BUN_BUILD_FAIL=1, emitting a tsc-style stdout diagnostic).
 const BUN_STUB = [
   "#!/usr/bin/env bash",
   'case "$1" in',
   '  --version) echo "9.9.9-fake";;',
   "  install)",
   '    if [ "${FAKE_BUN_INSTALL_FAIL:-0}" = "1" ]; then',
-  '      echo "fake bun: simulated install failure" >&2',
+  '      if [ "${FAKE_BUN_QUIET_FAIL:-0}" != "1" ]; then',
+  '        echo "fake bun: simulated install failure" >&2',
+  "      fi",
   "      exit 1",
   "    fi",
   "    mkdir -p node_modules;;",
   "  x)",
-  '    if [ "${FAKE_BUN_BASELINE_FAIL:-0}" = "1" ]; then exit 1; fi;;',
+  '    if [ "${FAKE_BUN_BASELINE_FAIL:-0}" = "1" ]; then',
+  '      echo "fake biome: src/bad.ts:1:1 lint/complexity error"',
+  "      exit 1",
+  "    fi;;",
   "  run)",
   '    echo run >>"${FAKE_BUN_LOG:-/dev/null}";',
-  '    if [ "${FAKE_BUN_BUILD_FAIL:-0}" = "1" ]; then exit 1; fi;;',
+  '    if [ "${FAKE_BUN_BUILD_FAIL:-0}" = "1" ]; then',
+  '      echo "fake tsc error TS2304: Cannot find name nope"',
+  "      exit 1",
+  "    fi;;",
   "esac",
   "exit 0",
   "",
@@ -287,6 +298,11 @@ describe("fixture runs (hermetic, fake bun)", () => {
     expect(run.stderr).toContain("WARNING");
     expect(run.stdout).toContain("FAILED");
     expect(run.stdout).toContain("skipped (node_modules not hydrated)");
+    // Error tail: the step's diagnostic rides inline on stderr (the worker
+    // sees WHAT failed), and stdout stays free of it -- stderr-only routing,
+    // no leaked output, git-clean (no log files written).
+    expect(run.stderr).toContain("  | fake bun: simulated install failure");
+    expect(run.stdout).not.toContain("fake bun");
     expect(existsSync(join(dir, "node_modules"))).toBe(false);
   });
 
@@ -307,6 +323,10 @@ describe("fixture runs (hermetic, fake bun)", () => {
     expect(run.stderr).toContain("WARNING");
     expect(run.stdout).toContain("already hydrated");
     expect(run.stdout).toContain("biome check reported issues");
+    // The tail names the offending files -- the baseline warning alone did
+    // not reveal which file failed biome (board-memory confusion).
+    expect(run.stderr).toContain("  | fake biome: src/bad.ts:1:1 lint/complexity error");
+    expect(run.stdout).not.toContain("fake biome");
   });
 
   it("falls back to $HOME/.bun/bin/bun when bun is not on PATH", () => {
@@ -338,6 +358,31 @@ describe("fixture runs (hermetic, fake bun)", () => {
     expect(run.code).toBe(1);
     expect(run.stderr).toContain("WARNING");
     expect(run.stdout).toContain("FAILED");
+    // Error tail: the tsc-style diagnostic surfaces on stderr; stdout stays
+    // clean (stderr-only routing).
+    expect(run.stderr).toContain("  | fake tsc error TS2304: Cannot find name nope");
+    expect(run.stdout).not.toContain("fake tsc");
+  });
+
+  it("emits no error tail when a failing step produces no output", () => {
+    const dir = makeFixture();
+    const binDir = join(dir, "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeBunStub(join(binDir, "bun"));
+    const env = {
+      PATH: `${binDir}:/usr/bin:/bin`,
+      HOME: makeTempDir("zf-prestart-home-"),
+      FAKE_BUN_INSTALL_FAIL: "1",
+      FAKE_BUN_QUIET_FAIL: "1",
+    } as Record<string, string>;
+
+    const run = runScript({ cwd: dir, script: fixtureScript(dir), env });
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("WARNING");
+    expect(run.stdout).toContain("FAILED");
+    // Silent failure: the err_tail empty-capture guard suppresses the tail
+    // entirely -- no `  | ` line, no stray blank detail line.
+    expect(run.stderr).not.toContain("  | ");
   });
 
   it("skips the build when all dist markers exist and inputs are fresh", () => {

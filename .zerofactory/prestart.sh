@@ -23,6 +23,18 @@ cd "$ROOT_DIR"
 WARN=0
 warn() { WARN=1; printf 'WARNING: %s\n' "$*" >&2; }
 
+# Error tails for failing steps: each phase captures its step's combined
+# output (2>&1) instead of discarding it to /dev/null, and on failure the
+# last 20 lines are printed inline here -- on stderr, prefixed `  | `. No log
+# file is written, so the worktree stays git-clean; the dispatcher injects
+# the combined output into the worker prompt on exit 1, so the worker sees
+# WHAT failed (offending files, compiler errors) without re-running the step.
+# Empty capture -> no output (the guard), so a silent failure adds no noise.
+err_tail() {
+  [ -n "${1:-}" ] || return 0
+  printf '%s\n' "$1" | tail -n 20 | sed 's/^/  | /' >&2
+}
+
 # ------------------------------------------ merge-conflict guard ---
 # The dispatcher's pull-latest-main can leave this worktree with unresolved
 # merge markers. Building or linting in that state fails on the conflict
@@ -78,11 +90,12 @@ DIRTY_COUNT="$(git status --porcelain 2>/dev/null | wc -l | tr -d '[:space:]')"
 # (never a symlink) from the frozen lockfile. Idempotent: skip when present.
 if [ -d node_modules ] && [ ! -L node_modules ]; then
   DEPS_STATUS="already hydrated"
-elif bun install --frozen-lockfile >/dev/null 2>&1; then
+elif DEPS_OUT=$(bun install --frozen-lockfile 2>&1); then
   DEPS_STATUS="installed (bun install --frozen-lockfile)"
 else
   DEPS_STATUS="FAILED"
   warn "dependency hydration failed — run 'bun install --frozen-lockfile' manually"
+  err_tail "$DEPS_OUT"
 fi
 
 # -------------------------------------------- workspace build (dist) ---
@@ -114,11 +127,12 @@ BUILD_STATUS="up to date"
 if [ "$BUILD_NEEDED" -eq 1 ]; then
   if [ ! -d node_modules ] || [ -L node_modules ]; then
     BUILD_STATUS="skipped (deps not hydrated)"
-  elif bun run build:packages >/dev/null 2>&1; then
+  elif BUILD_OUT=$(bun run build:packages 2>&1); then
     BUILD_STATUS="built (bun run build:packages)"
   else
     BUILD_STATUS="FAILED"
     warn "workspace build failed — run 'bun run build:packages' manually"
+    err_tail "$BUILD_OUT"
   fi
 fi
 
@@ -128,11 +142,12 @@ fi
 # (lint + typecheck + bun test) belongs to `bun run precommit`, not here.
 # Skipped if deps are absent.
 if [ -d node_modules ] && [ ! -L node_modules ]; then
-  if bun x biome check . >/dev/null 2>&1; then
+  if BASELINE_OUT=$(bun x biome check . 2>&1); then
     BASELINE_STATUS="biome check OK"
   else
     BASELINE_STATUS="biome check reported issues"
     warn "baseline 'bunx biome check .' found problems — review before coding"
+    err_tail "$BASELINE_OUT"
   fi
 else
   BASELINE_STATUS="skipped (node_modules not hydrated)"
