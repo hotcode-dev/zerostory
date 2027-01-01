@@ -881,6 +881,12 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(explicit.endingId).toBe("end_roadtrip");
     expect(explicit.turns?.[0]?.kind).toBe("off_storylet");
     expect(explicit.turns?.[0]?.commandToken).toBe("shop:buy:sedan_car");
+
+    // Invalid off-storylet commands still throw at the replayRun call site;
+    // the shared apply helper only runs after res.ok.
+    expect(() =>
+      replayRun(simBundle, { seed: 42, choices: ["item:use:nonexistent_item"] }),
+    ).toThrow(/Invalid or unavailable off-storylet command/);
   });
 
   test("validates v3/v5 static diagnostics (focusLoop, stat_set, bare milestoneId), focus prose QA, and focus-loop Monte Carlo + transcripts", () => {
