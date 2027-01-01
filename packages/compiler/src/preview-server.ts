@@ -93,32 +93,27 @@ export function serveVirtualPreviewRequest(
       const buf = readFileSync(safeFile);
       const contentType = getPreviewMimeType(safeFile);
       const total = buf.byteLength;
+      const rangeNotSatisfiable = () =>
+        new Response(null, {
+          status: 416,
+          headers: {
+            ...baseHeaders,
+            "Content-Range": `bytes */${total}`,
+            "Accept-Ranges": "bytes",
+          },
+        });
       const rangeHeader = options.rangeHeader?.trim();
       if (rangeHeader) {
         const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
         if (!match || (match[1] === "" && match[2] === "") || total === 0) {
-          return new Response(null, {
-            status: 416,
-            headers: {
-              ...baseHeaders,
-              "Content-Range": `bytes */${total}`,
-              "Accept-Ranges": "bytes",
-            },
-          });
+          return rangeNotSatisfiable();
         }
         let start: number;
         let end: number;
         if (match[1] === "") {
           const suffix = Number.parseInt(match[2] ?? "", 10);
           if (!Number.isFinite(suffix) || suffix <= 0) {
-            return new Response(null, {
-              status: 416,
-              headers: {
-                ...baseHeaders,
-                "Content-Range": `bytes */${total}`,
-                "Accept-Ranges": "bytes",
-              },
-            });
+            return rangeNotSatisfiable();
           }
           start = Math.max(0, total - suffix);
           end = total - 1;
@@ -132,14 +127,7 @@ export function serveVirtualPreviewRequest(
             start >= total ||
             end < start
           ) {
-            return new Response(null, {
-              status: 416,
-              headers: {
-                ...baseHeaders,
-                "Content-Range": `bytes */${total}`,
-                "Accept-Ranges": "bytes",
-              },
-            });
+            return rangeNotSatisfiable();
           }
           end = Math.min(end, total - 1);
         }
