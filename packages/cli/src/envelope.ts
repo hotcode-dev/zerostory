@@ -207,3 +207,25 @@ export function resolveWorldDir(positional: string | undefined): string {
   }
   return abs;
 }
+
+export function openInBrowserIfDarwin(url: string | undefined, noOpen: boolean): void {
+  if (noOpen || !url || process.platform !== "darwin") return;
+  try {
+    Bun.spawn(["open", url], { stdout: "ignore", stderr: "ignore" });
+  } catch {
+    // Ignore browser open failure
+  }
+}
+
+export function waitForServerShutdown(stop: () => void): Promise<void> {
+  return new Promise((resolve) => {
+    process.once("SIGINT", () => {
+      stop();
+      resolve();
+    });
+    process.once("SIGTERM", () => {
+      stop();
+      resolve();
+    });
+  });
+}
