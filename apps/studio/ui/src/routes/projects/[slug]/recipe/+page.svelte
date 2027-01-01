@@ -6,6 +6,7 @@ import CharacterRigPreview from "$lib/components/CharacterRigPreview.svelte";
 import CharacterRulesEditor from "$lib/components/CharacterRulesEditor.svelte";
 import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
 import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
+import DiceBearGeneratorFields from "$lib/components/DiceBearGeneratorFields.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import RemoveButton from "$lib/components/RemoveButton.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
@@ -17,7 +18,6 @@ import {
   type CharacterAgeStage,
   type CharacterLayerRule,
   type CharacterMood,
-  type CharacterStyleId,
   type EndingCategory,
   type HarnessDiagnostic,
   IDENTITY_COUNTRY_CODES,
@@ -44,7 +44,6 @@ const CHARACTER_MOODS: CharacterMood[] = [
   "triumphant",
   "dead",
 ];
-const CHARACTER_STYLE_IDS: CharacterStyleId[] = ["open-peeps", "notionists", "dogs", "cats"];
 const CHARACTER_AGE_STAGES: CharacterAgeStage[] = ["child", "young", "adult", "elder"];
 
 let mode = $state<EditorMode>("form");
@@ -1933,64 +1932,15 @@ $effect(() => {
             </label>
           </div>
 
-          <div class="grid-3">
-            <label class="field">
-              <span class="field-label">DiceBear Generator</span>
-              <select
-                class="select mono"
-                aria-label="MC DiceBear style"
-                value={draft.character.generator?.styleId ?? ""}
-                onchange={(e) => {
-                  if (!draft?.character) return;
-                  const val = (e.currentTarget as HTMLSelectElement).value;
-                  if (val === "") {
-                    draft.character.generator = undefined;
-                  } else {
-                    draft.character.generator = {
-                      kind: "dicebear",
-                      styleId: val as CharacterStyleId,
-                      seed: draft.character.generator?.seed ?? draft.slug,
-                    };
-                  }
-                }}
-              >
-                <option value="">None (static pack)</option>
-                {#each CHARACTER_STYLE_IDS as styleId}
-                  <option value={styleId}>{styleId}</option>
-                {/each}
-              </select>
-            </label>
-            {#if draft.character.generator}
-              <label class="field">
-                <span class="field-label">Generator Seed</span>
-                <input
-                  class="input mono"
-                  type="text"
-                  aria-label="MC DiceBear seed"
-                  bind:value={draft.character.generator.seed}
-                />
-              </label>
-              <label class="field">
-                <span class="field-label">Variants</span>
-                <input
-                  class="input tabular"
-                  type="number"
-                  min="1"
-                  max="16"
-                  step="1"
-                  aria-label="MC DiceBear variants"
-                  value={draft.character.generator.variants ?? 1}
-                  oninput={(e) => {
-                    if (!draft?.character?.generator) return;
-                    const n = Number((e.currentTarget as HTMLInputElement).value);
-                    draft.character.generator.variants = Number.isFinite(n)
-                      ? Math.max(1, Math.min(16, Math.trunc(n)))
-                      : 1;
-                  }}
-                />
-              </label>
-            {/if}
-          </div>
+          <DiceBearGeneratorFields
+            generator={draft.character.generator}
+            ariaPrefix="MC"
+            seedFallback={draft.slug}
+            onChange={(next) => {
+              if (!draft?.character) return;
+              draft.character.generator = next;
+            }}
+          />
           {#if draft.character.generator}
             <div class="gen-action-row">
               <button
@@ -2139,63 +2089,14 @@ $effect(() => {
             </div>
           {/if}
 
-          <div class="grid-3">
-            <label class="field">
-              <span class="field-label">DiceBear Generator</span>
-              <select
-                class="select mono"
-                aria-label="Profile {profileId} DiceBear style"
-                value={profileCfg.generator?.styleId ?? ""}
-                onchange={(e) => {
-                  const val = (e.currentTarget as HTMLSelectElement).value;
-                  if (val === "") {
-                    profileCfg.generator = undefined;
-                  } else {
-                    profileCfg.generator = {
-                      kind: "dicebear",
-                      styleId: val as CharacterStyleId,
-                      seed: profileCfg.generator?.seed ?? `${draft?.slug ?? "world"}-${profileId}`,
-                    };
-                  }
-                }}
-              >
-                <option value="">None (static pack)</option>
-                {#each CHARACTER_STYLE_IDS as styleId}
-                  <option value={styleId}>{styleId}</option>
-                {/each}
-              </select>
-            </label>
-            {#if profileCfg.generator}
-              <label class="field">
-                <span class="field-label">Generator Seed</span>
-                <input
-                  class="input mono"
-                  type="text"
-                  aria-label="Profile {profileId} DiceBear seed"
-                  bind:value={profileCfg.generator.seed}
-                />
-              </label>
-              <label class="field">
-                <span class="field-label">Variants</span>
-                <input
-                  class="input tabular"
-                  type="number"
-                  min="1"
-                  max="16"
-                  step="1"
-                  aria-label="Profile {profileId} DiceBear variants"
-                  value={profileCfg.generator.variants ?? 1}
-                  oninput={(e) => {
-                    if (!profileCfg.generator) return;
-                    const n = Number((e.currentTarget as HTMLInputElement).value);
-                    profileCfg.generator.variants = Number.isFinite(n)
-                      ? Math.max(1, Math.min(16, Math.trunc(n)))
-                      : 1;
-                  }}
-                />
-              </label>
-            {/if}
-          </div>
+          <DiceBearGeneratorFields
+            generator={profileCfg.generator}
+            ariaPrefix={`Profile ${profileId}`}
+            seedFallback={`${draft?.slug ?? "world"}-${profileId}`}
+            onChange={(next) => {
+              profileCfg.generator = next;
+            }}
+          />
           {#if profileCfg.generator}
             <div class="gen-action-row">
               <button
