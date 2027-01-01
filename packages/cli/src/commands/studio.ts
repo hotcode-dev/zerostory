@@ -3,8 +3,10 @@ import {
   emitUsageOrRuntimeError,
   getFlagBool,
   getFlagInt,
+  openInBrowserIfDarwin,
   parseArgs,
   resolveWorldDir,
+  waitForServerShutdown,
 } from "../envelope.ts";
 
 export async function runStudio(argv: ReadonlyArray<string>): Promise<number> {
@@ -47,24 +49,9 @@ export async function runStudio(argv: ReadonlyArray<string>): Promise<number> {
     if (handle.authUrl) {
       process.stdout.write(`Open this launch URL to authenticate:\n  ${handle.authUrl}\n`);
     }
-    if (!noOpen && handle.authUrl && process.platform === "darwin") {
-      try {
-        Bun.spawn(["open", handle.authUrl], { stdout: "ignore", stderr: "ignore" });
-      } catch {
-        // Ignore browser open failure
-      }
-    }
+    openInBrowserIfDarwin(handle.authUrl, noOpen);
 
-    await new Promise<void>((resolve) => {
-      process.once("SIGINT", () => {
-        handle.stop?.();
-        resolve();
-      });
-      process.once("SIGTERM", () => {
-        handle.stop?.();
-        resolve();
-      });
-    });
+    await waitForServerShutdown(() => handle.stop?.());
     return 0;
   } catch (err) {
     return emitUsageOrRuntimeError("studio", rootDir, err, false);
