@@ -53,6 +53,27 @@ function stemOf(filename: string): string {
   return basename(filename, extname(filename));
 }
 
+function claimAssetTag(
+  seenStems: Map<string, string>,
+  tag: string,
+  relSource: string,
+  diagnostics: HarnessDiagnostic[],
+): boolean {
+  if (seenStems.has(tag)) {
+    diagnostics.push({
+      severity: "error",
+      tier: 1,
+      code: "DUPLICATE_ASSET_TAG",
+      entityId: tag,
+      file: relSource,
+      message: `Duplicate asset tag "${tag}" conflicts with "${seenStems.get(tag)}".`,
+    });
+    return false;
+  }
+  seenStems.set(tag, relSource);
+  return true;
+}
+
 export function bundleWorldAssets(
   worldDir: string,
   world: WorldSourceConfig,
@@ -77,18 +98,7 @@ export function bundleWorldAssets(
 
       const tag = stemOf(fileName);
       const relSource = `assets/scenes/${fileName}`;
-      if (seenStems.has(tag)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 1,
-          code: "DUPLICATE_ASSET_TAG",
-          entityId: tag,
-          file: relSource,
-          message: `Duplicate asset tag "${tag}" conflicts with "${seenStems.get(tag)}".`,
-        });
-        continue;
-      }
-      seenStems.set(tag, relSource);
+      if (!claimAssetTag(seenStems, tag, relSource, diagnostics)) continue;
 
       try {
         const absPath = confinePath(worldDir, relSource, relSource);
@@ -187,18 +197,7 @@ export function bundleWorldAssets(
 
       const tag = stemOf(fileName);
       const relSource = `assets/audio/${fileName}`;
-      if (seenStems.has(tag)) {
-        diagnostics.push({
-          severity: "error",
-          tier: 1,
-          code: "DUPLICATE_ASSET_TAG",
-          entityId: tag,
-          file: relSource,
-          message: `Duplicate asset tag "${tag}" conflicts with "${seenStems.get(tag)}".`,
-        });
-        continue;
-      }
-      seenStems.set(tag, relSource);
+      if (!claimAssetTag(seenStems, tag, relSource, diagnostics)) continue;
 
       try {
         const absPath = confinePath(worldDir, relSource, relSource);
