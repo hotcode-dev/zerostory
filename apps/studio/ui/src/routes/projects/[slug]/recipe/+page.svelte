@@ -451,13 +451,10 @@ function removeNamePool(poolId: string): void {
 
 function updatePoolLocaleList(poolId: string, loc: string, raw: string): void {
   if (!draft?.cast?.namePools[poolId]) return;
-  const values = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  const values = parseCsvList(raw) ?? ["Name"];
   draft.cast.namePools[poolId] = {
     ...draft.cast.namePools[poolId],
-    [loc]: values.length > 0 ? values : ["Name"],
+    [loc]: values,
   };
 }
 
@@ -476,10 +473,7 @@ function toggleTraitPool(enabled: boolean): void {
 
 function updateTraitLocaleList(loc: string, raw: string): void {
   if (!draft?.cast?.traitPool) return;
-  const values = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  const values = parseCsvList(raw) ?? [];
   draft.cast.traitPool = {
     ...draft.cast.traitPool,
     [loc]: values,
@@ -753,10 +747,7 @@ function removeProfileAgeStage(profileId: string, index: number): void {
 function setTemplateSlotOverridesText(tplIndex: number, raw: string): void {
   const tpl = draft?.cast?.templates[tplIndex];
   if (!tpl) return;
-  const pairs = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const pairs = parseCsvList(raw) ?? [];
   const next: Record<string, string> = {};
   for (const pair of pairs) {
     const [slot, part] = pair.split("=").map((s) => s.trim());
