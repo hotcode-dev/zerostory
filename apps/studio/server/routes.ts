@@ -39,6 +39,7 @@ import {
   LocaleChunkSchema,
   LocaleTagSchema,
   type Predicate,
+  type ProjectSummary,
   SCHEMA_VERSION,
   SOURCE_SCHEMA_VERSION,
   type StoryletSource,
@@ -67,19 +68,6 @@ function getMimeType(filePath: string): string {
   const dot = filePath.lastIndexOf(".");
   if (dot === -1) return "application/octet-stream";
   return MIME_TYPES[filePath.slice(dot)] ?? "application/octet-stream";
-}
-
-export interface DiscoveredWorld {
-  slug: string;
-  baseSlug: string;
-  disambiguated: boolean;
-  title: string;
-  dir: string;
-  stale: boolean;
-  hasDist: boolean;
-  hasReport: boolean;
-  worldHash?: string;
-  storyletCount?: number;
 }
 
 export interface StudioContext {
@@ -224,7 +212,7 @@ export function enforceIfMatchEtag(
 // Shared write-and-respond shape for storylet mutations: atomically persist
 // the parsed storylet, then answer with the rotated ETag + refreshed payload.
 export function writeStoryletAndRespond(
-  world: DiscoveredWorld,
+  world: ProjectSummary,
   safePath: string,
   parsedData: StoryletSource,
   status: number,
@@ -339,7 +327,7 @@ function withWorldOpLock(
   })();
 }
 
-export function discoverWorlds(rootDir: string): DiscoveredWorld[] {
+export function discoverWorlds(rootDir: string): ProjectSummary[] {
   const absRoot = resolve(rootDir);
   if (!existsSync(absRoot)) return [];
 
@@ -498,7 +486,7 @@ export function packInfoFields(
   };
 }
 
-function findWorld(rootDir: string, slug: string): DiscoveredWorld | null {
+function findWorld(rootDir: string, slug: string): ProjectSummary | null {
   return discoverWorlds(rootDir).find((w) => w.slug === slug) ?? null;
 }
 
@@ -572,7 +560,7 @@ function readOptionalReportSummary(worldDir: string): {
   return { reportSummary: null, storyletVisits: null };
 }
 
-function buildStoryletsPayload(world: DiscoveredWorld) {
+function buildStoryletsPayload(world: ProjectSummary) {
   const { loaded, staticRes, diagnostics } = runValidationSafe(world.dir);
   const { reportSummary, storyletVisits } = readOptionalReportSummary(world.dir);
 
