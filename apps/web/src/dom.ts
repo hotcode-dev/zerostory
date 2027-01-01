@@ -1,4 +1,4 @@
-import type { ChunkLoader } from "@zerostory/engine";
+import { type ChunkLoader, isDailyCompleted } from "@zerostory/engine";
 import type {
   AnyCharacterAssetManifest,
   NpcCategory,
@@ -339,4 +339,30 @@ export function buildAxesSectionEl(
   }
   sec.appendChild(list);
   return sec;
+}
+
+export function buildDailyChallengeButton(
+  view: { compendium: { lastDailyDate?: string }; locale: string },
+  ctx: {
+    todayIso: string;
+    busy: boolean;
+    logText: (locale: string, key: string, en: string, th: string) => string;
+    onStartDaily: () => void;
+  },
+  opts?: { markCompleted?: boolean },
+): HTMLButtonElement {
+  const dailyDone = isDailyCompleted(view.compendium, ctx.todayIso);
+  const dailyLabel = ctx.logText(view.locale, "ui.daily.play", "Daily Challenge", "ชาเลนจ์รายวัน");
+  const dailyDoneLabel = ctx.logText(view.locale, "ui.daily.completed", "Completed", "พิชิตแล้ว");
+  const btn = createEl(
+    "button",
+    "action-btn secondary",
+    dailyDone ? `${dailyLabel} · ${dailyDoneLabel}` : dailyLabel,
+  );
+  btn.type = "button";
+  btn.dataset.action = "start-daily";
+  if (opts?.markCompleted) btn.dataset.dailyCompleted = String(dailyDone);
+  btn.disabled = ctx.busy;
+  btn.addEventListener("click", ctx.onStartDaily);
+  return btn;
 }

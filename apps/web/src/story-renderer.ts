@@ -1,9 +1,8 @@
-import {
-  type AutopilotPersonality,
-  type CohortPercentileSummary,
-  type NpcView,
-  type SessionView,
-  isDailyCompleted,
+import type {
+  AutopilotPersonality,
+  CohortPercentileSummary,
+  NpcView,
+  SessionView,
 } from "@zerostory/engine";
 import type { WorldManifest } from "@zerostory/schema";
 import type { AudioPlayer } from "./audio-player.ts";
@@ -14,6 +13,7 @@ import {
   type RigRendererDeps,
   buildAxesSectionEl,
   buildCharacterRigEl,
+  buildDailyChallengeButton,
   buildEffectChipsEl,
   createEl,
   createIconSvg,
@@ -641,23 +641,7 @@ export function renderStorySheet(view: SessionView, ctx: StoryRenderContext): HT
     actions.appendChild(copySeedBtn);
 
     if (!view.dailyDate) {
-      const dailyDone = isDailyCompleted(view.compendium, ctx.todayIso);
-      const dailyLabel = ctx.logText(
-        view.locale,
-        "ui.daily.play",
-        "Daily Challenge",
-        "ชาเลนจ์รายวัน",
-      );
-      const dailyDoneLabel = ctx.logText(view.locale, "ui.daily.completed", "Completed", "พิชิตแล้ว");
-      const dailyBtn = createEl(
-        "button",
-        "action-btn secondary",
-        dailyDone ? `${dailyLabel} · ${dailyDoneLabel}` : dailyLabel,
-      );
-      dailyBtn.type = "button";
-      dailyBtn.disabled = ctx.busy;
-      dailyBtn.dataset.action = "start-daily";
-      dailyBtn.addEventListener("click", ctx.onStartDaily);
+      const dailyBtn = buildDailyChallengeButton(view, ctx);
       actions.appendChild(dailyBtn);
     }
 
