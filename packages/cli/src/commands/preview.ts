@@ -6,8 +6,10 @@ import {
   emitUsageOrRuntimeError,
   getFlagBool,
   getFlagInt,
+  openInBrowserIfDarwin,
   parseArgs,
   resolveWorldDir,
+  waitForServerShutdown,
 } from "../envelope.ts";
 
 export async function runPreview(argv: ReadonlyArray<string>): Promise<number> {
@@ -40,24 +42,9 @@ export async function runPreview(argv: ReadonlyArray<string>): Promise<number> {
     const shellDir = resolveWebShellDir();
     const srv = createVirtualPreviewServer({ distDir, shellDir, host: "127.0.0.1", port });
     process.stdout.write(`ZeroStory preview listening at ${srv.url}\n`);
-    if (!noOpen && process.platform === "darwin") {
-      try {
-        Bun.spawn(["open", srv.url], { stdout: "ignore", stderr: "ignore" });
-      } catch {
-        // Ignore browser open failure
-      }
-    }
+    openInBrowserIfDarwin(srv.url, noOpen);
 
-    await new Promise<void>((resolve) => {
-      process.once("SIGINT", () => {
-        srv.stop();
-        resolve();
-      });
-      process.once("SIGTERM", () => {
-        srv.stop();
-        resolve();
-      });
-    });
+    await waitForServerShutdown(() => srv.stop());
     return 0;
   } catch (err) {
     return emitUsageOrRuntimeError("preview", worldDir, err, false);
