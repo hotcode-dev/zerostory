@@ -560,6 +560,22 @@ function readOptionalReportSummary(worldDir: string): {
   return { reportSummary: null, storyletVisits: null };
 }
 
+export function addPredicateRefsTo(
+  condition: Predicate,
+  targets: {
+    flags: Set<string>;
+    items: Set<string>;
+    stats: Set<string>;
+    axes: Set<string>;
+  },
+): void {
+  const refs = collectPredicateRefs(condition);
+  for (const f of refs.flags) targets.flags.add(f);
+  for (const it of refs.items) targets.items.add(it);
+  for (const st of refs.stats) targets.stats.add(st);
+  for (const ax of refs.axes) targets.axes.add(ax);
+}
+
 function buildStoryletsPayload(world: ProjectSummary) {
   const { loaded, staticRes, diagnostics } = runValidationSafe(world.dir);
   const { reportSummary, storyletVisits } = readOptionalReportSummary(world.dir);
@@ -663,20 +679,12 @@ function buildStoryletsPayload(world: ProjectSummary) {
     const milestones = new Set<string>();
 
     if (s.condition) {
-      const pRefs = collectPredicateRefs(s.condition);
-      for (const f of pRefs.flags) flagsRead.add(f);
-      for (const it of pRefs.items) itemsRead.add(it);
-      for (const st of pRefs.stats) stats.add(st);
-      for (const ax of pRefs.axes) axes.add(ax);
+      addPredicateRefsTo(s.condition, { flags: flagsRead, items: itemsRead, stats, axes });
     }
 
     const actions = s.actions.map((a) => {
       if (a.condition) {
-        const pRefs = collectPredicateRefs(a.condition);
-        for (const f of pRefs.flags) flagsRead.add(f);
-        for (const it of pRefs.items) itemsRead.add(it);
-        for (const st of pRefs.stats) stats.add(st);
-        for (const ax of pRefs.axes) axes.add(ax);
+        addPredicateRefsTo(a.condition, { flags: flagsRead, items: itemsRead, stats, axes });
       }
       const eRefs = collectEffectRefs(a.effects);
       for (const f of eRefs.setFlags) flagsWritten.add(f);
