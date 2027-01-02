@@ -575,6 +575,26 @@ export function validateWorldStatic(
     for (const it of refs.items) addEntry(producerConsumerMap.items, it, "consumers", consumerId);
   };
 
+  // Shared unknown stat/axis ref emitter for the five adjacent loop pairs:
+  // emits stats then axes via emitUnknownRef (UNKNOWN_STAT/UNKNOWN_AXIS,
+  // tier 2). Per-site message wording is preserved via the label callback,
+  // same style as emitPredicateRefDiagnostics; output (fields, key order,
+  // emission order) is unchanged.
+  const emitUnknownStatAxisRefs = (
+    stats: string[],
+    axes: string[],
+    label: (kind: "stat" | "axis", ref: string) => string,
+    meta: Record<string, string>,
+    pKey?: string,
+  ): void => {
+    for (const s of stats) {
+      emitUnknownRef(statIds, s, "UNKNOWN_STAT", label("stat", s), meta, pKey);
+    }
+    for (const a of axes) {
+      emitUnknownRef(axisIds, a, "UNKNOWN_AXIS", label("axis", a), meta, pKey);
+    }
+  };
+
   const validateOffStoryletPredicate = (
     predicate: Predicate,
     consumerId: string,
@@ -751,26 +771,13 @@ export function validateWorldStatic(
           pKey,
         );
       }
-      for (const s of eRefs.stats) {
-        emitUnknownRef(
-          statIds,
-          s,
-          "UNKNOWN_STAT",
-          `Focus mode "${mode.id}" references unknown stat "${s}".`,
-          { entityId: mode.id },
-          pKey,
-        );
-      }
-      for (const a of eRefs.axes) {
-        emitUnknownRef(
-          axisIds,
-          a,
-          "UNKNOWN_AXIS",
-          `Focus mode "${mode.id}" references unknown axis "${a}".`,
-          { entityId: mode.id },
-          pKey,
-        );
-      }
+      emitUnknownStatAxisRefs(
+        eRefs.stats,
+        eRefs.axes,
+        (kind, ref) => `Focus mode "${mode.id}" references unknown ${kind} "${ref}".`,
+        { entityId: mode.id },
+        pKey,
+      );
       for (const f of eRefs.setFlags) {
         addEntry(producerConsumerMap.flags, f, "producers", `focus:${mode.id}`);
       }
@@ -873,46 +880,23 @@ export function validateWorldStatic(
       const pKey = `cast_action:${castAction.id}`;
       if (castAction.condition) {
         const refs = collectPredicateRefs(castAction.condition);
-        for (const s of refs.stats) {
-          emitUnknownRef(
-            statIds,
-            s,
-            "UNKNOWN_STAT",
-            `Cast action "${castAction.id}" condition references unknown stat "${s}".`,
-            { entityId: castAction.id },
-          );
-        }
-        for (const a of refs.axes) {
-          emitUnknownRef(
-            axisIds,
-            a,
-            "UNKNOWN_AXIS",
-            `Cast action "${castAction.id}" condition references unknown axis "${a}".`,
-            { entityId: castAction.id },
-          );
-        }
+        emitUnknownStatAxisRefs(
+          refs.stats,
+          refs.axes,
+          (kind, ref) =>
+            `Cast action "${castAction.id}" condition references unknown ${kind} "${ref}".`,
+          { entityId: castAction.id },
+        );
         for (const f of refs.flags) addEntry(producerConsumerMap.flags, f, "consumers", pKey);
         for (const it of refs.items) addEntry(producerConsumerMap.items, it, "consumers", pKey);
       }
       const eRefs = collectEffectRefs(castAction.effects);
-      for (const s of eRefs.stats) {
-        emitUnknownRef(
-          statIds,
-          s,
-          "UNKNOWN_STAT",
-          `Cast action "${castAction.id}" references unknown stat "${s}".`,
-          { entityId: castAction.id },
-        );
-      }
-      for (const a of eRefs.axes) {
-        emitUnknownRef(
-          axisIds,
-          a,
-          "UNKNOWN_AXIS",
-          `Cast action "${castAction.id}" references unknown axis "${a}".`,
-          { entityId: castAction.id },
-        );
-      }
+      emitUnknownStatAxisRefs(
+        eRefs.stats,
+        eRefs.axes,
+        (kind, ref) => `Cast action "${castAction.id}" references unknown ${kind} "${ref}".`,
+        { entityId: castAction.id },
+      );
       for (const f of eRefs.setFlags) addEntry(producerConsumerMap.flags, f, "producers", pKey);
       validateMilestoneRefs(eRefs.milestones, `Cast action "${castAction.id}"`, pKey);
     }
@@ -1401,24 +1385,13 @@ export function validateWorldStatic(
       if (!rule) continue;
       const refs = collectPredicateRefs(rule.condition);
       const consumerLabel = `${label}.moodRules[${i}]`;
-      for (const s of refs.stats) {
-        emitUnknownRef(
-          statIds,
-          s,
-          "UNKNOWN_STAT",
-          `${label} mood rule #${i} ("${rule.mood}") references unknown stat "${s}".`,
-          {},
-        );
-      }
-      for (const a of refs.axes) {
-        emitUnknownRef(
-          axisIds,
-          a,
-          "UNKNOWN_AXIS",
-          `${label} mood rule #${i} ("${rule.mood}") references unknown axis "${a}".`,
-          {},
-        );
-      }
+      emitUnknownStatAxisRefs(
+        refs.stats,
+        refs.axes,
+        (kind, ref) =>
+          `${label} mood rule #${i} ("${rule.mood}") references unknown ${kind} "${ref}".`,
+        {},
+      );
       for (const f of refs.flags)
         addEntry(producerConsumerMap.flags, f, "consumers", consumerLabel);
       for (const item of refs.items)
@@ -1435,24 +1408,13 @@ export function validateWorldStatic(
       if (!rule) continue;
       const refs = collectPredicateRefs(rule.condition);
       const consumerLabel = `${label}.rules[${i}]`;
-      for (const s of refs.stats) {
-        emitUnknownRef(
-          statIds,
-          s,
-          "UNKNOWN_STAT",
-          `${label} layer rule #${i} (slot "${rule.slot}") references unknown stat "${s}".`,
-          {},
-        );
-      }
-      for (const a of refs.axes) {
-        emitUnknownRef(
-          axisIds,
-          a,
-          "UNKNOWN_AXIS",
-          `${label} layer rule #${i} (slot "${rule.slot}") references unknown axis "${a}".`,
-          {},
-        );
-      }
+      emitUnknownStatAxisRefs(
+        refs.stats,
+        refs.axes,
+        (kind, ref) =>
+          `${label} layer rule #${i} (slot "${rule.slot}") references unknown ${kind} "${ref}".`,
+        {},
+      );
       for (const f of refs.flags)
         addEntry(producerConsumerMap.flags, f, "consumers", consumerLabel);
       for (const item of refs.items)

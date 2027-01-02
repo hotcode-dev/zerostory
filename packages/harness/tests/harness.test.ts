@@ -348,6 +348,141 @@ describe("@zerostory/harness (v2 headless)", () => {
     expect(res.producerConsumerMap.items.lr_item?.consumers).toContain(s1);
   });
 
+  test("emitUnknownStatAxisRefs: one helper pins all five adjacent stat/axis sites", () => {
+    const bundle = loadMiniIslandBundle();
+
+    // Site 1: focus mode effects — per-site wording, entityId meta, pKey
+    bundle.globalChunk.focusLoop = {
+      defaultFocusId: "forage",
+      defaultInterruptChance: 0.45,
+      minTicksBetweenInterrupts: 1,
+      maxTicksWithoutInterrupt: 3,
+      maxJournalEntries: 30,
+      modes: [
+        {
+          id: "forage",
+          labelKey: "focus.forage.label",
+          timeCost: 2,
+          effects: [
+            { op: "stat_delta", stat: "fm_stat", delta: -1 },
+            { op: "axis_delta", axis: "fm_axis", delta: 1 },
+          ],
+          logTextKeys: ["focus.forage.log.0"],
+        },
+      ],
+    };
+
+    // Sites 2+3: cast action condition + effects — no pKey, entityId meta
+    bundle.globalChunk.cast = {
+      maxCastSize: 6,
+      maxSocialActionsPerPhase: 2,
+      namePoolSizes: {},
+      traitPoolSize: 0,
+      templates: [],
+      actions: [
+        {
+          id: "ca1",
+          labelKey: "cast.action.ca1.label",
+          outcomeTextKey: "cast.action.ca1.outcome",
+          categories: ["partner"],
+          cooldownPhases: 0,
+          condition: {
+            op: "and",
+            predicates: [
+              { op: "cmp", target: "stat", id: "cc_stat", cmp: "gt", value: 1 },
+              { op: "cmp", target: "axis", id: "cc_axis", cmp: "gt", value: 1 },
+            ],
+          },
+          effects: [
+            { op: "stat_delta", stat: "ce_stat", delta: 1 },
+            { op: "axis_delta", axis: "ce_axis", delta: 1 },
+          ],
+        },
+      ],
+    };
+
+    // Sites 4+5: character mood rules + layer rules — empty meta, no pKey
+    bundle.globalChunk.character = {
+      moodRules: [
+        {
+          mood: "happy",
+          priority: 1,
+          condition: {
+            op: "and",
+            predicates: [
+              { op: "cmp", target: "stat", id: "mr_stat", cmp: "gt", value: 1 },
+              { op: "cmp", target: "axis", id: "mr_axis", cmp: "gt", value: 1 },
+            ],
+          },
+        },
+      ],
+      defaultMood: "neutral",
+      rules: [
+        {
+          slot: "head",
+          priority: 0,
+          condition: {
+            op: "and",
+            predicates: [
+              { op: "cmp", target: "stat", id: "lyr_stat", cmp: "gt", value: 1 },
+              { op: "cmp", target: "axis", id: "lyr_axis", cmp: "gt", value: 1 },
+            ],
+          },
+        },
+      ],
+    };
+
+    const res = validateWorldStatic(bundle);
+    const msg = (code: string, needle: string) =>
+      res.diagnostics.find((d) => d.code === code && d.message.includes(needle))?.message;
+    const diag = (code: string, needle: string) =>
+      res.diagnostics.find((d) => d.code === code && d.message.includes(needle));
+
+    // Site 1: Focus mode wording, entityId meta, error/tier 2
+    expect(msg("UNKNOWN_STAT", "fm_stat")).toBe(
+      `Focus mode "forage" references unknown stat "fm_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "fm_axis")).toBe(
+      `Focus mode "forage" references unknown axis "fm_axis".`,
+    );
+    const fmDiag = diag("UNKNOWN_STAT", "fm_stat");
+    expect(
+      fmDiag && { severity: fmDiag.severity, tier: fmDiag.tier, entityId: fmDiag.entityId },
+    ).toEqual({ severity: "error", tier: 2, entityId: "forage" });
+
+    // Sites 2+3: cast action condition/effects wording + entityId meta
+    expect(msg("UNKNOWN_STAT", "cc_stat")).toBe(
+      `Cast action "ca1" condition references unknown stat "cc_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "cc_axis")).toBe(
+      `Cast action "ca1" condition references unknown axis "cc_axis".`,
+    );
+    expect(msg("UNKNOWN_STAT", "ce_stat")).toBe(
+      `Cast action "ca1" references unknown stat "ce_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "ce_axis")).toBe(
+      `Cast action "ca1" references unknown axis "ce_axis".`,
+    );
+    expect(diag("UNKNOWN_STAT", "ce_stat")?.entityId).toBe("ca1");
+    expect(diag("UNKNOWN_AXIS", "cc_axis")?.entityId).toBe("ca1");
+
+    // Sites 4+5: character config wording, empty meta (no entityId), error/tier 2
+    expect(msg("UNKNOWN_STAT", "mr_stat")).toBe(
+      `character mood rule #0 ("happy") references unknown stat "mr_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "mr_axis")).toBe(
+      `character mood rule #0 ("happy") references unknown axis "mr_axis".`,
+    );
+    expect(diag("UNKNOWN_STAT", "mr_stat")?.entityId).toBeUndefined();
+    expect(msg("UNKNOWN_STAT", "lyr_stat")).toBe(
+      `character layer rule #0 (slot "head") references unknown stat "lyr_stat".`,
+    );
+    expect(msg("UNKNOWN_AXIS", "lyr_axis")).toBe(
+      `character layer rule #0 (slot "head") references unknown axis "lyr_axis".`,
+    );
+    expect(diag("UNKNOWN_AXIS", "lyr_axis")?.entityId).toBeUndefined();
+  });
+
   test("inspectEntity resolves producers/consumers and reports ambiguity", () => {
     const bundle = loadMiniIslandBundle();
     const flagRes = inspectEntity(bundle, "flare_fired", "flag");
