@@ -725,7 +725,7 @@ function pickOffStoryletCommand(
   return tied[botRng.nextInt(tied.length)] ?? null;
 }
 
-interface DangerStatProfile {
+export interface DangerStatProfile {
   upperDeath: Map<string, number>;
   lowerDeath: Map<string, number>;
 }
@@ -804,6 +804,29 @@ function getSignedUtilityDelta(
   };
 }
 
+export function sumGreedyEffectUtility(
+  effects: ReadonlyArray<Action["effects"][number]>,
+  state: GameState,
+  globalChunk: GlobalChunk,
+  danger: DangerStatProfile,
+): number {
+  let sum = 0;
+  for (const effect of effects) {
+    const u = getSignedUtilityDelta(effect, state, globalChunk, danger);
+    if (u !== null) {
+      const def = globalChunk.stats.find((s) => s.id === u.stat);
+      const scale = def?.max === undefined ? 0.25 : 1;
+      if (u.utility > 0) sum += u.utility * scale;
+      else if (danger.upperDeath.has(u.stat) || danger.lowerDeath.has(u.stat)) {
+        sum += u.utility * 0.5;
+      }
+    } else if (effect.op === "axis_delta" && effect.delta > 0) {
+      sum += effect.delta * 0.5;
+    }
+  }
+  return sum;
+}
+
 function isImmediatelyLethal(
   effects: ReadonlyArray<Action["effects"][number]>,
   state: GameState,
@@ -835,21 +858,7 @@ function scorePositiveStatDelta(
   if (isImmediatelyLethal(action.effects, state, globalChunk, danger)) {
     return -10_000;
   }
-  let sum = 0;
-  for (const effect of action.effects) {
-    const u = getSignedUtilityDelta(effect, state, globalChunk, danger);
-    if (u !== null) {
-      const def = globalChunk.stats.find((s) => s.id === u.stat);
-      const scale = def?.max === undefined ? 0.25 : 1;
-      if (u.utility > 0) sum += u.utility * scale;
-      else if (danger.upperDeath.has(u.stat) || danger.lowerDeath.has(u.stat)) {
-        sum += u.utility * 0.5;
-      }
-    } else if (effect.op === "axis_delta" && effect.delta > 0) {
-      sum += effect.delta * 0.5;
-    }
-  }
-  return sum;
+  return sumGreedyEffectUtility(action.effects, state, globalChunk, danger);
 }
 
 function scoreNegativeStatMagnitude(
@@ -1162,19 +1171,7 @@ function pickFocusModeForStrategy(
       if (isImmediatelyLethal(mode.effects, state, globalChunk, danger)) {
         score = -10_000;
       } else {
-        for (const e of mode.effects) {
-          const u = getSignedUtilityDelta(e, state, globalChunk, danger);
-          if (u !== null) {
-            const def = globalChunk.stats.find((s) => s.id === u.stat);
-            const scale = def?.max === undefined ? 0.25 : 1;
-            if (u.utility > 0) score += u.utility * scale;
-            else if (danger.upperDeath.has(u.stat) || danger.lowerDeath.has(u.stat)) {
-              score += u.utility * 0.5;
-            }
-          } else if (e.op === "axis_delta" && e.delta > 0) {
-            score += e.delta * 0.5;
-          }
-        }
+        score = sumGreedyEffectUtility(mode.effects, state, globalChunk, danger);
       }
     } else if (strategy === "reckless") {
       for (const e of mode.effects) {
