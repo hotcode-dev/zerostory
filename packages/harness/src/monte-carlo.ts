@@ -537,6 +537,19 @@ function stepStoryletTurn(
   }
 }
 
+// Shared single-iteration run step for both runner loops: off-storylet sampling,
+// ending termination, focus-idle stepping when no storylet is active, then one
+// storylet turn. Returns "stop" when the caller's while loop must break.
+function stepRunTurn(ctx: RunStepContext): "stop" | "continue" {
+  stepOffStorylets(ctx);
+  if (ctx.finishedEnding) return "stop";
+  if (!ctx.currentStorylet) {
+    return stepFocusIdle(ctx) ? "stop" : "continue";
+  }
+  stepStoryletTurn(ctx);
+  return "continue";
+}
+
 export function parseFocusToken(token: string): string | null {
   if (!token.startsWith("focus:")) return null;
   const id = token.slice("focus:".length);
@@ -1520,13 +1533,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
       continue;
     }
 
-    stepOffStorylets(ctx);
-    if (ctx.finishedEnding) break;
-    if (!ctx.currentStorylet) {
-      if (stepFocusIdle(ctx)) break;
-      continue;
-    }
-    stepStoryletTurn(ctx);
+    if (stepRunTurn(ctx) === "stop") break;
   }
 
   return {
@@ -1634,13 +1641,7 @@ export function runMonteCarlo(
         ctx.storyletTurns < maxStoryletTurns &&
         ctx.focusTicks < maxFocusTicks
       ) {
-        stepOffStorylets(ctx);
-        if (ctx.finishedEnding) break;
-        if (!ctx.currentStorylet) {
-          if (stepFocusIdle(ctx)) break;
-          continue;
-        }
-        stepStoryletTurn(ctx);
+        if (stepRunTurn(ctx) === "stop") break;
       }
 
       const finishedEnding = ctx.finishedEnding;
