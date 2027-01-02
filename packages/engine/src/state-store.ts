@@ -522,6 +522,21 @@ function syncPartitionedStatsOnChange(
   }
 }
 
+function commitStatValue(
+  draft: MutableDraft,
+  effect: { op: Effect["op"]; stat: string },
+  before: number,
+  rawValue: number,
+  globalChunk: GlobalChunk,
+  statBounds: Map<string, GlobalChunk["stats"][number]>,
+): void {
+  const def = statBounds.get(effect.stat);
+  const after = def ? clamp(rawValue, def.min, def.max) : rawValue;
+  draft.stats[effect.stat] = after;
+  draft.diffLog.push({ op: effect.op, target: effect.stat, before, after });
+  syncPartitionedStatsOnChange(draft, effect.stat, before, after, globalChunk);
+}
+
 function applyAtomicEffectToDraft(
   draft: MutableDraft,
   effect: AtomicEffect,
@@ -533,18 +548,12 @@ function applyAtomicEffectToDraft(
 ): void {
   switch (effect.op) {
     case "stat_delta": {
-      const def = statBounds.get(effect.stat);
-      const before = draft.stats[effect.stat] ?? def?.initial ?? 0;
-      const rawAfter = before + effect.delta;
-      const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
-      draft.stats[effect.stat] = after;
-      draft.diffLog.push({ op: effect.op, target: effect.stat, before, after });
-      syncPartitionedStatsOnChange(draft, effect.stat, before, after, globalChunk);
+      const before = draft.stats[effect.stat] ?? statBounds.get(effect.stat)?.initial ?? 0;
+      commitStatValue(draft, effect, before, before + effect.delta, globalChunk, statBounds);
       break;
     }
     case "stat_delta_random": {
-      const def = statBounds.get(effect.stat);
-      const before = draft.stats[effect.stat] ?? def?.initial ?? 0;
+      const before = draft.stats[effect.stat] ?? statBounds.get(effect.stat)?.initial ?? 0;
       const lo = Math.trunc(Math.min(effect.min, effect.max));
       const hi = Math.trunc(Math.max(effect.min, effect.max));
       const span = hi - lo + 1;
@@ -552,11 +561,7 @@ function applyAtomicEffectToDraft(
         `${baseState.seed}:${baseState.turn}:${baseState.focusTicks ?? 0}:${effect.stat}:${draft.diffLog.length}`,
       );
       const rolled = lo + (span > 1 ? h % span : 0);
-      const rawAfter = before + rolled;
-      const after = def ? clamp(rawAfter, def.min, def.max) : rawAfter;
-      draft.stats[effect.stat] = after;
-      draft.diffLog.push({ op: effect.op, target: effect.stat, before, after });
-      syncPartitionedStatsOnChange(draft, effect.stat, before, after, globalChunk);
+      commitStatValue(draft, effect, before, before + rolled, globalChunk, statBounds);
       break;
     }
     case "axis_delta": {
@@ -797,12 +802,8 @@ export function applyEffects(
         applyAtomicEffectToDraft(draft, effect, state, globalChunk, statBounds, axisBounds);
         break;
       case "stat_set": {
-        const def = statBounds.get(effect.stat);
-        const before = draft.stats[effect.stat] ?? def?.initial ?? 0;
-        const after = def ? clamp(effect.value, def.min, def.max) : effect.value;
-        draft.stats[effect.stat] = after;
-        draft.diffLog.push({ op: "stat_set", target: effect.stat, before, after });
-        syncPartitionedStatsOnChange(draft, effect.stat, before, after, globalChunk);
+        const before = draft.stats[effect.stat] ?? statBounds.get(effect.stat)?.initial ?? 0;
+        commitStatValue(draft, effect, before, effect.value, globalChunk, statBounds);
         break;
       }
       case "add_item":
