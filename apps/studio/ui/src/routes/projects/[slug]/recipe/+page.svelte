@@ -10,6 +10,7 @@ import DiagnosticsPanel from "$lib/components/DiagnosticsPanel.svelte";
 import DiceBearGeneratorFields from "$lib/components/DiceBearGeneratorFields.svelte";
 import Icon from "$lib/components/Icon.svelte";
 import RemoveButton from "$lib/components/RemoveButton.svelte";
+import ToggleRow from "$lib/components/ToggleRow.svelte";
 import WorldMeridian from "$lib/components/WorldMeridian.svelte";
 import { workspace } from "$lib/stores/workspace.svelte";
 import { formatZodError } from "$lib/zod-errors";
@@ -1249,16 +1250,14 @@ $effect(() => {
                       <span class="field-label">Priority</span>
                       <input class="input input-num tabular" type="number" step="1" bind:value={ending.priority} />
                     </label>
-                    <label class="toggle-row compact">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(ending.secret)}
-                        onchange={(e) => {
-                          ending.secret = (e.currentTarget as HTMLInputElement).checked;
-                        }}
-                      />
-                      <span>Secret</span>
-                    </label>
+                    <ToggleRow
+                      checked={Boolean(ending.secret)}
+                      onchange={(secret) => {
+                        ending.secret = secret;
+                      }}
+                    >
+                      Secret
+                    </ToggleRow>
                   </div>
                   <div class="grid-2">
                     <label class="field">
@@ -1434,14 +1433,12 @@ $effect(() => {
                 </div>
 
                 <div class="ending-top">
-                  <label class="toggle-row compact">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(item.price)}
-                      onchange={(e) => toggleItemPrice(i, (e.currentTarget as HTMLInputElement).checked)}
-                    />
-                    <span>Sold in Shop</span>
-                  </label>
+                  <ToggleRow
+                    checked={Boolean(item.price)}
+                    onchange={(checked) => toggleItemPrice(i, checked)}
+                  >
+                    Sold in Shop
+                  </ToggleRow>
                   {#if item.price}
                     <select class="select select-compact mono" aria-label="Item {i + 1} price stat" bind:value={item.price.stat}>
                       {#each draft.stats as st}
@@ -1486,14 +1483,9 @@ $effect(() => {
         <div class="sub-section form-stack">
           <div class="sub-section-header">
             <h3>Scene Media &amp; Audio</h3>
-            <label class="toggle-row compact">
-              <input
-                type="checkbox"
-                checked={Boolean(draft.media)}
-                onchange={(e) => toggleMedia((e.currentTarget as HTMLInputElement).checked)}
-              />
-              <span>Custom media config</span>
-            </label>
+            <ToggleRow checked={Boolean(draft.media)} onchange={(checked) => toggleMedia(checked)}>
+              Custom media config
+            </ToggleRow>
           </div>
           {#if draft.media}
             <div class="grid-3">
@@ -1557,14 +1549,9 @@ $effect(() => {
         {/if}
       {/snippet}
       {#snippet actions()}
-        <label class="toggle-row compact">
-          <input
-            type="checkbox"
-            checked={Boolean(draft?.qa)}
-            onchange={(e) => toggleQa((e.currentTarget as HTMLInputElement).checked)}
-          />
-          <span>Custom QA</span>
-        </label>
+        <ToggleRow checked={Boolean(draft?.qa)} onchange={(checked) => toggleQa(checked)}>
+          Custom QA
+        </ToggleRow>
       {/snippet}
       {#if draft.qa}
         <div class="grid-4">
@@ -1832,14 +1819,12 @@ $effect(() => {
         </div>
 
         {#if activeCharProfileTab === "mc"}
-          <label class="toggle-row compact">
-            <input
-              type="checkbox"
-              checked={Boolean(draft.character)}
-              onchange={(e) => toggleCharacter((e.currentTarget as HTMLInputElement).checked)}
-            />
-            <span>Enable MC Reactive Character (human Cast templates can reuse <code class="mono">mc</code>)</span>
-          </label>
+          <ToggleRow
+            checked={Boolean(draft.character)}
+            onchange={(checked) => toggleCharacter(checked)}
+          >
+            Enable MC Reactive Character (human Cast templates can reuse <code class="mono">mc</code>)
+          </ToggleRow>
         {/if}
 
         {#if activeCharProfileTab === "mc" && draft.character}
@@ -2159,14 +2144,12 @@ $effect(() => {
         {/if}
       {/snippet}
       {#snippet actions()}
-        <label class="toggle-row compact">
-          <input
-            type="checkbox"
-            checked={Boolean(draft?.identity)}
-            onchange={(e) => toggleIdentity((e.currentTarget as HTMLInputElement).checked)}
-          />
-          <span>Enable</span>
-        </label>
+        <ToggleRow
+          checked={Boolean(draft?.identity)}
+          onchange={(checked) => toggleIdentity(checked)}
+        >
+          Enable
+        </ToggleRow>
       {/snippet}
       <div class="form-stack">
         {#if draft.identity}
@@ -2233,14 +2216,9 @@ $effect(() => {
         {/if}
       {/snippet}
       {#snippet actions()}
-        <label class="toggle-row compact">
-          <input
-            type="checkbox"
-            checked={Boolean(draft?.cast)}
-            onchange={(e) => toggleCast((e.currentTarget as HTMLInputElement).checked)}
-          />
-          <span>Enable</span>
-        </label>
+        <ToggleRow checked={Boolean(draft?.cast)} onchange={(checked) => toggleCast(checked)}>
+          Enable
+        </ToggleRow>
       {/snippet}
       <div class="form-stack">
         {#if draft.cast}
@@ -2642,10 +2620,6 @@ $effect(() => {
     color: var(--ink-primary);
     cursor: pointer;
     flex-wrap: wrap;
-  }
-  .toggle-row.compact {
-    font-size: 12.5px;
-    color: var(--ink-secondary);
   }
   .sub-list {
     display: flex;
