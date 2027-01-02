@@ -411,6 +411,91 @@ describe("@zerostory/cli", () => {
     expect(JSON.parse(singleAgain.stdout)).toEqual(singleEnv);
   });
 
+  test("generate characters emits per-profile results for both extra-profile branches and errors without a generator", () => {
+    const tmp = makeTemp("zs-chars-");
+    const worldDir = join(tmp, "char-world");
+    expect(runCli(["init", worldDir, "--template", "minimal", "--json"], tmp).exitCode).toBe(0);
+    const worldPath = join(worldDir, "world.json");
+    const readWorld = () =>
+      JSON.parse(readFileSync(worldPath, "utf8")) as Record<string, unknown> & {
+        character?: Record<string, unknown>;
+        characterProfiles?: Record<string, unknown>;
+      };
+    const writeWorld = (w: Record<string, unknown>) =>
+      writeFileSync(worldPath, JSON.stringify(w, null, 2));
+
+    const PROFILE = {
+      generator: { kind: "dicebear", styleId: "open-peeps", seed: "s-a", variants: 1 },
+    };
+    const PROFILE_B = { generator: { kind: "dicebear", styleId: "dogs", seed: "s-b" } };
+    const BASE = {
+      generator: { kind: "dicebear", styleId: "notionists", seed: "mc-01", variants: 1 },
+    };
+
+    // Branch: no base generator, extra profiles carry generators -> data.profiles only.
+    let w = readWorld();
+    w.characterProfiles = { npc_a: PROFILE, npc_b: PROFILE_B };
+    writeWorld(w);
+    const extrasOnly = runCli(["generate", "characters", worldDir, "--json"], tmp);
+    expect(extrasOnly.exitCode).toBe(0);
+    const extrasEnv = JSON.parse(extrasOnly.stdout) as {
+      ok: boolean;
+      data: { profiles: Array<Record<string, unknown>> };
+    };
+    expect(extrasEnv.ok).toBe(true);
+    expect(Object.keys(extrasEnv.data)).toEqual(["profiles"]);
+    expect(extrasEnv.data.profiles.map((p) => p.profileId)).toEqual(["npc_a", "npc_b"]);
+    for (const p of extrasEnv.data.profiles) {
+      expect(existsSync(p.packManifestPath as string)).toBe(true);
+      expect((p.generatedFiles as string[]).length).toBeGreaterThan(0);
+    }
+
+    // Branch: base generator + extra profiles -> base fields merged with profiles array.
+    w = readWorld();
+    w.character = BASE;
+    w.characterProfiles = { npc_a: PROFILE };
+    writeWorld(w);
+    const withBase = runCli(["generate", "characters", worldDir, "--json"], tmp);
+    expect(withBase.exitCode).toBe(0);
+    const withBaseEnv = JSON.parse(withBase.stdout) as {
+      ok: boolean;
+      data: Record<string, unknown> & { profiles: Array<Record<string, unknown>> };
+    };
+    expect(withBaseEnv.ok).toBe(true);
+    expect(existsSync(withBaseEnv.data.packManifestPath as string)).toBe(true);
+    expect(withBaseEnv.data.outDir).toBeTruthy();
+    expect(withBaseEnv.data.profiles.map((p) => p.profileId)).toEqual(["npc_a"]);
+    expect(existsSync(withBaseEnv.data.profiles[0]?.packManifestPath as string)).toBe(true);
+
+    // Branch: base generator only (no extra profiles) -> data is the base result, no profiles key.
+    w = readWorld();
+    w.characterProfiles = undefined;
+    writeWorld(w);
+    const baseOnly = runCli(["generate", "characters", worldDir, "--json"], tmp);
+    expect(baseOnly.exitCode).toBe(0);
+    const baseOnlyEnv = JSON.parse(baseOnly.stdout) as {
+      ok: boolean;
+      data: Record<string, unknown>;
+    };
+    expect(baseOnlyEnv.ok).toBe(true);
+    expect(baseOnlyEnv.data.profiles).toBeUndefined();
+    expect(existsSync(baseOnlyEnv.data.packManifestPath as string)).toBe(true);
+
+    // Error path: no generator anywhere -> exit 2 with CLI_ERROR diagnostic.
+    w = readWorld();
+    w.character = undefined;
+    writeWorld(w);
+    const noGen = runCli(["generate", "characters", worldDir, "--json"], tmp);
+    expect(noGen.exitCode).toBe(2);
+    const noGenEnv = JSON.parse(noGen.stdout) as {
+      ok: boolean;
+      diagnostics: Array<{ code: string; message: string }>;
+    };
+    expect(noGenEnv.ok).toBe(false);
+    expect(noGenEnv.diagnostics[0]?.code).toBe("CLI_ERROR");
+    expect(noGenEnv.diagnostics[0]?.message).toContain("does not define character.generator");
+  }, 120_000);
+
   test("init --with-web and init --template web scaffold production web starter cleanly", () => {
     const tmp = makeTemp("zs-web-cli-");
     const greenfield = join(tmp, "greenfield-game");

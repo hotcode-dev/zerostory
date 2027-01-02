@@ -1,11 +1,12 @@
 import {
+  type GenerateCharactersResult,
   generateDicebearCharacters,
   generateElevenLabsAudio,
   generateIdentityPool,
   generateSfxAssets,
   loadWorldSource,
 } from "@zerostory/compiler";
-import { AudioSfxPresetSchema, EntityIdSchema } from "@zerostory/schema";
+import { AudioSfxPresetSchema, EntityIdSchema, type WorldSourceConfig } from "@zerostory/schema";
 import {
   emitEnvelope,
   emitUsageOrRuntimeError,
@@ -15,6 +16,20 @@ import {
   resolveWorldDir,
 } from "../envelope.ts";
 import { parseCsvList } from "../parse-csv.ts";
+
+type GeneratedProfile = { profileId: string } & GenerateCharactersResult;
+
+async function generateProfilesFor(
+  worldDir: string,
+  world: WorldSourceConfig,
+  pids: ReadonlyArray<string>,
+): Promise<GeneratedProfile[]> {
+  const results: GeneratedProfile[] = [];
+  for (const pid of pids) {
+    results.push({ profileId: pid, ...(await generateDicebearCharacters(worldDir, world, pid)) });
+  }
+  return results;
+}
 
 export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> {
   const { positionals, flags } = parseArgs(argv);
@@ -51,29 +66,18 @@ export async function runGenerate(argv: ReadonlyArray<string>): Promise<number> 
         .filter(([, cfg]) => Boolean(cfg.generator))
         .map(([id]) => id);
       if (!loaded.world.character?.generator && extraProfilesWithGen.length > 0) {
-        const results = [];
-        for (const pid of extraProfilesWithGen) {
-          results.push({
-            profileId: pid,
-            ...(await generateDicebearCharacters(worldDir, loaded.world, pid)),
-          });
-        }
         return emitEnvelope({
           command: "generate characters",
           worldDir,
           diagnostics: [],
-          data: { profiles: results },
+          data: {
+            profiles: await generateProfilesFor(worldDir, loaded.world, extraProfilesWithGen),
+          },
           json,
         });
       }
       const res = await generateDicebearCharacters(worldDir, loaded.world);
-      const extraResults = [];
-      for (const pid of extraProfilesWithGen) {
-        extraResults.push({
-          profileId: pid,
-          ...(await generateDicebearCharacters(worldDir, loaded.world, pid)),
-        });
-      }
+      const extraResults = await generateProfilesFor(worldDir, loaded.world, extraProfilesWithGen);
       return emitEnvelope({
         command: "generate characters",
         worldDir,
