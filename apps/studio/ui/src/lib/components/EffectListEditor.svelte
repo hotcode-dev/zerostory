@@ -113,6 +113,15 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
   />
 {/snippet}
 
+{#snippet statTargetPicker(eff: Extract<Effect, { stat: string }>, idx: number)}
+  <TargetPicker
+    options={stats}
+    value={eff.stat}
+    ariaLabel="Stat"
+    onPick={(v) => updateAt(idx, { ...eff, stat: v })}
+  />
+{/snippet}
+
 <datalist id={flagsListId}>
   {#each knownFlags as f}
     <option value={f}></option>
@@ -139,12 +148,7 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
 
           <div class="eff-args">
             {#if eff.op === "stat_delta"}
-              <TargetPicker
-                options={stats}
-                value={eff.stat}
-                ariaLabel="Stat"
-                onPick={(v) => updateAt(idx, { ...eff, stat: v })}
-              />
+              {@render statTargetPicker(eff, idx)}
               <NumberField
                 value={eff.delta}
                 ariaLabel="Stat delta"
@@ -152,12 +156,7 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 onInput={(n) => updateAt(idx, { ...eff, delta: n })}
               />
             {:else if eff.op === "stat_delta_random"}
-              <TargetPicker
-                options={stats}
-                value={eff.stat}
-                ariaLabel="Stat"
-                onPick={(v) => updateAt(idx, { ...eff, stat: v })}
-              />
+              {@render statTargetPicker(eff, idx)}
               <NumberField
                 value={eff.min}
                 ariaLabel="Min delta"
@@ -171,12 +170,7 @@ const npcOptions = $derived(npcTemplateOptions(npcTemplates));
                 onInput={(n) => updateAt(idx, { ...eff, max: n })}
               />
             {:else if eff.op === "stat_set"}
-              <TargetPicker
-                options={stats}
-                value={eff.stat}
-                ariaLabel="Stat"
-                onPick={(v) => updateAt(idx, { ...eff, stat: v })}
-              />
+              {@render statTargetPicker(eff, idx)}
               <NumberField
                 value={eff.value}
                 ariaLabel="Stat value"
