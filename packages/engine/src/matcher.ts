@@ -397,20 +397,13 @@ export function selectNonBeatStorylet(
   castConfig?: CastConfig,
   options?: StoryletSelectionOptions,
 ): MatchStoryletResult {
-  const nonBeats = storylets.filter((s) => !s.isBeatCheckpoint);
-  const { eligible, eligibleNpcsByStorylet } = collectEligibleStorylets(
+  return selectNextStorylet(
     state,
-    nonBeats,
+    storylets.filter((s) => !s.isBeatCheckpoint),
+    rng,
     castConfig,
+    options,
   );
-  if (eligible.length === 0) {
-    return nullMatchResult(rng);
-  }
-  const pool = splitReadyPool(state, eligible);
-  const picked = rng.pickWeighted(
-    weightedStoryletEntries(pool, state, options, eligibleNpcsByStorylet),
-  );
-  return finalizePicked(picked, eligibleNpcsByStorylet, rng);
 }
 
 export function selectNextStorylet(

@@ -3154,6 +3154,22 @@ describe("matcher: shared null-result tail and picked-storylet finalization", ()
     expect(match.activeNpcId).toBeUndefined();
   });
 
+  test("selectNonBeatStorylet filters beat checkpoints at the delegation boundary", () => {
+    const beat = makeStorylet({ id: "s_beat", isBeatCheckpoint: true, weight: 100 });
+    const plain = makeStorylet({ id: "s_plain", weight: 1 });
+
+    // Mixed pool: the heavy beat checkpoint must never be picked.
+    const match = selectNonBeatStorylet(baseState(), [beat, plain], new SeededRNG(3));
+    expect(match.storylet?.id).toBe("s_plain");
+
+    // Beat-only pool: filtering empties the input -> shared null tail, RNG untouched.
+    const pristine = new SeededRNG(9);
+    const beatsOnly = selectNonBeatStorylet(baseState(), [beat], pristine);
+    expect(beatsOnly.storylet).toBeNull();
+    expect(beatsOnly.activeNpcId).toBeUndefined();
+    expect(beatsOnly.nextRngState).toBe(pristine.getState());
+  });
+
   test("weighted selection threads eligible NPCs into the weight computation", () => {
     // The npc_affinity($active) modifier only fires when the selection
     // functions pass eligibleNpcsByStorylet.get(item.id) through the shared
