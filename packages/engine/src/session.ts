@@ -758,6 +758,17 @@ export class GameSession {
     return this.getView();
   }
 
+  // Shared focus-idle fallback tail: strip the active-storylet fields and persist
+  // without touching rngState. Used by init()'s restored-run branches.
+  private clearActiveStorylet(state: GameState): SessionView {
+    const next = withActiveStoryletFields(state, undefined, undefined);
+    this.state = next;
+    this.currentStorylet = null;
+    this.currentEnding = null;
+    this.persistState(next);
+    return this.getView();
+  }
+
   async init(savedState?: GameState | string | null): Promise<SessionView> {
     return this.withLock(async () => {
       const { manifest, globalChunk } = await this.loader.init(this.preferredLocale);
@@ -891,23 +902,13 @@ export class GameSession {
           }
         } else if (globalChunk.focusLoop) {
           // Restoring a saved idle-focus run stays in focus-idle without mutating rngState
-          state = withActiveStoryletFields(state, undefined, undefined);
-          this.state = state;
-          this.currentStorylet = null;
-          this.currentEnding = null;
-          this.persistState(state);
-          return this.getView();
+          return this.clearActiveStorylet(state);
         }
       }
 
       if (globalChunk.focusLoop && status === "restored") {
         // Saved storylet was no longer restorable: fall back cleanly to focus-idle
-        state = withActiveStoryletFields(state, undefined, undefined);
-        this.state = state;
-        this.currentStorylet = null;
-        this.currentEnding = null;
-        this.persistState(state);
-        return this.getView();
+        return this.clearActiveStorylet(state);
       }
 
       return this.openStoryletForTurn(state, allLoaded, globalChunk);
