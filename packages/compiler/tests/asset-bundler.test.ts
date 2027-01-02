@@ -151,3 +151,151 @@ describe("asset-bundler DUPLICATE_ASSET_TAG claims", () => {
     ]);
   });
 });
+
+// SVG with one disallowed attribute: sanitizes fine but emits SVG_STRIPPED_ATTR.
+const SVG_WITH_DISALLOWED_ATTR = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' +
+    '<rect width="64" height="64" class="hero" fill="#fff"/></svg>',
+  "utf8",
+);
+
+describe("asset-bundler error diagnostics (pushAssetError)", () => {
+  test("corrupt scene image surfaces INVALID_IMAGE_ASSET with entityId and file", () => {
+    const dir = makeWorldDir();
+    writeAsset(dir, "assets/scenes/broken.png", "not-a-png");
+
+    const result = bundleWorldAssets(dir, minimalWorld());
+
+    expect(result.diagnostics).toEqual([
+      {
+        severity: "error",
+        tier: 1,
+        code: "INVALID_IMAGE_ASSET",
+        entityId: "broken",
+        file: "assets/scenes/broken.png",
+        message: "Invalid or corrupt PNG binary header.",
+      },
+    ]);
+    expect(result.assets).toEqual({});
+    expect([...result.files.keys()]).toEqual([]);
+  });
+
+  test("corrupt audio file surfaces INVALID_AUDIO_ASSET with entityId and file", () => {
+    const dir = makeWorldDir();
+    writeAsset(dir, "assets/audio/broken.mp3", "not-an-mp3");
+
+    const result = bundleWorldAssets(dir, minimalWorld());
+
+    expect(result.diagnostics).toEqual([
+      {
+        severity: "error",
+        tier: 1,
+        code: "INVALID_AUDIO_ASSET",
+        entityId: "broken",
+        file: "assets/audio/broken.mp3",
+        message: "Invalid MP3 header (expected ID3 tag or MPEG frame sync).",
+      },
+    ]);
+    expect(result.assets).toEqual({});
+    expect([...result.files.keys()]).toEqual([]);
+  });
+
+  test("character pack probe failure surfaces INVALID_CHARACTER_PACK without entityId", () => {
+    const dir = makeWorldDir();
+    // Synthesized "default" entry: probe throws inside bundleSinglePart and the
+    // outer catch reports the whole pack (no entityId on this diagnostic).
+    writeAsset(dir, "assets/characters/default.png", "not-a-png");
+
+    const result = bundleWorldAssets(dir, minimalWorld());
+
+    expect(result.diagnostics).toEqual([
+      {
+        severity: "error",
+        tier: 1,
+        code: "INVALID_CHARACTER_PACK",
+        file: "assets/characters",
+        message: "Invalid or corrupt PNG binary header.",
+      },
+    ]);
+    expect(result.diagnostics[0]).not.toHaveProperty("entityId");
+    expect(result.characterManifest).toBeUndefined();
+    expect([...result.files.keys()]).toEqual([]);
+  });
+});
+
+describe("asset-bundler SVG warning diagnostics (pushSvgWarnings)", () => {
+  test("scene SVG with disallowed attribute warns with the scene tag and relSource", () => {
+    const dir = makeWorldDir();
+    // 64x64 matches the default 1:1 sceneAspect, so no aspect diagnostic fires.
+    writeAsset(dir, "assets/scenes/logo.svg", SVG_WITH_DISALLOWED_ATTR);
+
+    const result = bundleWorldAssets(dir, minimalWorld());
+
+    expect(result.diagnostics).toEqual([
+      {
+        severity: "warning",
+        tier: 1,
+        code: "SVG_STRIPPED_ATTR",
+        entityId: "logo",
+        file: "assets/scenes/logo.svg",
+        message: 'Stripped disallowed attribute "class" on <rect>.',
+      },
+    ]);
+    expect(result.assets.logo?.kind).toBe("image");
+    expect([...result.files.keys()]).toEqual(["assets/scenes/logo.svg"]);
+  });
+
+  test("character pack SVG with disallowed attribute warns with labelPrefix:label entityId", () => {
+    const dir = makeWorldDir();
+    writeAsset(dir, "assets/characters/default.svg", SVG_WITH_DISALLOWED_ATTR);
+
+    const result = bundleWorldAssets(dir, minimalWorld());
+
+    expect(result.diagnostics).toEqual([
+      {
+        severity: "warning",
+        tier: 1,
+        code: "SVG_STRIPPED_ATTR",
+        entityId: "character:default",
+        file: "assets/characters/default.svg",
+        message: 'Stripped disallowed attribute "class" on <rect>.',
+      },
+    ]);
+    expect(result.characterManifest).toMatchObject({
+      entries: {
+        default: { path: "assets/characters/default.svg" },
+      },
+    });
+    expect([...result.files.keys()].sort()).toEqual([
+      "assets/characters/default.svg",
+      "assets/characters/pack.json",
+    ]);
+  });
+});
+
+describe("asset-bundler raster probe output (resolveRasterOutput)", () => {
+  test("character pack default.png bundles with probed dimensions", () => {
+    const dir = makeWorldDir();
+    writeAsset(dir, "assets/characters/default.png", minimalPng());
+
+    const result = bundleWorldAssets(dir, minimalWorld());
+
+    expect(result.diagnostics).toEqual([]);
+    expect(result.characterManifest).toMatchObject({
+      entries: {
+        default: {
+          path: "assets/characters/default.png",
+          format: "png",
+          width: 128,
+          height: 128,
+          pixelated: false,
+          bytes: 33,
+        },
+      },
+    });
+    expect([...result.files.keys()].sort()).toEqual([
+      "assets/characters/default.png",
+      "assets/characters/pack.json",
+    ]);
+  });
+});
