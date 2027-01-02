@@ -229,6 +229,38 @@ function initRunState(
   return { state, finishedEnding, currentStorylet };
 }
 
+// Shared RunStepContext init for replayRun and runMonteCarlo. Callers own the
+// run-specific extras (turns array, post-step hooks) by assigning them onto ctx.
+function createRunStepContext(
+  bundle: WorldBundleData,
+  seed: number,
+  strategy: BotStrategy,
+  init: ReturnType<typeof initRunState>,
+  choiceTrace: string[],
+): RunStepContext {
+  const { manifest, globalChunk, chunks, identityPool } = bundle;
+  return {
+    manifest,
+    globalChunk,
+    chunks,
+    identityPool,
+    storyletById: buildStoryletIndex(globalChunk, chunks),
+    strategy,
+    botRng: new SeededRNG(seed ^ 0x9e3779b9),
+    state: init.state,
+    finishedEnding: init.finishedEnding,
+    currentStorylet: init.currentStorylet,
+    choiceTrace,
+    visitedCastActions: new Set<string>(),
+    focusVisitsInRun: new Map<string, number>(),
+    stickyFocusId: null,
+    stickyRemaining: 0,
+    stickyPhase: init.state.phase,
+    storyletTurns: 0,
+    focusTicks: 0,
+  };
+}
+
 // Applies a successful (res.ok) off-storylet result to the run context: records
 // the trace token + turn, resolves the ending, and hydrates the next state.
 // Callers keep their own !res.ok handling (break vs throw).
@@ -317,6 +349,30 @@ function resolveFocusTick(
   };
 }
 
+// Shared focus_tick turn record for ctx-driven loops (stepFocusIdle and
+// replayRun's scripted branch): `resolved` carries interrupted + optional
+// storyletId; omit it for the triggeredEnding branch (interrupted: false).
+function focusTickTurn(
+  ctx: RunStepContext,
+  stage1: Extract<FocusAdvanceResult, { ok: true }>,
+  focusId: string,
+  resolved?: { interrupted: boolean; storyletId?: string },
+): ReplayTurn {
+  return {
+    kind: "focus_tick",
+    turn: ctx.state.turn,
+    phase: ctx.state.phase,
+    tick: ctx.state.tick,
+    focusTicks: stage1.journalEntry.focusTicks,
+    focusId,
+    interrupted: resolved?.interrupted ?? false,
+    ...(resolved?.storyletId ? { storyletId: resolved.storyletId } : {}),
+    predicateChecks: [],
+    statsAfter: { ...ctx.state.stats },
+    axesAfter: { ...ctx.state.axes },
+  };
+}
+
 // Idle step when no storylet is active: sticky focus horizon + advanceFocusTick +
 // interrupt resolution. Callers must only invoke it when currentStorylet is null.
 // Returns true when the turn loop must stop (no focus loop, tick rejected, or an
@@ -371,18 +427,7 @@ function stepFocusIdle(ctx: RunStepContext): boolean {
     ctx.state = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
     ctx.finishedEnding = stage1.triggeredEnding;
     ctx.currentStorylet = null;
-    ctx.turns?.push({
-      kind: "focus_tick",
-      turn: ctx.state.turn,
-      phase: ctx.state.phase,
-      tick: ctx.state.tick,
-      focusTicks: stage1.journalEntry.focusTicks,
-      focusId: chosenFocusId,
-      interrupted: false,
-      predicateChecks: [],
-      statsAfter: { ...ctx.state.stats },
-      axesAfter: { ...ctx.state.axes },
-    });
+    ctx.turns?.push(focusTickTurn(ctx, stage1, chosenFocusId));
     return true;
   }
   const resolved = resolveFocusTick(
@@ -395,19 +440,7 @@ function stepFocusIdle(ctx: RunStepContext): boolean {
   );
   ctx.state = resolved.state;
   ctx.currentStorylet = resolved.currentStorylet;
-  ctx.turns?.push({
-    kind: "focus_tick",
-    turn: ctx.state.turn,
-    phase: ctx.state.phase,
-    tick: ctx.state.tick,
-    focusTicks: stage1.journalEntry.focusTicks,
-    focusId: chosenFocusId,
-    interrupted: resolved.interrupted,
-    ...(resolved.storyletId ? { storyletId: resolved.storyletId } : {}),
-    predicateChecks: [],
-    statsAfter: { ...ctx.state.stats },
-    axesAfter: { ...ctx.state.axes },
-  });
+  ctx.turns?.push(focusTickTurn(ctx, stage1, chosenFocusId, resolved));
   return false;
 }
 
@@ -1213,6 +1246,29 @@ export interface ReplayedTraceResult {
   personaIndices?: PersonaIndices;
 }
 
+// Shared focus_tick turn record for replayChoiceTrace (trace-mode shape): turn
+// from the pre-tick state, phase/tick/logKey/focusTicks from the journal entry.
+function traceFocusTickTurn(
+  stage1: Extract<FocusAdvanceResult, { ok: true }>,
+  stateBefore: GameState,
+  stateAfter: GameState,
+  focusId: string,
+  interrupted: boolean,
+): ReplayedTurn {
+  return {
+    kind: "focus_tick",
+    turn: stateBefore.turn,
+    phase: stage1.journalEntry.phase,
+    tick: stage1.journalEntry.tick,
+    focusTicks: stage1.journalEntry.focusTicks,
+    focusId,
+    logKey: stage1.journalEntry.logKey,
+    interrupted,
+    stateBefore,
+    stateAfter,
+  };
+}
+
 export function replayChoiceTrace(
   bundle: WorldBundleData,
   trace: ReplayTrace,
@@ -1254,18 +1310,7 @@ export function replayChoiceTrace(
         state = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
         ending = stage1.triggeredEnding;
         currentStorylet = null;
-        turns.push({
-          kind: "focus_tick",
-          turn: stateBefore.turn,
-          phase: stage1.journalEntry.phase,
-          tick: stage1.journalEntry.tick,
-          focusTicks: stage1.journalEntry.focusTicks,
-          focusId,
-          logKey: stage1.journalEntry.logKey,
-          interrupted: false,
-          stateBefore,
-          stateAfter: state,
-        });
+        turns.push(traceFocusTickTurn(stage1, stateBefore, state, focusId, false));
         break;
       }
       const resolved = resolveFocusTick(
@@ -1278,18 +1323,7 @@ export function replayChoiceTrace(
       );
       state = resolved.state;
       currentStorylet = resolved.currentStorylet;
-      turns.push({
-        kind: "focus_tick",
-        turn: stateBefore.turn,
-        phase: stage1.journalEntry.phase,
-        tick: stage1.journalEntry.tick,
-        focusTicks: stage1.journalEntry.focusTicks,
-        focusId,
-        logKey: stage1.journalEntry.logKey,
-        interrupted: resolved.interrupted,
-        stateBefore,
-        stateAfter: state,
-      });
+      turns.push(traceFocusTickTurn(stage1, stateBefore, state, focusId, resolved.interrupted));
       continue;
     }
 
@@ -1389,7 +1423,7 @@ export interface ReplayRunOptions {
 }
 
 export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): ReplayTrace {
-  const { manifest, globalChunk, chunks, identityPool } = bundle;
+  const { manifest, globalChunk, chunks } = bundle;
   const strategy: BotStrategy = options.strategy ?? "random";
   const maxStoryletTurns = options.maxStoryletTurns ?? options.maxTurns ?? 100;
   const maxFocusTicks = options.maxFocusTicks ?? 240;
@@ -1397,27 +1431,8 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
   const turns: ReplayTurn[] = [];
   const choiceTrace: string[] = [];
   const init = initRunState(bundle, options.seed);
-  const ctx: RunStepContext = {
-    manifest,
-    globalChunk,
-    chunks,
-    identityPool,
-    storyletById: buildStoryletIndex(globalChunk, chunks),
-    strategy,
-    botRng: new SeededRNG(options.seed ^ 0x9e3779b9),
-    state: init.state,
-    finishedEnding: init.finishedEnding,
-    currentStorylet: init.currentStorylet,
-    choiceTrace,
-    turns,
-    visitedCastActions: new Set<string>(),
-    focusVisitsInRun: new Map<string, number>(),
-    stickyFocusId: null,
-    stickyRemaining: 0,
-    stickyPhase: init.state.phase,
-    storyletTurns: 0,
-    focusTicks: 0,
-  };
+  const ctx = createRunStepContext(bundle, options.seed, strategy, init, choiceTrace);
+  ctx.turns = turns;
   let choiceIdx = 0;
 
   while (
@@ -1441,18 +1456,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
           ctx.state = withActiveStoryletFields(stage1.candidateState, undefined, undefined);
           ctx.finishedEnding = stage1.triggeredEnding;
           ctx.currentStorylet = null;
-          turns.push({
-            kind: "focus_tick",
-            turn: ctx.state.turn,
-            phase: ctx.state.phase,
-            tick: ctx.state.tick,
-            focusTicks: stage1.journalEntry.focusTicks,
-            focusId,
-            interrupted: false,
-            predicateChecks: [],
-            statsAfter: { ...ctx.state.stats },
-            axesAfter: { ...ctx.state.axes },
-          });
+          turns.push(focusTickTurn(ctx, stage1, focusId));
           break;
         }
         const resolved = resolveFocusTick(
@@ -1465,19 +1469,7 @@ export function replayRun(bundle: WorldBundleData, options: ReplayRunOptions): R
         );
         ctx.state = resolved.state;
         ctx.currentStorylet = resolved.currentStorylet;
-        turns.push({
-          kind: "focus_tick",
-          turn: ctx.state.turn,
-          phase: ctx.state.phase,
-          tick: ctx.state.tick,
-          focusTicks: stage1.journalEntry.focusTicks,
-          focusId,
-          interrupted: resolved.interrupted,
-          ...(resolved.storyletId ? { storyletId: resolved.storyletId } : {}),
-          predicateChecks: [],
-          statsAfter: { ...ctx.state.stats },
-          axesAfter: { ...ctx.state.axes },
-        });
+        turns.push(focusTickTurn(ctx, stage1, focusId, resolved));
         continue;
       }
 
@@ -1566,8 +1558,7 @@ export function runMonteCarlo(
   const maxEndingShareCap = options.maxEndingShare ?? 0.3;
   const minStoryletsPerChunk = options.minStoryletsPerChunk ?? 5;
 
-  const { manifest, globalChunk, chunks, identityPool } = bundle;
-  const storyletById = buildStoryletIndex(globalChunk, chunks);
+  const { manifest, globalChunk, chunks } = bundle;
 
   const endingCoverage: Record<string, EndingCoverage> = {};
   for (const ending of globalChunk.endings) {
@@ -1627,34 +1618,15 @@ export function runMonteCarlo(
       const init = initRunState(bundle, seed);
       const choiceTrace: string[] = [];
       const visitedInRun = new Set<string>();
-      const ctx: RunStepContext = {
-        manifest,
-        globalChunk,
-        chunks,
-        identityPool,
-        storyletById,
-        strategy,
-        botRng: new SeededRNG(seed ^ 0x9e3779b9),
-        state: init.state,
-        finishedEnding: init.finishedEnding,
-        currentStorylet: init.currentStorylet,
-        choiceTrace,
-        visitedCastActions: new Set<string>(),
-        focusVisitsInRun: new Map<string, number>(),
-        stickyFocusId: null,
-        stickyRemaining: 0,
-        stickyPhase: init.state.phase,
-        storyletTurns: 0,
-        focusTicks: 0,
-        onStoryletStep: (storyletId: string) => {
-          storyletVisits[storyletId] = (storyletVisits[storyletId] ?? 0) + 1;
-          totalSteps++;
-          if (visitedInRun.has(storyletId)) repeatedSteps++;
-          else visitedInRun.add(storyletId);
-        },
-        onFocusTick: (focusId: string) => {
-          focusVisits[focusId] = (focusVisits[focusId] ?? 0) + 1;
-        },
+      const ctx = createRunStepContext(bundle, seed, strategy, init, choiceTrace);
+      ctx.onStoryletStep = (storyletId: string) => {
+        storyletVisits[storyletId] = (storyletVisits[storyletId] ?? 0) + 1;
+        totalSteps++;
+        if (visitedInRun.has(storyletId)) repeatedSteps++;
+        else visitedInRun.add(storyletId);
+      };
+      ctx.onFocusTick = (focusId: string) => {
+        focusVisits[focusId] = (focusVisits[focusId] ?? 0) + 1;
       };
 
       while (
