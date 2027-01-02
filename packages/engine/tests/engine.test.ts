@@ -2599,6 +2599,89 @@ describe("@zerostory/engine", () => {
     expect(initView.state).toEqual(resetView.state);
   });
 
+  // Shared focusLoop fixture for the init() restored-run focus-idle tests below.
+  const idleFocusLoop: GlobalChunk["focusLoop"] = {
+    defaultFocusId: "rest",
+    defaultInterruptChance: 0,
+    minTicksBetweenInterrupts: 1,
+    maxTicksWithoutInterrupt: 99,
+    maxJournalEntries: 10,
+    modes: [
+      {
+        id: "rest",
+        labelKey: "focus.rest.label",
+        timeCost: 1,
+        effects: [],
+        logTextKeys: ["focus.rest.log.0"],
+      },
+    ],
+  };
+
+  test("init() restores a saved idle-focus run to focus-idle without mutating rngState", async () => {
+    const { session, storage } = makeOpeningSession({
+      seed: 41,
+      storylets: [],
+      focusLoop: idleFocusLoop,
+    });
+    const v0 = await session.init();
+    expect(v0.currentStorylet).toBeNull();
+    expect(v0.state.currentStoryletId).toBeUndefined();
+    const savedRaw = storage.get(getSaveKey("opening-tail"));
+    expect(savedRaw).not.toBeNull();
+
+    const v1 = await session.init(savedRaw as string);
+    expect(v1.hydrationStatus).toBe("restored");
+    expect(v1.currentStorylet).toBeNull();
+    expect(v1.state.currentStoryletId).toBeUndefined();
+    // Restoring an idle run must not roll or otherwise consume the persisted RNG state.
+    expect(v1.state.rngState).toBe(v0.state.rngState);
+    expect(v1.ending).toBeNull();
+    expect(v1.isGameOver).toBe(false);
+  });
+
+  test("init() falls back to focus-idle when a saved storylet is no longer restorable", async () => {
+    const beat = openingStorylet({
+      id: "s_beat",
+      isBeatCheckpoint: true,
+      actions: [
+        {
+          id: "a_beat",
+          labelKey: "s_beat.a.label",
+          outcomeTextKey: "s_beat.a.outcome",
+          timeCost: 1,
+          effects: [],
+          condition: { op: "cmp", target: "stat", id: "hp", cmp: "lte", value: 100 },
+        },
+      ],
+    });
+    const { session, storage } = makeOpeningSession({
+      seed: 42,
+      storylets: [beat],
+      focusLoop: idleFocusLoop,
+    });
+    const v0 = await session.init();
+    expect(v0.currentStorylet?.id).toBe("s_beat");
+    const savedRaw = storage.get(getSaveKey("opening-tail"));
+    expect(savedRaw).not.toBeNull();
+    const saved = JSON.parse(savedRaw as string) as GameState;
+
+    // Variant 1: the saved id no longer resolves to any loaded storylet.
+    const v1 = await session.init(JSON.stringify({ ...saved, currentStoryletId: "s_gone" }));
+    expect(v1.hydrationStatus).toBe("restored");
+    expect(v1.currentStorylet).toBeNull();
+    expect(v1.state.currentStoryletId).toBeUndefined();
+    expect(v1.ending).toBeNull();
+    expect(v1.isGameOver).toBe(false);
+
+    // Variant 2: the storylet still resolves, but its action condition now fails.
+    const v2 = await session.init(JSON.stringify({ ...saved, stats: { ...saved.stats, hp: 200 } }));
+    expect(v2.hydrationStatus).toBe("restored");
+    expect(v2.currentStorylet).toBeNull();
+    expect(v2.state.currentStoryletId).toBeUndefined();
+    expect(v2.ending).toBeNull();
+    expect(v2.isGameOver).toBe(false);
+  });
+
   test("reset() and init() fall back to the terminal ending when no storylet is eligible", async () => {
     const a = makeOpeningSession({ seed: 5, storylets: [] });
     const b = makeOpeningSession({ seed: 5, storylets: [] });
