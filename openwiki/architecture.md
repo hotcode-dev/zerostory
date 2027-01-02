@@ -5,7 +5,7 @@ description: ZeroStory is a Bun monorepo of six public packages, two apps, and a
 tags: [architecture, monorepo, bun, workspace, data-flow, build-pipeline]
 verified:
   - by: openwiki/0.9.0
-    at: 2027-01-01T06:27:13.944Z
+    at: 2027-01-02T06:27:14.241Z
 sources:
   - id: openwiki-source-c707fc248bc179630434a5e3
     resource: repo://.changeset/config.json
@@ -33,6 +33,8 @@ sources:
     resource: repo://packages/engine/src/index.ts
   - id: openwiki-source-4bbdc73b9b2a7be5e61ea203
     resource: repo://packages/engine/src/run-archive-store.ts
+  - id: openwiki-source-00818f6e0cbd7cdc699f5044
+    resource: repo://packages/engine/src/run-completion.ts
   - id: openwiki-source-f1c464dcb3ee1a862882c7ba
     resource: repo://packages/engine/src/session.ts
   - id: openwiki-source-99bf6c42b75559b17219342f
@@ -43,7 +45,7 @@ sources:
     resource: repo://templates/web-starter/package.json
   - id: openwiki-source-0331c0e923978fd4b9ad7533
     resource: repo://templates/web-starter/web/src/lib/game-store.svelte.ts
-generated: { by: "hermes", at: "2027-01-01T06:27:13.944Z" }
+generated: { by: "hermes", at: "2027-01-02T06:27:14.241Z" }
 ---
 
 # Monorepo Architecture
@@ -57,7 +59,7 @@ The root `package.json` declares a Bun workspace over `packages/*` and `apps/*` 
 | Unit | Path | Role |
 | --- | --- | --- |
 | `@zerostory/schema` | `packages/schema` | Shared Zod source/runtime schemas + `SCHEMA_REGISTRY` (single source of truth) |
-| `@zerostory/engine` | `packages/engine` | Pure TypeScript QBN runtime, **zero runtime dependencies**, run-archive persistence, slide/card projection primitives |
+| `@zerostory/engine` | `packages/engine` | Pure TypeScript QBN runtime (single runtime dependency: `@zerostory/schema`), run-archive persistence, shared run-completion validation, slide/card projection primitives |
 | `@zerostory/harness` | `packages/harness` | Static validator, TF-IDF dedup, i18n QA, Monte Carlo simulator, HTML coverage report, shared validation/simulation pipelines |
 | `@zerostory/compiler` | `packages/compiler` | Source loader, fs-security, media pipeline, World Pack exporter, preview server, generators, web starter scaffolder |
 | `@zerostory/cli` | `packages/cli` | `zerostory` binary: `--json` envelopes, portable SKILL.md installer |
@@ -70,8 +72,8 @@ Alongside the workspace units, `templates/web-starter/` is a committed productio
 
 ```
 schema (zod only — leaf)
-  ↑ (optional peer)
-engine (zero runtime deps)
+  ↑ (runtime)
+engine (schema runtime dep)
   ↑
 harness (engine + schema)
   ↑
@@ -83,7 +85,7 @@ web (private: engine + schema; dev: compiler + playwright)
 ```
 
 - `@zerostory/schema` depends only on `zod` (repo://packages/schema/package.json#L17-L19).
-- `@zerostory/engine` declares `@zerostory/schema` as an **optional** peer dependency and keeps zero runtime dependencies (repo://packages/engine/package.json#L17-L27).
+- `@zerostory/engine` declares `@zerostory/schema` as a regular runtime dependency (`workspace:*`) — hardened from an optional peer dependency so runtime value imports resolve deterministically in CI (repo://packages/engine/package.json#L17-L19).
 - `@zerostory/harness` depends on `@zerostory/engine` + `@zerostory/schema` (repo://packages/harness/package.json#L17-L20).
 - `@zerostory/compiler` depends on engine + harness + schema, plus `fast-xml-parser`/`zod`; DiceBear and Faker are optional dependencies for generators (repo://packages/compiler/package.json#L17-L28).
 - `@zerostory/cli` depends on all five public packages plus `@zerostory/studio`, exposes the `zerostory` bin, requires Bun `>=1.2`, and stages portable skill assets in `prepack` (repo://packages/cli/package.json#L6-L26).
@@ -104,7 +106,7 @@ web (private: engine + schema; dev: compiler + playwright)
 
 The Zero Factory gate `.zerofactory/precommit.sh` runs three phases — `format` (Biome `check --write`), `build` (build:packages, typecheck, build:web, then `zerostory build` for both reference worlds as test fixtures), and `test` (`bun test`) — and `.githooks/pre-commit` delegates to it as the single source of truth (repo://.zerofactory/precommit.sh#L27-L51, repo://.githooks/pre-commit#L7-L8).
 
-`bunfig.toml` enforces coverage thresholds of 0.85 line/function, ignoring tests, `cli.ts`, and the web/studio apps (repo://bunfig.toml#L1-L9). There are 39 `*.test.ts` files across `packages/*/tests`, `apps/*/tests`, and the root `tests/` directory.
+`bunfig.toml` enforces coverage thresholds of 0.85 line/function, ignoring tests, `cli.ts`, and the web/studio apps (repo://bunfig.toml#L1-L9). There are 63 `*.test.ts` files across `packages/*/tests`, `apps/*/tests`, and the root `tests/` directory.
 
 ## Release Mechanics
 

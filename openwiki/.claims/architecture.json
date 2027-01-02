@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:7da600479fe93c9aee6f187a62263cc965b1ecd99ffd62423b8f607cfb8d06d4",
+  "pageVersion": "sha256:ee5d87241b08c1c61a68f401f147bc37e11f44a227d96b8384718f681cc63543",
   "claims": [
     {
       "id": "claim_951ea7ba31c64e998c305190fe5109a6",
@@ -14,11 +14,11 @@
     },
     {
       "id": "claim_93e91d0b9852422b95748827f2ddaad3",
-      "statement": "@zerostory/schema depends only on zod, and @zerostory/engine has zero runtime dependencies, declaring @zerostory/schema as an optional peer dependency.",
+      "statement": "@zerostory/schema depends only on zod, and @zerostory/engine declares @zerostory/schema as a regular runtime dependency (workspace:*), hardened from an optional peer dependency so runtime value imports resolve deterministically in CI.",
       "evidence": [
         {
-          "resource": "repo://packages/engine/package.json#L17-L27",
-          "version": "repo-lines-v1:sha256:d194c96de159574a337a3346f6a4a3e9cda64cfaa982ebc2b9056fcf52009c82:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2NDFmNzZiNTc0OGJmMWYwOGUwMjQ2N2U5ZTJkOGZhYTk2MWNkZGE5NzdjYzE4Y2QzZjFlODc4NGZkMWQ3MWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg5ZGZjNDVkMDAxNzU4OGNmMzU3NjAyMGViNTQ3NjI4MjFmNTdmNWYzNjhiZjcwNTI5MzkxNWYxNmU2MGE4YmYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+          "resource": "repo://packages/engine/package.json#L17-L19",
+          "version": "repo-lines-v1:sha256:9659d4fd1f7c58b0d3ecdc36b68a29f5d9bf150d18da01b7d0186ec0d68269c2:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYmEzYjQ2OWQ5ZTA5NzU3MjI0NjY2NzM0YzllZjdiMjU0ZDg4NTM0ZjVkNWJiNzA5ODk2MDgwNWM1NTNkYzMwNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjdlNTc4OGQ1ZDlkNzNkMjRhODFkYmMwYTVhNzRiZmE4MmM5YzNiM2FmOTllNTJhZjc5NmU5MGI0NjhhOGEzZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODlkZmM0NWQwMDE3NTg4Y2YzNTc2MDIwZWI1NDc2MjgyMWY1N2Y1ZjM2OGJmNzA1MjkzOTE1ZjE2ZTYwYThiZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjEsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSJ9"
         },
         {
           "resource": "repo://packages/schema/package.json#L17-L19",
@@ -99,7 +99,7 @@
       "statement": "The apps/web preview shell boots a ChunkLoader with a fetch-based fetcher rooted at the World Pack base URL, consuming the compiled dist/ pack over HTTP rather than importing source JSON.",
       "evidence": [
         {
-          "resource": "repo://apps/web/src/main.ts#L60-L80",
+          "resource": "repo://apps/web/src/main.ts#L65-L85",
           "version": "repo-lines-v1:sha256:d7067eac9999fd0c8630e111aa163e8be37a9b1577773ca88f14cebd19a91844:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmYjYwZDZkNmZlY2FiMmFhMDJiNTc5NGI1Njk4OTZlMTA3M2M2OGNiY2VhNmM3MDQ2ZDIwNGVkY2IyY2MwMWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlkZTkzZDhlNThiMmMzMzAyYzUxNzg1YmUzZjA4MTEwZTNmNTUyYjdhMWNiOWFmZDQ4ZDk2ZDUyYWEwMzkyYTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUxYzg2ZDU3ZjNjNDY0NDJjN2FhNTMwZjE2MWFhOGIzY2ZmNGVhZGQzMTRmZTRlMTFjN2YzOTE4NWZiNWE3ZmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE5ZjQwODc1YzNmYTJiZTFmMTJlNjc2Y2ZiZGUzZmYxMjAxOWM5OGM4ZTFkYmQwOTBhODE5NDY0YTljZDBmMzgifQ"
         }
       ]
@@ -124,19 +124,23 @@
     },
     {
       "id": "claim_6399d2a50d9c4a7fbfa2db16e94ea010",
-      "statement": "@zerostory/engine exports run-archive persistence (run-archive-store.ts: versioned, capped, sanitized run-archive and draft state persisted through StateStorage) and slide/card projection primitives (run-projection.ts: projectRunSlides, slidesToChronicleEntries, projectArchivedRun, projectMemorialRun, toShareCardSnapshot, extractStatTransitions) as public modules; GameSession records archived runs at terminal transitions, and the web starter game store consumes the projection primitives.",
+      "statement": "@zerostory/engine exports run-archive persistence (run-archive-store.ts: versioned, capped, sanitized run-archive and draft state persisted through StateStorage), shared run-completion validation (run-completion.ts: RunCompletionCore/CompletionSignature/sanitizeRunCompletionCore used by both persistence stores), and slide/card projection primitives (run-projection.ts: projectRunSlides, slidesToChronicleEntries, projectArchivedRun, projectMemorialRun, toShareCardSnapshot, extractStatTransitions) as public modules; GameSession records archived runs at terminal transitions, and the web starter game store consumes the projection primitives.",
       "evidence": [
         {
-          "resource": "repo://packages/engine/src/index.ts#L29-L30",
-          "version": "repo-lines-v1:sha256:ab243f578385e467107cd7fb2aca56d8d342ab55d01e2cc69ff8ec271cbf9cbe:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODQ1OWRmZjYwZmFiODZiMmY5NGZlZGE1OTBmYzE3N2EzYTU0MzA1ZTAzNzg1MDlmZmE1YjQyMzI4ZmNhZDRjYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTUxZjE4NDA4NTU0MjY5NTUxYzY5MmFiZGU0ZTk2ODYyNjBkNWYwNTI3NzNlNGRkYjUyNjcyOWM1NjE5Yjk4YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTRkZWFkYzY0MDAxMzkzOGY4N2VmNjhhODRkNjY4NzdjNjUwZWQzOTkwZTExNTczODYyNzY2YWJhZTAyN2M5NyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmY5YjVhMmQ2YzQ1NzM2ODQxNzE0MjFhNzNiODVhMzQ5YTdiZTc0OWE5NDhmNDExYjgwODlmYmU3YTM3M2E3ZCJ9"
+          "resource": "repo://packages/engine/src/index.ts#L29-L31",
+          "version": "repo-lines-v1:sha256:8af039afe5cf6674994123a58f67afe0a03d874406554deecba30884e1563e0e:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODQ1OWRmZjYwZmFiODZiMmY5NGZlZGE1OTBmYzE3N2EzYTU0MzA1ZTAzNzg1MDlmZmE1YjQyMzI4ZmNhZDRjYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTUxZjE4NDA4NTU0MjY5NTUxYzY5MmFiZGU0ZTk2ODYyNjBkNWYwNTI3NzNlNGRkYjUyNjcyOWM1NjE5Yjk4YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTRkZWFkYzY0MDAxMzkzOGY4N2VmNjhhODRkNjY4NzdjNjUwZWQzOTkwZTExNTczODYyNzY2YWJhZTAyN2M5NyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmY5YjVhMmQ2YzQ1NzM2ODQxNzE0MjFhNzNiODVhMzQ5YTdiZTc0OWE5NDhmNDExYjgwODlmYmU3YTM3M2E3ZCJ9"
         },
         {
-          "resource": "repo://packages/engine/src/run-archive-store.ts#L6-L12",
-          "version": "repo-lines-v1:sha256:e1416b3e4f4e20f9e568b6eb37bcd991d777bb41826e6e078584aeccd8cfe369:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWFmOWNiNTc5OTcxZjMwZGJkYjg4ZjBiODYwZWY3OTI2ZWI3OTVkMDM3ZTE3ZDM1N2E1NDhhM2M2N2Y2MTI4NCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTg1OGQ5MDk3ZWVhMWIxMDM0NjllMzFiNTc5ZDc1ZDZkYWJmZTFkMmZhYmMyOGIyYTUwZWQ1YzNhNDhhNGY2NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjhkNTA5ZTY2NDU3YWZkYjUyZmYxZDY1YzNkMjMwZGY4NGYwYTAzNDJlOTIzZjE5M2MxYjNhMjBkNmRlMjg3MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmIzMmZmMjFhMjhkNzcyZjVmMjI1M2Y3YjQxZjllY2ExMWQ0YzgzNTFhZjAxMGMzMmMyMDJkZWQ3Mjk5OWQzNCJ9"
+          "resource": "repo://packages/engine/src/run-archive-store.ts#L19-L25",
+          "version": "repo-lines-v1:sha256:e1416b3e4f4e20f9e568b6eb37bcd991d777bb41826e6e078584aeccd8cfe369:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWFmOWNiNTc5OTcxZjMwZGJkYjg4ZjBiODYwZWY3OTI2ZWI3OTVkMDM3ZTE3ZDM1N2E1NDhhM2M2N2Y2MTI4NCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTg1OGQ5MDk3ZWVhMWIxMDM0NjllMzFiNTc5ZDc1ZDZkYWJmZTFkMmZhYmMyOGIyYTUwZWQ1YzNhNDhhNGY2NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjBiNmJkZDY4Y2RiZmZiOTY5MWUwOTU2NzQ4MGFmMjA0NzgwYzE4MjAxM2ZjM2JkMmNmNjhkNTYyMWY0M2IzZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmIzMmZmMjFhMjhkNzcyZjVmMjI1M2Y3YjQxZjllY2ExMWQ0YzgzNTFhZjAxMGMzMmMyMDJkZWQ3Mjk5OWQzNCJ9"
         },
         {
-          "resource": "repo://packages/engine/src/session.ts#L647-L660",
-          "version": "repo-lines-v1:sha256:18a55d0ae49647767a7da931fa59a8592d0b2b50bf8e25e6d4064ebe44506ed8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE4NjljNmE4MjQ3MjM2YTI0OWI1M2FmNzc3ODA3NTk1NTMwNTcyZjM4YTc2Y2I4MDA0YjQyYmQwMjgwZDE4ZTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjljMWI1ZWE0Zjk5NDJiYjRiNjIxMTRiOGIzMjlkODNlZGJkMWRkNGJiOWQ4MjFkZDUzOGFmN2JiZjE1MWQxZTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA0YjlhMGIxNmI5OTEwYmFhNWQwYTRkY2FmZjhhNjBjNDI5NjMzYmYyYWUzY2JhY2M4MjAyOTA3NTgwZDEwY2EiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRlZTIzNGRmNzNkYTIwNDkwZTIyZWI0YjlhODE3YTA5NDBkMGRlMjJkYTFiOTNmZWU5YzcwOWQ2MDE4ZTJlMzYifQ"
+          "resource": "repo://packages/engine/src/run-completion.ts#L16-L43",
+          "version": "repo-lines-v1:sha256:7240a357b2b31d182c30cc4d203a239f7ca31c4e3f1551af4c0880f97d435149:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI2NWQwZDdjOTU5N2JkMGNjNDVhMDI3YTMzOTQzMTEwODg0OGQxMWRkNmQwYjhiYmQxNmY4Yjk0MjU0ZmM0MTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVkMDNiMDQxMjE3NGYyNTU3ZjA0NDQwNGY5YzAwN2UyODY5NGIxNmI3YTgwNTJlY2VkOTVjNTNhZmMwMjhmODUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYxZmFiODFiNzVmOGNmMGQ5ZTMwZjdjNDEyNmIyNWRjYTg1ODBlYWY2MThkYjFlNGU3MDA0YjQ4YzU1MTU3NjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYyNTYwNDRmZGRmZDY1MGMzZmY4NTg5NjZhYTgxN2U5ZjIxOWJhYjFmNjQyYWEyMTVhNThiMDU3OGNjMmEwYjUifQ"
+        },
+        {
+          "resource": "repo://packages/engine/src/session.ts#L589-L662",
+          "version": "repo-lines-v1:sha256:2682b9d140d793a67790c792b7afa7a290e9874258b493172f3b07f1baad8965:eyJzZWxlY3RlZExpbmVDb3VudCI6NzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYzOTQxMzM3ZDhmMDdhZTM0OGQyMDBjZTBlOWFiYTM4ZmM3MWIxZWVlMmMzZTJhODdmMzc5OGM5YWU5ODlkN2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNjBiNjA4NTQ4YmM1ODVjZmJjYTQwOGQ3MTg2YzA0NmU3YWQyYzMwOTBlMzFiZjc0YzA5MzdmNDZhMGMzNzkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFkYjNlN2NkMGMzYTYyMzA0NzY2ODE2MWQxMDRlOTlkODYyMDljYTNlNzc1NGEyNWIxMTlhNDkwNzg3ODA0MjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZiMTcxM2JkNWU1YjU2MDEyOWFlZTJmZmQzNzdiMmM5NTIwMzNlOTgyNThhNGE0MDgwNWFlN2RmOTZmMzJmYWEifQ"
         },
         {
           "resource": "repo://templates/web-starter/web/src/lib/game-store.svelte.ts#L461-L489",
@@ -147,6 +151,6 @@
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2027-01-01T06:27:13.944Z"
+    "at": "2027-01-02T06:27:14.241Z"
   }
 }

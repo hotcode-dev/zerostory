@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:38b212bca0085a5b306ec9a5139d0adb989806569684267892c04ee948ed8705",
+  "pageVersion": "sha256:e4d3c7a781c51b4d3efef22917aef575450a10cf56a8a9636fba7ee932202728",
   "claims": [
     {
       "id": "claim_2d2f425c9e2d45ff8fa08ab42dc64666",
@@ -17,7 +17,7 @@
       "statement": "World-configurable qa.coherenceRules add narrative-consistency diagnostics matched by bgTag/audioTag prefixes: COHERENCE_ASSET_CHUNK_MISMATCH (asset used outside allowedChunks), COHERENCE_GLOBAL_ASSET_UNGUARDED (global storylet asset without required stat-equals condition), and COHERENCE_FLAG_GUARD_MISSING (asset use without required flag guard).",
       "evidence": [
         {
-          "resource": "repo://packages/harness/src/static-validator.ts#L1321-L1392",
+          "resource": "repo://packages/harness/src/static-validator.ts#L1305-L1376",
           "version": "repo-lines-v1:sha256:e2a40ce5ed743cbdc2da8f19664863d1aa7a3cc033795b005480856811135d62:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE4YjU5ZmE4MTYxZjM0Y2ZiMTYyOGY3ZjViMjI5NmI1MzBiZDc4ZmM4NDY5Y2M1ZDhkNjBhYTE5NGEwNTU4ZGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU3NjY1NGFlY2JkYmI5MWExYWFmMTMyNTJmMzYxYmIyNzQxNjEwZTU1MWNhZDA4YjdjZjNjMTdmYzg4YzZlYzkifQ"
         }
       ]
@@ -27,12 +27,12 @@
       "statement": "Duplicate-prose detection tokenizes storylet title+body with Intl.Segmenter word granularity, strips {{...}} slots and an English+Thai stopword list, then compares TF-IDF vectors by cosine similarity; the threshold defaults to 0.78 and is overridable via world.qa.dedupThreshold.",
       "evidence": [
         {
-          "resource": "repo://packages/cli/src/commands/validate.ts#L65-L102",
-          "version": "repo-lines-v1:sha256:665fb0f026c9afa40e85984f4c758eb5d9594f512ad2339138edadc27cdff0eb:eyJzZWxlY3RlZExpbmVDb3VudCI6MzgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0ZTIwYWY5NjhjYTI4NTU3Y2JlMDhkMDVjN2ZmNjE5N2UwYmUzMTNiMDJlNTgwZjc2NTY5YmFmYzEyZGExOTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ0ZGI0NWFmMTM3NTFiOGI4MTdiZTc3ODFhZGYwZjI5OGZhMzYxMGRiNzY4OGY5YThmOWFmMjQ2MTU1YTlmZjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
-        },
-        {
           "resource": "repo://packages/harness/src/dedup.ts#L63-L145",
           "version": "repo-lines-v1:sha256:39ee4cd2890f2c64eaa62f9bb580a167dcfe93b31669143c0202036fde407d8a:eyJzZWxlY3RlZExpbmVDb3VudCI6ODMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZjN2EyYmVlMjg0MGZhY2EwYjM3Y2ZlYWEzODIzYWE0NTljZGVkZTY1ODNkYzVkYzIwYzJmMDY0ODBmYzlhN2EiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJhYTExMTMxOTM3MGI5OTMwNGY5YWE2YmNhN2ZjZmEyMTgxM2ZiNDBiODNjNTAwMTUyMmRlODY4ZjAxYzY4Y2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ5YjYzMTM1ODFiNzAxMWNhMmIxNGYxNjFiZjI1YWEyOWI3ZTJmODMxNGMzOWMyYjMyNWU3YzNmNGYzNjc2MTgifQ"
+        },
+        {
+          "resource": "repo://packages/harness/src/validation-pipeline.ts#L58-L77",
+          "version": "repo-lines-v1:sha256:df5abb6e34b295c44a07f83f391f10b60eb5f9ddbb8e090bb237a739b740adc5:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY5ZDgxZmQ2YTFhNzcwMWJmYmRhZjkzZWY0N2E1NDQ3ZWI4MDg1OTVjMzY5NGU2YmI3YjkzZDM3YTQzNDFiYTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImMyNzc3OGY3NGMxYmExNGJkNTEyNmY5YzEzNTlhOWUyZDM2NzlmOWM1MDQxNzVhYzAxZjFiMzU4NzJmZmU5OTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmQzMzQyMjA3NTI4MTcyYWNkYjRmZDY5YTgxYjM1ZDhhOGJiOWE0OTVjNGU1Y2ZlZWQ1ZWJlNTU5NmUxNzIifQ"
         }
       ]
     },
@@ -55,12 +55,12 @@
       "statement": "runMonteCarlo headlessly simulates the world with six bot strategies (greedy, reckless, cautious, explorer, random, smart_human), splits totalRuns across active strategies (default 50 each), and defaults baseSeed to 1000, maxStoryletTurns to 100, maxFocusTicks to 240, and maxEndingShare cap to 0.3, reporting win rate, soft locks, ending/archetype/milestone coverage, and focus visits.",
       "evidence": [
         {
-          "resource": "repo://packages/harness/src/monte-carlo.ts#L1516-L1853",
-          "version": "repo-lines-v1:sha256:86a9135dbb68b0875be6f773c6e08b95f09b7efe31c7e6ca693f0d222ae5e0f5:eyJzZWxlY3RlZExpbmVDb3VudCI6MzM4LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIyZDM1MGRmYmUwZDg5YzE3OTBkNjA2ZjdiOTQzMTY4ODA5OTQ5YzIwZDlkZTRhZTdmMjIxNTVjMGVmYTYwNTBjIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5MjA0MGUwOTVhOTRlMmFkYTc0ZTQyMWYzNzE4NzUxYTkxYTgxMGJmZDY2ZjQ4ZjRlOTM5YzdiNzQ4MGViNjcwIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+          "resource": "repo://packages/harness/src/monte-carlo.ts#L1548-L1859",
+          "version": "repo-lines-v1:sha256:84ec7bad4bb375b93e401baed1e54f15680829f013a36c00ca06ccc6d2b38146:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIyZDM1MGRmYmUwZDg5YzE3OTBkNjA2ZjdiOTQzMTY4ODA5OTQ5YzIwZDlkZTRhZTdmMjIxNTVjMGVmYTYwNTBjIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5MjA0MGUwOTVhOTRlMmFkYTc0ZTQyMWYzNzE4NzUxYTkxYTgxMGJmZDY2ZjQ4ZjRlOTM5YzdiNzQ4MGViNjcwIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
           "resource": "repo://packages/harness/src/monte-carlo.ts#L44-L65",
-          "version": "repo-lines-v1:sha256:103a653e684cfabafc2f7fbc4e8201beddf6f92a2e0dcbd68d32fcf6b7fedf5a:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ3OWVhYmMwNGVlYmRmM2RlN2Y0MDVjZjg2MmMyMjJlMTMyYTI5YmZhMzM3NzkyNDhiMTVhM2I3MDc1ODhlNTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjE3MWFiM2E0MzE1NmJmMDM2NmFlOTJhMTNiMzYxMzhhZGQ4YjdlNDRiZWI4ZTFlYWE4NzVjYTM1OGYwYmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgyY2IyMDFhY2I4OGZjZTJmOTI0ZDQzNWEwZWQ0MjM5NmI4M2IwY2Q4MzBmNTkwNTZjZWMxMjg2ODY0ZDMzNTQifQ"
+          "version": "repo-lines-v1:sha256:332d0b89505c6fb52e3aa36510ee05feb16048b9e18148007ad09da97f50e6f4:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI1MWU4MzBiYTI3N2M2NWIzNDYwNThhOTlmZDk0MzAzNDg3OTE1NzhhMTM4MmRkOWQyY2JlOTRiNTIxNWY0M2EiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxNWFhNDY3NTk1MWFmMWYwZDAxNmI0MzdjODA4MjRjOTdiYjI4NjNlOTQ3OWI1YTE1ZmRkZGUyNWI4MDFjMmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUyNDEyMDYwOGJiODg3NmE1MTVjZmIwZGI3ZDNkNGVkZjJjNDE5MWFkYjJhMTc4YTE4M2I4MTI5MGZhZDVlNzEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjlkNDJiNGE2MzQwYTVlMGRmZmU1M2Q2OWU0NGIyMGEyNWY5OGVhZTQ0MDBhYzE1OGNkNjA5ODRkOWE3ZGViOWEifQ"
         }
       ]
     },
@@ -73,16 +73,16 @@
           "version": "repo-lines-v1:sha256:6e1c5ae315306784b51c2edb776df0427cbd851e64abe04a4230adc23e1d055d:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJjNWI0ODZiOTdhZmNkNjM0MThkNzEwMmQ5YzJiOWUwNDQ2NWEzMzZlMTk3MWJlY2JkM2YwZjBkMjJkYTlkNzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA0Y2Y1NWRmZmNjYWIyYmI4MmU2NmM4MzgzOWRjMDc3YWY3NjBhNzUzNzY2NTVmNDA1MTJjMzdiMWI5NGE3MzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFkODBkYTQ3MjI4ZjI5ZTBmNmI2M2EyMDBjNmY0MDYwNmRiOThjMTg0ODY3YTgyOWM4YTYxMjg0MjMzMjVlYzgifQ"
         },
         {
-          "resource": "repo://packages/cli/src/commands/replay.ts#L14-L44",
-          "version": "repo-lines-v1:sha256:71fd638085e6944d0c1046db528036fa75b00bd3f210747f73bc0f39ee6983aa:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjllYjkyZWU4OGY1MTI2YTY3YWJlMTVlNjVlYmIxNDU3MDM3ODVjY2FmNTk4OTc5MTY3NzQ1YjBiZDIxNGMyY2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE0ZWQ2MDlmMjZiN2M3ODdiMTRkMjg3ZDc2MWU2YTNmYzdkN2E2ODgxY2EwYmFkNjgzMDVhOGM2MDVhZjMwYmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkNWIyMmM3ZGFiMWRjZDgxMTc5Mjk4YmM4MmUwOWFhMjhjMjhkNWViMzQzMmNjOTFiYWFiMDM1ZDg4OWEzZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRjMmJmODMzNDRiYjhiZmY1OThlNjRiY2E3YWY1OGQ1OTA2ODBjODQzM2EzMDRlNThjMDcxN2FkN2VmZTMyZTIifQ"
+          "resource": "repo://packages/cli/src/commands/replay.ts#L15-L60",
+          "version": "repo-lines-v1:sha256:3a374c3589009ca3025bfff2ee9557719f8a370ff935746c1ba7837a34784049:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjllYjkyZWU4OGY1MTI2YTY3YWJlMTVlNjVlYmIxNDU3MDM3ODVjY2FmNTk4OTc5MTY3NzQ1YjBiZDIxNGMyY2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI0OTMxYjMxN2FiMDJlZmE1ZTliOWRhZWRmMWVlNzQyNmY2MmFjZjFmM2M0MjFiMTljODc2ODI0MmQxZDllYTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         },
         {
-          "resource": "repo://packages/cli/src/commands/simulate.ts#L21-L66",
-          "version": "repo-lines-v1:sha256:1f9f5147402cf3b4063e6cfde7c964248a46867902e68fce4e973f51358af1a1:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJhZDk0ZWIwYzhmMWI5NDJiMTBmZjNlMTA0OTcxMzE4NzA4ZTM3MDQ0OGMxYTdiYjM3OGQzZGRkMTRkOTBkNTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM3NGZhYzUxMDFiYjMyZWE4NjIzNTkxZGM4ZmYyMTVlNDEwMDQzZGY1MzdjMGNhMDgwMjFkMzE0M2Y1MDQyNzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY3ZDZiZDViNGVlZWRhZTVlZWI5ODI4N2QzMzliZWVhNWI3ZjYxM2UyOTQyYTIwMWE0MTcwZDVkNjFiZGQ1YTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVhNWFjN2M5NGYxODE3ZmVlYjQ4ODczMDI0NjIwZGFiMjM0NWVjMzY0MzFmN2E3YWRmYTZhODU4MmEzYzhhZWUifQ"
+          "resource": "repo://packages/cli/src/commands/simulate.ts#L17-L59",
+          "version": "repo-lines-v1:sha256:187b603720789d27a551eb032658bffafcdc6982bc29b08f00f180b8a77f91a6:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYyYmIyZjEwNjhkYmZlODdhYTgwYzU3Yjg0YTdiM2Y2NzY4NzlmNDEyZThlMjQxNmI5YzJjZThlOWY4OGU1ZmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI0OTMxYjMxN2FiMDJlZmE1ZTliOWRhZWRmMWVlNzQyNmY2MmFjZjFmM2M0MjFiMTljODc2ODI0MmQxZDllYTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFkODBkYTQ3MjI4ZjI5ZTBmNmI2M2EyMDBjNmY0MDYwNmRiOThjMTg0ODY3YTgyOWM4YTYxMjg0MjMzMjVlYzgifQ"
         },
         {
-          "resource": "repo://packages/cli/src/commands/validate.ts#L65-L102",
-          "version": "repo-lines-v1:sha256:665fb0f026c9afa40e85984f4c758eb5d9594f512ad2339138edadc27cdff0eb:eyJzZWxlY3RlZExpbmVDb3VudCI6MzgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0ZTIwYWY5NjhjYTI4NTU3Y2JlMDhkMDVjN2ZmNjE5N2UwYmUzMTNiMDJlNTgwZjc2NTY5YmFmYzEyZGExOTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ0ZGI0NWFmMTM3NTFiOGI4MTdiZTc3ODFhZGYwZjI5OGZhMzYxMGRiNzY4OGY5YThmOWFmMjQ2MTU1YTlmZjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://packages/cli/src/commands/validate.ts#L66-L96",
+          "version": "repo-lines-v1:sha256:4d8e0128894bc7b9c395a011393485cdf4b54dd7e5f5d651075df540849a7634:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0ZTIwYWY5NjhjYTI4NTU3Y2JlMDhkMDVjN2ZmNjE5N2UwYmUzMTNiMDJlNTgwZjc2NTY5YmFmYzEyZGExOTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ0ZGI0NWFmMTM3NTFiOGI4MTdiZTc3ODFhZGYwZjI5OGZhMzYxMGRiNzY4OGY5YThmOWFmMjQ2MTU1YTlmZjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
@@ -91,7 +91,7 @@
       "statement": "zerostory simulate --report writes report.json and report.html into the world directory; generateCoverageReportHtml emits a self-contained single-file HTML document with KPI cards, a per-chunk phase/beat visit-heat matrix, ending distribution, diagnostics, and a 1-hop inspector backed by embedded JSON, with every interpolated world string passed through escapeHtml.",
       "evidence": [
         {
-          "resource": "repo://packages/cli/src/commands/simulate.ts#L89-L118",
+          "resource": "repo://packages/cli/src/commands/simulate.ts#L87-L116",
           "version": "repo-lines-v1:sha256:3558b5fdce3c6e09dc947696d4c0a6d59a396f9df4424a269308eecbce36e65b:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE5NGU4MTRjMWU5ZTdmY2Q3OTVmZGE2MmQxZWFiZmJjMDg2M2MzYTVmYjZlZGY3M2YxYzlmYWViZGI2NmI1ZWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY1MTA1NTdmMDliY2Q4MDUyOTFlYzQyYWI5ZmZkMWFjZTI2MDg0ZjliODdiNDFjMzdjZmM5ZmY1MzYzNmQ3NDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEwMGU5ZDJlNTI4ZDdhOWU3NzFjNDNlMzljNDc3YWM1MTM4ODMzZWFlZGYyYjhiYTczOGFkMzQ0OTU0MDJkNDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY0YjZiYWQwZDY4YmZkNWM0N2QwYzhlNWFlYmFkYThjY2RkMDg0NDBiZDkzYWUwM2NjZjA5ZjBjMmNlZTVlN2IifQ"
         },
         {
@@ -105,11 +105,11 @@
       "statement": "runValidationPipeline (@zerostory/harness validation-pipeline.ts) runs the static, dedup, and i18n QA stages over a loaded WorldBundleData and is reused by the CLI validate command (collectValidationDiagnostics, also imported by build) and the Studio server runValidationForWorld; the dedup threshold defaults to 0.78 via world.qa.dedupThreshold.",
       "evidence": [
         {
-          "resource": "repo://apps/studio/server/routes.ts#L452-L462",
+          "resource": "repo://apps/studio/server/routes.ts#L518-L528",
           "version": "repo-lines-v1:sha256:b9fac81c67b36fdcbcbe5c39175876f7c2aa1903fab88414799e38e5965dea73:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhNmY0OTUxYTY2YjdmNWM3OTcwM2YwNjE3OGY3M2FjYjIxODQzODNlODc4ZDlkYmVmOTdmOTQxY2E5MzE5M2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRlOTc4YjU3N2JiNzFkODA2ZDFmOGVjMWIzZDYzYTI2MDFmZGRkN2RiMmEzMDE5NWRlY2UzODI0NmRkMjJlZjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZiNTgwZTk2NGY4M2E0NzNmNDNkNDQzODQ2Mjk0OWQ2OGI1NjAwZmRhNzg3ZjE2Mzc0NWQwMGRlODljYmYzNmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM5NDk1MmUwZjJjNDA5ZTczNjc5YjFmYmJhNWJlN2ZmZDc0ZjVjNjU4N2RiMGI3OWY2NWJmODY0M2RjYmJhYjQifQ"
         },
         {
-          "resource": "repo://packages/cli/src/commands/validate.ts#L14-L40",
+          "resource": "repo://packages/cli/src/commands/validate.ts#L15-L41",
           "version": "repo-lines-v1:sha256:f2ecf8a72d7c34def51bfe5bb8f96a2c44f2dec25d85c33e66be80935811a9b7:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxNmRiOTgzMmJjNzgzNzJkNzhlODNlMWJmNTFhNDk4NjcxMjFkMjdjYjBhZjg0MzQyYzc4MDgzZGFmOGM5MTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkNWIyMmM3ZGFiMWRjZDgxMTc5Mjk4YmM4MmUwOWFhMjhjMjhkNWViMzQzMmNjOTFiYWFiMDM1ZDg4OWEzZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQyZjMxOTFlMDVmMWMyYzI1ODRlMzM5NzdkYThhNGI5NGRlZjNjZjkyNTZiOTU5NjRiNzlmZGM2ZGEzMjlmYWEifQ"
         },
         {
@@ -123,7 +123,7 @@
       "statement": "simulation-pipeline.ts wraps runMonteCarlo with shared option wiring (winRateBand tuple to {min,max}, maxEndingShare, producer/consumer map) and shapes the 12-field SimulationSummary; buildSimulationReport composes the coverage report JSON+HTML. The CLI simulate command and the Studio simulate route both consume runSimulation and buildSimulationReport.",
       "evidence": [
         {
-          "resource": "repo://apps/studio/server/routes.ts#L1398-L1412",
+          "resource": "repo://apps/studio/server/routes.ts#L1417-L1431",
           "version": "repo-lines-v1:sha256:fde3f3f9eed393a477e17e4447aec4d5cb058fc16bc1b8a6828ba33dc5d78abc:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkzMTExZDY4ZWU5OGQ5YzljMmI1MzZlYjI1MzM2ZjlhODgxNGY5NTQ1NzJhNGYwMDhiOTFlOTA3ZWI4Y2FmNDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYyNzYyNmZlMzdiYWJhOGVmMmVhMDhkMTdkNGM4N2U1N2EwODliNTFhZjhkMGQwNWY1NWI4Zjk5ZWI2Yjk2MWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY4YWVhYWNiNWMzNWRkYzgzMzg2NDk3Zjk5ZGU4M2Q2OGU3N2NiM2IyNzg3NzAzNjM0NTRiNmY0MmZhMTgwMWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIwMzU3MjUzMGJlODJjZWUzNjVhZjNlZWVkNDBiNTUxMTQ2ODNkNWVjOTdkYWMxMDQ3MWFlOWU4NGZlOGE0YzcifQ"
         },
         {
@@ -139,6 +139,6 @@
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2027-01-01T06:27:13.944Z"
+    "at": "2027-01-02T06:27:14.241Z"
   }
 }
