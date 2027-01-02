@@ -31,6 +31,7 @@ export const PREVIEW_MIME_TYPES: Record<string, string> = {
   ".mp3": "audio/mpeg",
   ".ogg": "audio/ogg",
   ".wav": "audio/wav",
+  ".ico": "image/x-icon",
 };
 
 export function getPreviewMimeType(filePath: string): string {
