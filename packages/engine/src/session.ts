@@ -204,11 +204,7 @@ export interface LockedActionView {
   missingStats: StatRequirementHint[];
 }
 
-export interface StoryletView {
-  id: string;
-  chunkId: string;
-  title: string;
-  body: string;
+interface SceneAssetFields {
   bgTag: string;
   bgUrl: string;
   bgAsset?: AssetManifestEntry;
@@ -218,11 +214,18 @@ export interface StoryletView {
   sfxTag?: string;
   sfxUrl?: string;
   sfxAsset?: AudioAssetManifestEntry;
+}
+
+export interface StoryletView extends SceneAssetFields {
+  id: string;
+  chunkId: string;
+  title: string;
+  body: string;
   actions: ActionView[];
   lockedActions?: LockedActionView[];
 }
 
-export interface EndingView {
+export interface EndingView extends SceneAssetFields {
   id: string;
   category: Ending["category"];
   title: string;
@@ -231,33 +234,15 @@ export interface EndingView {
   milestoneIds: string[];
   topMilestoneIds: string[];
   topMilestones: string[];
-  bgTag: string;
-  bgUrl: string;
-  bgAsset?: AssetManifestEntry;
-  audioTag?: string;
-  audioUrl?: string;
-  audioAsset?: AudioAssetManifestEntry;
-  sfxTag?: string;
-  sfxUrl?: string;
-  sfxAsset?: AudioAssetManifestEntry;
 }
 
-export interface FocusModeView {
+export interface FocusModeView extends Partial<SceneAssetFields> {
   id: string;
   label: string;
   available: boolean;
   active: boolean;
   timeCost: number;
   statEffects?: StatEffectPreview[];
-  bgTag?: string;
-  bgUrl?: string;
-  bgAsset?: AssetManifestEntry;
-  audioTag?: string;
-  audioUrl?: string;
-  audioAsset?: AudioAssetManifestEntry;
-  sfxTag?: string;
-  sfxUrl?: string;
-  sfxAsset?: AudioAssetManifestEntry;
 }
 
 export interface JournalEntryView {
