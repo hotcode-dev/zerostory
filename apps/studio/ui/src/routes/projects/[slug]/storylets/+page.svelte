@@ -2,6 +2,7 @@
 import { page } from "$app/state";
 import {
   ApiError,
+  type ProducerConsumerEntry,
   type StoryletLocaleUpdateInput,
   type StoryletsResponse,
   type StudioStoryletItem,
@@ -692,52 +693,52 @@ interface NarrativeLinkRow {
   consumers: string[];
 }
 
+function collectLinkRows(
+  readIds: string[],
+  writeA: string[],
+  writeB: string[],
+  bucket: Record<string, ProducerConsumerEntry>,
+  kind: "flag" | "item",
+  selfId: string,
+): NarrativeLinkRow[] {
+  const allIds = new Set([...readIds, ...writeA, ...writeB]);
+  const rows: NarrativeLinkRow[] = [];
+  for (const id of [...allIds].sort()) {
+    const reads = readIds.includes(id);
+    const writes = writeA.includes(id) || writeB.includes(id);
+    const entry = bucket[id];
+    rows.push({
+      kind,
+      id,
+      role: reads && writes ? "both" : writes ? "write" : "read",
+      producers: (entry?.producers ?? []).filter((p) => p !== selfId),
+      consumers: (entry?.consumers ?? []).filter((c) => c !== selfId),
+    });
+  }
+  return rows;
+}
+
 const narrativeLinks = $derived.by((): NarrativeLinkRow[] => {
   if (!selectedStorylet || !data) return [];
-  const rows: NarrativeLinkRow[] = [];
   const pc = data.producerConsumerMap;
-
-  const allFlags = new Set([
-    ...selectedStorylet.refs.flagsRead,
-    ...selectedStorylet.refs.flagsWritten,
-    ...selectedStorylet.refs.flagsCleared,
-  ]);
-  for (const flag of [...allFlags].sort()) {
-    const reads = selectedStorylet.refs.flagsRead.includes(flag);
-    const writes =
-      selectedStorylet.refs.flagsWritten.includes(flag) ||
-      selectedStorylet.refs.flagsCleared.includes(flag);
-    const entry = pc.flags[flag];
-    rows.push({
-      kind: "flag",
-      id: flag,
-      role: reads && writes ? "both" : writes ? "write" : "read",
-      producers: (entry?.producers ?? []).filter((p) => p !== selectedStorylet.id),
-      consumers: (entry?.consumers ?? []).filter((c) => c !== selectedStorylet.id),
-    });
-  }
-
-  const allItems = new Set([
-    ...selectedStorylet.refs.itemsRead,
-    ...selectedStorylet.refs.itemsAdded,
-    ...selectedStorylet.refs.itemsRemoved,
-  ]);
-  for (const item of [...allItems].sort()) {
-    const reads = selectedStorylet.refs.itemsRead.includes(item);
-    const writes =
-      selectedStorylet.refs.itemsAdded.includes(item) ||
-      selectedStorylet.refs.itemsRemoved.includes(item);
-    const entry = pc.items[item];
-    rows.push({
-      kind: "item",
-      id: item,
-      role: reads && writes ? "both" : writes ? "write" : "read",
-      producers: (entry?.producers ?? []).filter((p) => p !== selectedStorylet.id),
-      consumers: (entry?.consumers ?? []).filter((c) => c !== selectedStorylet.id),
-    });
-  }
-
-  return rows;
+  return [
+    ...collectLinkRows(
+      selectedStorylet.refs.flagsRead,
+      selectedStorylet.refs.flagsWritten,
+      selectedStorylet.refs.flagsCleared,
+      pc.flags,
+      "flag",
+      selectedStorylet.id,
+    ),
+    ...collectLinkRows(
+      selectedStorylet.refs.itemsRead,
+      selectedStorylet.refs.itemsAdded,
+      selectedStorylet.refs.itemsRemoved,
+      pc.items,
+      "item",
+      selectedStorylet.id,
+    ),
+  ];
 });
 
 function formatEffect(e: Effect): {
