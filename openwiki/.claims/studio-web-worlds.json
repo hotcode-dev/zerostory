@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:dcd3e546f18411fa28d287708a66e1a17812fc0e9e58a8219ace7c57ffe6da19",
+  "pageVersion": "sha256:37b84784636a5364b39e7c59d4b4c74e699ec41de1a0da04d5169843908d1306",
   "claims": [
     {
       "id": "claim_f5ec52a56403462da731fe753363a827",
@@ -11,18 +11,22 @@
           "version": "repo-lines-v1:sha256:cb4626d72ac22036ee6c91d68b01491a04fbebcde2f56f5234551e4856b8658c:eyJzZWxlY3RlZExpbmVDb3VudCI6NzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY4OWRiNmUzZTE1M2UwMGJhYTgyOWRkYmY5NjEyZjYzMzE4YzM4NDcyYTNkN2I3NTlkY2U4MDYwMDllMjI4YmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZWY4MWEzZDE2ZDdmNmU2ZTgzYzg0OTBjODQ5YmUxOTg2ZGJjODA3OTQxYWIwMmEwMWQyOWNiMTZmYmUwZWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwYmQyNDVjY2ViNDdjMmM3YTczZTcxODNkNDdkZWNiNjljOTc3MmZlZTg5MzRhZjY4N2ZkNTY1ZmIyYmVmYjcifQ"
         },
         {
-          "resource": "repo://apps/studio/server/routes.ts#L921-L957",
+          "resource": "repo://apps/studio/server/routes.ts#L1011-L1047",
           "version": "repo-lines-v1:sha256:9ffac8593c90c780f18ab8b9ceaba4e56cef5feb9e101d9410f63bc46f323f05:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcyNDVhMjBlYWE5ZDU5YTdmNzMxODM3OWVhYTRkYjJlMjM0ZjM3YzJjNjIzODc0ZjUwZGQzNTFiMjNmZDlhMmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJkMGYyZDNhM2FhZGEyNzU4NjQ1NzhkMGE0MzkxNTYzOGQ1NDNmZWNhMmM5NDg1OGRiOTQxMjExZTg2Y2VmMmIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI3YWY4NDE1NDg4NTE5YmJkYzkxZDQxZDAxNWJjMDUyMTY5NDY4ZDZmYmFmMWMwYjIzNDY5MWU0NjJhMjAwZDUifQ"
         }
       ]
     },
     {
       "id": "claim_22123fa09d4d4fd299e534bb9ee0f7da",
-      "statement": "The Recipe Editor uses optimistic concurrency: GET /api/projects/:slug/world returns world.json with a strong quoted SHA-256 ETag; PUT requires an If-Match header (428 when missing, 412 when weak or stale), rejects symlinks, and re-reads the file to return 412 with current bytes when world.json changed on disk.",
+      "statement": "The Recipe Editor uses optimistic concurrency: GET /api/projects/:slug/world returns world.json with a strong quoted SHA-256 ETag; PUT requires an If-Match header (428 when missing, 412 when weak or stale), rejects symlinks, and re-reads the file to return 412 with current bytes when world.json changed on disk; the shared enforceIfMatchEtag guard implements these precondition checks for all mutation routes.",
       "evidence": [
         {
-          "resource": "repo://apps/studio/server/routes.ts#L1195-L1258",
-          "version": "repo-lines-v1:sha256:ae8f223f699d1282168d5ffe477592f588e361a6b858c8d97f25dbfd7a5721cf:eyJzZWxlY3RlZExpbmVDb3VudCI6NjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFlZDJjNTU4YmQ0Y2IyOWZiOGI5MmQ0ODU1ZWVlM2E5ZWIzYThhNWFmNDc4YjA1NDRiZWNmZWUyYmNhNDMzYWIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFlNzVjNzBkOTQ2MzYyNWUxMDc5ZmQ4ZmM4ZWU2MmFkMmU5MmM0MmJlYWFiZmQ4NWI3OGQ4ZTBhNDk3OWI5NGEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM1NWQ0MjE3ZmIxNjFjMWViNzhhYTNmYTlmM2MxMTc0MWIyZWZiNDk4NjhiMmMyMzIwNDc5YmEwODRmYWZlM2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYyNjk3YTJlYmFmYTA0ODJmY2IwYTU4YzExZjFhMzZlMGIyNDBiNzNkYjIyOWIzODk2M2UyNDQzMjQwZTc2OTUifQ"
+          "resource": "repo://apps/studio/server/routes.ts#L1242-L1332",
+          "version": "repo-lines-v1:sha256:8533870ea3165abbb04e8912efe8407d1219d4fa3bbcfa11b9c8e6642e143caf:eyJzZWxlY3RlZExpbmVDb3VudCI6OTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFlZDJjNTU4YmQ0Y2IyOWZiOGI5MmQ0ODU1ZWVlM2E5ZWIzYThhNWFmNDc4YjA1NDRiZWNmZWUyYmNhNDMzYWIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM1NWQ0MjE3ZmIxNjFjMWViNzhhYTNmYTlmM2MxMTc0MWIyZWZiNDk4NjhiMmMyMzIwNDc5YmEwODRmYWZlM2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyMTc3MTkwZGU3ZTdlYjcyYTc3ZWEwMmIwYjNmYmU2MzZiNTJhYWQwZDhhOWQyYTU0YWFkNWZjYjc0OTViZTAifQ"
+        },
+        {
+          "resource": "repo://apps/studio/server/routes.ts#L181-L210",
+          "version": "repo-lines-v1:sha256:d062715664e53f8391159559a05a9b81ba805f3233d223fca2442c87d034bece:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJlMjBlNTU0NmJlZTEzZTE3YzEwMmY3NzZmMDM2YmYwYjZlNmZiY2M4YzVkOWNlYTMxOTIyNzRlNTllZDA4MTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3NmJkOTMxYTkyZTg1YzBmODA2OWJjODI5MmU4ODdiNjYzMDkwNGFiOGI3ZTZiMDIwZTNmY2JjNjhmMTAyMjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUxOTVmZTE1NWE3YWFhM2ZlMzcyMDI1NGEyODdiZDMwZWU4ZTc0YWM4Y2M1M2YxNmM0ZTYxMGVkNzBhZmM5ZDMifQ"
         }
       ]
     },
@@ -31,11 +35,11 @@
       "statement": "Studio serializes per-world build/validate/simulate/export/generate-characters operations through the withWorldOpLock helper: it keys the activeWorldOps set by the realpath'd world directory (getWorldOpKey), adds the key before the first await (fixing a check-then-add race), returns 409 on concurrent attempts, and deletes the key in finally; .zip export walks the dist directory with symlink-confined collectSafeZipEntries and zips via fflate.",
       "evidence": [
         {
-          "resource": "repo://apps/studio/server/routes.ts#L249-L276",
+          "resource": "repo://apps/studio/server/routes.ts#L301-L328",
           "version": "repo-lines-v1:sha256:9f5fc36ffb9479ae93eadcb37f017cd2899a0e85940b993fc259707e7a1417d1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI1ZmMxN2UyMDY1ZGIyZGU4MTc0YzFjZmM4MzRkYjMzNTRlMzg0NTQyMTk4MmVhY2I4ODc5ZWVhYzc4NDZlZDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZiNTgwZTk2NGY4M2E0NzNmNDNkNDQzODQ2Mjk0OWQ2OGI1NjAwZmRhNzg3ZjE2Mzc0NWQwMGRlODljYmYzNmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyNGRiYWMyZGY1YmEzYzU4OTMwMmI4N2RmMTE2NTAxN2UxMDhhYTQzYjVlODM1NTI2OTY3M2RlYzdkNjZhNzAifQ"
         },
         {
-          "resource": "repo://apps/studio/server/routes.ts#L427-L444",
+          "resource": "repo://apps/studio/server/routes.ts#L493-L510",
           "version": "repo-lines-v1:sha256:c97efc2acba7972153d48235ecb0bbcf6789c5be1ee6f34e0128c8a5b06cbedb:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImViYzA1ZDk1MDdhZTUyNjY2YjE1NzQwNjM0NTVjNzFjNWZhZWJkMjQ3OGJiOTYzY2MyNjcxNThkZjQ1NWQ3ZWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBiODk5ZDg1YjAxYWYxMzkzMzdmNjQzZTAwOTk4Y2I4ZWY0ZWRkNjA4N2RiMzU4MGIwZWMyOTQ4NWRlMTE2MTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNiMTkzOTYzZjFkYzY3MDc4ZmY5NjNjNmM0YjI5MGNkOTcyNDNhNzFkM2RkMTA3NjEwZjAxNGZhMmQ3YWYzY2EiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2Y2JhZTlkZDA4ZDExY2ZjZTM2MGVmMDBmOGQxZGVjZDI2M2Q5NTk4NmY5NWQ0MTZlMjNhMzZlNGU1YzBiMDcifQ"
         }
       ]
@@ -55,7 +59,7 @@
       "statement": "The cookie-free preview host serves /preview/<slug> from the world's dist/ through the virtual preview server with a computed CSP header (frame-ancestors the Studio origin, script-src 'self' plus inline sha256 hashes), injects the pack-base meta /preview/<slug>/__pack__, supports HTTP Range requests, and serves /report/<slug> coverage reports.",
       "evidence": [
         {
-          "resource": "repo://apps/studio/server/routes.ts#L835-L893",
+          "resource": "repo://apps/studio/server/routes.ts#L925-L983",
           "version": "repo-lines-v1:sha256:9acdad338ca53398a47865a312b4292709daed11b67a4085f79eae48aae5bd67:eyJzZWxlY3RlZExpbmVDb3VudCI6NTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQyODUxZWE1ODYzYmQ0ODAwMGJjNTNiNWFmYTUxZmEyYjk1MGMzNmExNjRjNWI4NGRjODRkMTE1ZmFmMDA4ODkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVlNDRkYWUxMGZjZjQ1MGUzZDNlOTIxNGNmNWViMmMxNTRmMTI4OGVhODRhNDFkZDNlM2YyNzk3NTEwNjhhZjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZiNTgwZTk2NGY4M2E0NzNmNDNkNDQzODQ2Mjk0OWQ2OGI1NjAwZmRhNzg3ZjE2Mzc0NWQwMGRlODljYmYzNmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZlMzkyMGNjZmFmYmJmMmY1MjZiZDI4ZmQ1NzFmNDczNGE2ZWJkMjJmZWMxYTgwYThkMDc1YjE1NjQ2MjNjYTcifQ"
         }
       ]
@@ -141,10 +145,80 @@
           "version": "repo-lines-v1:sha256:34e8ee36bccd90e3788e53ee7b948efe49a874cbd81260ae3333055811d2cafd:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzNjOWMwNmNjMmFkMTNlNTQzYTA2YmY0YzBlM2RkY2ViY2NlMGFlZDk0NDllYjA3MTAzMDVkNzU4ODYwNjc2ZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
         }
       ]
+    },
+    {
+      "id": "claim_83887eec3d8a4e49bd7c585b8c06526a",
+      "statement": "The web preview shell adds a Past Runs browser (past-runs.ts: buildPastRunRows joins the engine memorial log with run-archive records via findRunArchive; renderPastRunsView/renderPastRunDetailView render list + detail panes) and a Story Reel overlay (story-reel.ts: createStoryReelOverlay/createReelNav, 4500ms slide / 5500ms ending dwell, 42px swipe threshold), reached from the compendium 'Browse Past Runs' entry; archived runs render via buildArchivedRunCardPayload with a dedicated pastRunCardShare CardShareController; pinned by past-runs.test.ts, story-reel-nav.test.ts, and preview-i18n.test.ts.",
+      "evidence": [
+        {
+          "resource": "repo://apps/web/src/card-renderer.ts#L75-L75",
+          "version": "repo-lines-v1:sha256:12ae9d46baebb8527f217fdf6586d49a88cde8c563663801ce599263e856a56c:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTJhZTlkNDZiYWViYjg1MjdmMjE3ZmRmNjU4NmQ0OWE4OGNkZThjNTYzNjYzODAxY2U1OTkyNjNlODU2YTU2YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTJhZTlkNDZiYWViYjg1MjdmMjE3ZmRmNjU4NmQ0OWE4OGNkZThjNTYzNjYzODAxY2U1OTkyNjNlODU2YTU2YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjVjMTkxNzM4ZDkwODJiYmU5MTUzMjRlNDQwYWQxZDFiYWMwZTM5MmYwODI2OWY3YjkxOTdmYTUzODljMTQ2NyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiM2Y0NzhmOTA2NWMzMWYwMzc0NzlkY2NjNjFlNjQ2YzQyMGZiNWFhYTg5ZmZjY2Q1MWE4MDhjYTY2YTU3OWU4ZCJ9"
+        },
+        {
+          "resource": "repo://apps/web/src/main.ts#L244-L244",
+          "version": "repo-lines-v1:sha256:7cffe18fd0fd1d9cc7fa1ba937eaf98db3f7d0ed459f3152175e6053228aea65:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2NmZmUxOGZkMGZkMWQ5Y2M3ZmExYmE5MzdlYWY5OGRiM2Y3ZDBlZDQ1OWYzMTUyMTc1ZTYwNTMyMjhhZWE2NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiN2NmZmUxOGZkMGZkMWQ5Y2M3ZmExYmE5MzdlYWY5OGRiM2Y3ZDBlZDQ1OWYzMTUyMTc1ZTYwNTMyMjhhZWE2NSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzM3ODhkNWNiMDUwNjFmN2JhNjlkZGQ2MjhlMjdjZTgzMTcyMTdhOWE1YTc3OTY2OWFhN2FjYzc2Njc2MDE2ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTA1NjVmZDczOGI0OWJmMTc2OTFmYjJiYjhhOTEzMDgyMTBjYjM0MWJjZGVhMTlhZDlkODIyMzRmN2VjMmNlZSJ9"
+        },
+        {
+          "resource": "repo://apps/web/src/past-runs.ts#L11-L56",
+          "version": "repo-lines-v1:sha256:9cee7ea2cae3ca538496fc3b91ba6f35d14400aa19240b58b8c314995f3c86fe:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA1ZTUzMmNiNDExYjU2ZmFjMWFjODRiNTAzNzg1MDk3MTJhMWZiOTYxMTEzZTRlZTczMmFhZTBlYTE0NjczNWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYzODYyNzk2MzczNTk3ODA3M2UzM2ZjNzU4MWIzNjBjYzg3M2QzMDJmYTJiNDcxMzM0Nzc0OWVmYTllMGMyM2EiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZiYzM2MzQwMDIzNjk4MWJmNDBhOWI5ZDQ1M2IwMGVlZDU1ODhmZGY0OWIxYTY2OTlkZTNkYWM5YTU3MjJiMDMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA2OTkyNGVlOGViNDE4ZDBjMWIxMTBlODk5OWY3NzNlOTM4N2M3ZGYxYjE4OTA4NjM2YTA1YmVlODc0MWM2ZDgifQ"
+        },
+        {
+          "resource": "repo://apps/web/src/story-reel.ts#L4-L86",
+          "version": "repo-lines-v1:sha256:3aa0da8f7a4e62a70681c8eaa2927e93cc2d7f934d2bbafd4db58abffdf0d0dc:eyJzZWxlY3RlZExpbmVDb3VudCI6ODMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYzOWQ4ZWM2MWYxZjlhYWFkYzFlODM5MWUxYjUzNmQwYWFlOWMyNjkxZGJiOWY2Y2Q2ZTBjNzBjMThmNGM4YWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFjMzgyZTk5OGI2Y2MyYjdmMDM2OGI4ODFmMjM1NzFkOGIwNGIyM2U0Y2ZlODU1NjkwMGIyOWI0YTYxMDdiNmYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlmMWM0NThmMmJiNDAyYmY3OTkwOWYxOWRmZjlmMWUwNzIzMmE1NWI5OTlmMDIxNTIzYmEzMmQyY2EzZTIxZjgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImEyYzFiZTE0NGQ4ZmE3YWEzZTcyYjVjN2NhNjgzZDVkMjRjZjdkOTc5ZDlhZWU4OTJjMmNlYjgzM2I1ZTg3ZDYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_7994215fd83245698282300fbad45002",
+      "statement": "GET /api/projects returns the shared ProjectSummary wire contract defined in @zerostory/schema (world.ts), consumed by both the studio server (discoverWorlds) and the UI client (studioApi.listProjects) so payload drift fails typecheck instead of surfacing as runtime undefined.",
+      "evidence": [
+        {
+          "resource": "repo://apps/studio/server/routes.ts#L42-L42",
+          "version": "repo-lines-v1:sha256:edb63e6feb5776334de01f23331950573e47bb2bbe067dc64f96600cff8ecabd:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZWRiNjNlNmZlYjU3NzYzMzRkZTAxZjIzMzMxOTUwNTczZTQ3YmIyYmJlMDY3ZGM2NGY5NjYwMGNmZjhlY2FiZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZWRiNjNlNmZlYjU3NzYzMzRkZTAxZjIzMzMxOTUwNTczZTQ3YmIyYmJlMDY3ZGM2NGY5NjYwMGNmZjhlY2FiZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTU4Y2I0YmNlNDNmZGU4NDZlNzQ3Yzk2NjUxOGY4OGExZDg5ODY4NmQzN2RlMzdhNDlhYzI2NDhiMjNkNjU5MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmI2NzNmY2JjZWQxYzliMDI1YjNmNzkyOTJjZTdlMjA3YzZiNmViY2JlNDg1Mzc1NjQyZjdiYWQwYzhiNGM3MSJ9"
+        },
+        {
+          "resource": "repo://apps/studio/ui/src/lib/api.ts#L7-L7",
+          "version": "repo-lines-v1:sha256:167c958be7394a9d7b99e1a0ef2dbb7eaa19fb3e91263afc1e9b5b01e23818ac:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTY3Yzk1OGJlNzM5NGE5ZDdiOTllMWEwZWYyZGJiN2VhYTE5ZmIzZTkxMjYzYWZjMWU5YjViMDFlMjM4MThhYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTY3Yzk1OGJlNzM5NGE5ZDdiOTllMWEwZWYyZGJiN2VhYTE5ZmIzZTkxMjYzYWZjMWU5YjViMDFlMjM4MThhYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjVjOGM3OTFhOWZlZTA2ZDQ1ZWU4NjYxODY4NjM5MDI3YzBmZDQ5NjkwNTYzY2RiY2RjMWUwMjRhMmM3OGFlZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWEwMmEyOGYxMmIzOGZiZGQzM2Q2YzJjZjAyNjRiNjA5ZTZlNWI4MDA1YmQ5MzgwMDQ2YTkyOTE3MzIxZTk5MyJ9"
+        },
+        {
+          "resource": "repo://packages/schema/src/world.ts#L253-L268",
+          "version": "repo-lines-v1:sha256:de05178d3e30b0900f67084c4b97e2a962448c95b091845c21bf98c998f629fd:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY3NGVlOGJmNDQ2MTY0ZDY5NGNhZTI4ZTBlZDU4ZWNmY2ZmZjhkYjlkMzFkZjIyNzFkNWFmNDQxNTZhODFkNTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2958fb27e7864f1b8be95f2b7b56fd1b",
+      "statement": "Studio UI shared building blocks now also include ToggleRow (compact checkbox row with children snippet), CmpSelect (lt/lte/eq/gte/gt comparator select), and DiceBearGeneratorFields (style select + seed/variants with 1-16 clamp), plus the character-pack-loader (loadBuiltCharacterPacksFromManifest via the __pack__ route with worldHash cache-bust), dicebear-generator (CHARACTER_STYLE_IDS open-peeps/notionists/dogs/cats, clampVariants, buildGeneratorConfig), and label-map (toLabelMap) helpers.",
+      "evidence": [
+        {
+          "resource": "repo://apps/studio/ui/src/lib/character-pack-loader.ts#L13-L13",
+          "version": "repo-lines-v1:sha256:3230977f61e6f5814fffd8b9da8804d25765e14796e83bab667aeb6ccc9b901e:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzIzMDk3N2Y2MWU2ZjU4MTRmZmZkOGI5ZGE4ODA0ZDI1NzY1ZTE0Nzk2ZTgzYmFiNjY3YWViNmNjYzliOTAxZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzIzMDk3N2Y2MWU2ZjU4MTRmZmZkOGI5ZGE4ODA0ZDI1NzY1ZTE0Nzk2ZTgzYmFiNjY3YWViNmNjYzliOTAxZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODQzY2Q5ZGNmNGJiMDA1MjYxNDFhNTMwZDZjMzIwNWMzY2IyODdkMDA4ZmU1NmVhOWFiNTU2ZmQ0YWU0MGVhNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjQ5YjI3ZGU2Y2U4NjEwNmZhYzM2M2JmZWRkZjUxOGQ4YjI1MjEzZmIyZmViMGNlYWUxM2M3ZjNlNGMyMTU3MCJ9"
+        },
+        {
+          "resource": "repo://apps/studio/ui/src/lib/components/CmpSelect.svelte#L1-L27",
+          "version": "repo-lines-v1:sha256:b35a16a982c9d12ad9d1deb8b35d6b914bb372af8fab3fe41991439c2c8407b6:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0YWJjOGVkNzU0MzgyMjA2NWMwMjlmNWVhMjUyZDEyMjNkNzZhYTdkMmQzZDRmYjEyNTgxMmY2YjVhOTlkZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRiOTAwNDUxNGRkOGJiNTI4N2I1OGUzODVhZTM4NzJiYjllZTdjODllNjFjMGM1ZmUxYWI4NTBmZWE1NjVhNTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://apps/studio/ui/src/lib/components/DiceBearGeneratorFields.svelte#L1-L72",
+          "version": "repo-lines-v1:sha256:9797dda47f5670a1f3e0ddebfab40deb695d042205fee6735337cda1b3a597ad:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0YWJjOGVkNzU0MzgyMjA2NWMwMjlmNWVhMjUyZDEyMjNkNzZhYTdkMmQzZDRmYjEyNTgxMmY2YjVhOTlkZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4OGU3YzVlZWM1ZmEwYzU3NTFlMjQ1MGQ4YTYxZmUzYWVmOTUzMDNhMzgwYTc5ZmU2ZjdiYTA1Y2UwNzUxMTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFhYzMyNjUxYjEwZjU2N2M0NjFiOWI0ZjI1NWQ2ZmIxZmE2ODU5YjUzNjhkOGJkOWE1MWFmOTIwYWIyMWNmMjMifQ"
+        },
+        {
+          "resource": "repo://apps/studio/ui/src/lib/components/ToggleRow.svelte#L1-L43",
+          "version": "repo-lines-v1:sha256:051681802eea875d6687b531e27cb2c9664baefdb091eecbe75111930f0664f8:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0YWJjOGVkNzU0MzgyMjA2NWMwMjlmNWVhMjUyZDEyMjNkNzZhYTdkMmQzZDRmYjEyNTgxMmY2YjVhOTlkZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTU3ODhkNWQ5ZDczZDI0YTgxZGJjMGE1YTc0YmZhODJjOWMzYjNhZjk5ZTUyYWY3OTZlOTBiNDY4YThhM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVlNDExN2VhODkwNWI0ODY2MDYyY2Y4YWU4NDBjYzUyMGQxY2QwNDAzMzk5ZTBiNzM0MmVhODQ4NWVmOWEzN2QifQ"
+        },
+        {
+          "resource": "repo://apps/studio/ui/src/lib/dicebear-generator.ts#L8-L32",
+          "version": "repo-lines-v1:sha256:14b6d3a45837ff7f38281c67c6e78d964c2c66f30b030ba346264d74cae7c5aa:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwNTFiYWNjNDVlZjUxNWFiZmQzMjBiYWUzNDRmOTgyMDM3NTBkODYyNmVhODg3Yzk2ZDVlNGFjMjQxNjM1YWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkwYjcyMDk3ZmZlZDdjZjRkMDVmNDAwZjcxNDBiNGFhODU2ZWEzMjExZmViNTg3YWFmYzY0OTBlMWFjMWM2N2QiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://apps/studio/ui/src/lib/label-map.ts#L6-L6",
+          "version": "repo-lines-v1:sha256:6fbffd4eb83e134bccb5d22875f7845250e703e3ca3451618d2744e0ec7ff0bb:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNmZiZmZkNGViODNlMTM0YmNjYjVkMjI4NzVmNzg0NTI1MGU3MDNlM2NhMzQ1MTYxOGQyNzQ0ZTBlYzdmZjBiYiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNmZiZmZkNGViODNlMTM0YmNjYjVkMjI4NzVmNzg0NTI1MGU3MDNlM2NhMzQ1MTYxOGQyNzQ0ZTBlYzdmZjBiYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWEyNjdlOTE2NWNiNTRiY2I3ODJlNWI3YTM4NjY0NzU2MzRjNzU1MTI0OTE0YzJjNTVlODNhZTZkMGIzMjcyZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWRjNGI5ZjgwYjFiYTkwMmQ5MTBkYzA4YzU1ODg2NzEwMzlkNjZkNWI0MTRjZWMzYjM1ZjAwNTlhOGQyM2MzMCJ9"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2027-01-01T06:27:13.944Z"
+    "at": "2027-01-02T06:27:14.241Z"
   }
 }

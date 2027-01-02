@@ -5,7 +5,7 @@ description: "Prerequisites, install/build order, first CLI runs against the lig
 tags: [quickstart, setup, cli, verification, precommit]
 verified:
   - by: openwiki/0.9.0
-    at: 2027-01-01T06:27:13.944Z
+    at: 2027-01-02T06:27:14.241Z
 sources:
   - id: openwiki-source-bf5be0c9253ed1d07b502e10
     resource: repo://.githooks/pre-commit
@@ -21,12 +21,12 @@ sources:
     resource: repo://README.md
   - id: openwiki-source-ea9fafb43cfd9d5d1e9cbb35
     resource: repo://templates/web-starter/package.json
-generated: { by: "hermes", at: "2027-01-01T06:27:13.944Z" }
+generated: { by: "hermes", at: "2027-01-02T06:27:14.241Z" }
 ---
 
 # Quickstart
 
-ZeroStory is a deterministic, file-first interactive fiction engine and CLI toolchain with zero internal LLM code. You need **Bun >= 1.2** (repo://package.json#L10, repo://packages/cli/package.json#L9-L11).
+ZeroStory is a deterministic, file-first interactive fiction engine and CLI toolchain with zero internal LLM code. You need **Bun >= 1.2** (repo://README.md#L39, repo://packages/cli/package.json#L9-L11, repo://apps/studio/package.json#L6-L8).
 
 ## Setup
 

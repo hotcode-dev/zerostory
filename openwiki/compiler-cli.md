@@ -5,7 +5,7 @@ description: "@zerostory/compiler loads and validates world source under a symli
 tags: [compiler, cli, exporter, fs-security, media, i18n, generators, envelope]
 verified:
   - by: openwiki/0.9.0
-    at: 2027-01-01T06:27:13.944Z
+    at: 2027-01-02T06:27:14.241Z
 sources:
   - id: openwiki-source-9495ef2a040fb7b34ad90aa3
     resource: repo://packages/cli/src/commands/build.ts
@@ -35,7 +35,7 @@ sources:
     resource: repo://templates/web-starter/package.json
   - id: openwiki-source-0331c0e923978fd4b9ad7533
     resource: repo://templates/web-starter/web/src/lib/game-store.svelte.ts
-generated: { by: "hermes", at: "2027-01-01T06:27:13.944Z" }
+generated: { by: "hermes", at: "2027-01-02T06:27:14.241Z" }
 ---
 
 # Compiler and CLI Toolchain
@@ -64,7 +64,7 @@ Two packages form the deterministic delivery toolchain: `@zerostory/compiler` (s
 
 - `svg-sanitizer.ts` rebuilds SVGs through `fast-xml-parser` against a strict allowlist of tags and attributes, capped at 32 KB / 300 elements / depth 32, allowing only local `url(#fragment)` references — no scripts, no external URLs (repo://packages/compiler/src/media/svg-sanitizer.ts#L3-L68).
 - `image-probe.ts` detects formats by magic bytes without full decoding: PNG (IHDR), WebP (RIFF/VP8X/VP8L), JPEG, and audio mp3/ogg/wav (repo://packages/compiler/src/media/image-probe.ts#L1-L45).
-- `asset-bundler.ts` walks `assets/`, probes each file, sanitizes SVGs, and emits a `Map<relPath, Buffer>` plus character manifests (flat entries or layered anchored rigs) and diagnostics (repo://packages/compiler/src/media/asset-bundler.ts#L27-L45).
+- `asset-bundler.ts` walks `assets/`, probes each file, sanitizes SVGs, and emits a `Map<relPath, Buffer>` plus character manifests (flat entries or layered anchored rigs) and diagnostics (repo://packages/compiler/src/media/asset-bundler.ts#L77-L446).
 
 ## i18n Diff and Lockfiles
 
@@ -83,7 +83,7 @@ When a required optional dependency (`@dicebear/core`, `@dicebear/styles`, `@fak
 
 ## Preview Server vs Studio
 
-`createVirtualPreviewServer` (repo://packages/compiler/src/preview-server.ts#L188) serves the compiled `dist/` pack plus the zero-framework web shell for `zerostory preview` (default port 4174), injecting a `<meta name="zerostory-pack-base">` tag so the shell resolves pack URLs (repo://packages/compiler/src/preview-server.ts#L40-L51). `zerostory preview` auto-builds a missing `dist/` and warns when the stored `worldHash` differs from the current source hash (repo://packages/cli/src/commands/preview.ts#L14-L45). Studio (`zerostory studio`, default port 4173) instead dynamically imports `@zerostory/studio` and starts the authoring server with its cookie-free preview host — see the Studio, Web Preview, and Reference Worlds page.
+`createVirtualPreviewServer` (repo://packages/compiler/src/preview-server.ts#L176) serves the compiled `dist/` pack plus the zero-framework web shell for `zerostory preview` (default port 4174), injecting a `<meta name="zerostory-pack-base">` tag so the shell resolves pack URLs (repo://packages/compiler/src/preview-server.ts#L40-L51). `zerostory preview` auto-builds a missing `dist/` and warns when the stored `worldHash` differs from the current source hash (repo://packages/cli/src/commands/preview.ts#L15-L52). Studio (`zerostory studio`, default port 4173) instead dynamically imports `@zerostory/studio` and starts the authoring server with its cookie-free preview host — see the Studio, Web Preview, and Reference Worlds page.
 
 ## CLI Command Surface and Envelopes
 

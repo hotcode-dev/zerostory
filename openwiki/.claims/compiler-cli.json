@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:8707cc14e3e0fda95381c0d7dc5a7d49f0242da9008e48c22bb32c66e1c46a75",
+  "pageVersion": "sha256:548c9aeafda3aaae3ed19025b188b2c9f45cc636d51d0ac25a9e66ad3840c2d5",
   "claims": [
     {
       "id": "claim_0f55fdbd41244ba7992f8d31e7042d32",
@@ -57,7 +57,7 @@
       "statement": "Generators that need optional dependencies (@dicebear/core, @dicebear/styles, @faker-js/faker) throw OptionalDependencyError with code MISSING_OPTIONAL_DEPENDENCY and an install hint when the dependency is absent.",
       "evidence": [
         {
-          "resource": "repo://packages/compiler/src/generators/dicebear-characters.ts#L13-L21",
+          "resource": "repo://packages/compiler/src/generators/dicebear-characters.ts#L14-L22",
           "version": "repo-lines-v1:sha256:9c7a504528b8b17b936d92171b1bfea6ec3b0051e38209616bef74bf334dcef4:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZjQxNWYzYmUwNDc5ZDJkMTdlZDY5ZTg1ZGJjODUyODQwZTMxZmQ5NWUzNWI3ZWUxMGQ4YTFmNjAwNzY4ZmJlMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTA2OWY5Yzg0MGYwYmNiZjk1OTJiNjBiZTQxNjJmYTM1YzllNWI2OGU2YTA5NjM3YWFkYWU0NzJmMGY0MTNiNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTkyZTRiZTljMWYwZjlkNzQzZWYwYmJhNDIzMzA3NzFhOTFlMjI2MmU2MjA2OThkZWQwZTVjZDUxMTc0YjliMiJ9"
         }
       ]
@@ -87,8 +87,8 @@
       "statement": "zerostory preview auto-builds a missing dist/ pack before serving and emits a non-fatal notice when the dist manifest's stored worldHash differs from the current source worldHash.",
       "evidence": [
         {
-          "resource": "repo://packages/cli/src/commands/preview.ts#L14-L45",
-          "version": "repo-lines-v1:sha256:d0bd7afc02d76923c07b78118184d23720f77261c47bf5797ee54a4d72fbd570:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUyNGU5ZjYwZDczNWVjN2RmZjNhNGYyNTgyZmM5YjJlNGIwY2I4NjQwNjM5NDc0NmNhNWE0MTg1NjMzMGE2MmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMyYmFiNWJiZjIyNWNkNTM1NzQwNzljOWQ1MzJhYTIxN2E4Y2JjOTk0M2RmNzBmZTkyYzc3ZTQ5NmRhYWYxOTkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQyODUzNGMzM2VkZGMyM2YwOGZhYmY0M2ViMjhlODZjZDIzNTZkNjIzMTM3ZDU5ODI2NTIwN2VmNmQ4ZWMxMDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmZTQxNzM2NzBhNjBhZmMxMmZmMjhmOGM2YWQ0NTJlNDAyN2EyNGI1ZjQxMjQyNTJkNjM0MWUzOGI5OWJkYjMifQ"
+          "resource": "repo://packages/cli/src/commands/preview.ts#L15-L52",
+          "version": "repo-lines-v1:sha256:4481f3577b53e890e92d9fff77a0d5922498cb5e5de5a8599ab916b5300be487:eyJzZWxlY3RlZExpbmVDb3VudCI6MzgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhYWUxZWNiMjlmN2Y2YTMxMWMzOWEyZjRkY2Y3ZjlmMTJkZDdlZTBjNzEzODZkZDY2NjZhNGQyOGU4OGUwZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyNTU0MzIwNjc0NDFlYjAxZjc4OGE3YmZjMTZmOTVhOTAwNmZhYjI3OGM0MzgxYmU4ZGVjZDgwNTdlY2Q4ZDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
@@ -141,6 +141,6 @@
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2027-01-01T06:27:13.944Z"
+    "at": "2027-01-02T06:27:14.241Z"
   }
 }
