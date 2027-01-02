@@ -235,6 +235,22 @@ export function cloneCast(
   return copy;
 }
 
+function accumulateNumericDelta(
+  map: Record<string, number>,
+  target: string,
+  before: number,
+  after: number,
+): void {
+  const diff = after - before;
+  if (diff === 0) return;
+  const next = (map[target] ?? 0) + diff;
+  if (next === 0) {
+    delete map[target];
+  } else {
+    map[target] = next;
+  }
+}
+
 export function projectTurnDelta(
   diffLog: ReadonlyArray<StateDiffEntry>,
   globalChunk?: GlobalChunk,
@@ -292,29 +308,13 @@ export function projectTurnDelta(
       case "add_item":
       case "remove_item": {
         if (typeof entry.before === "number" && typeof entry.after === "number") {
-          const diff = entry.after - entry.before;
-          if (diff !== 0) {
-            const next = (delta.inventoryDeltas[entry.target] ?? 0) + diff;
-            if (next === 0) {
-              delete delta.inventoryDeltas[entry.target];
-            } else {
-              delta.inventoryDeltas[entry.target] = next;
-            }
-          }
+          accumulateNumericDelta(delta.inventoryDeltas, entry.target, entry.before, entry.after);
         }
         break;
       }
       case "npc_delta": {
         if (typeof entry.before === "number" && typeof entry.after === "number") {
-          const diff = entry.after - entry.before;
-          if (diff !== 0) {
-            const next = (delta.castDeltas[entry.target] ?? 0) + diff;
-            if (next === 0) {
-              delete delta.castDeltas[entry.target];
-            } else {
-              delta.castDeltas[entry.target] = next;
-            }
-          }
+          accumulateNumericDelta(delta.castDeltas, entry.target, entry.before, entry.after);
         }
         break;
       }
@@ -1010,23 +1010,17 @@ function isValidPhaseActionCounts(value: unknown): value is PhaseActionCounts {
   );
 }
 
+function isInvalidOptionalString(value: unknown): boolean {
+  return value !== undefined && (typeof value !== "string" || value.length === 0);
+}
+
 export function isValidGameState(value: unknown): value is GameState {
   if (!isRecord(value)) return false;
   if (value.persona !== undefined && !isValidPersonaIndices(value.persona)) {
     return false;
   }
-  if (
-    value.currentStoryletId !== undefined &&
-    (typeof value.currentStoryletId !== "string" || value.currentStoryletId.length === 0)
-  ) {
-    return false;
-  }
-  if (
-    value.activeNpcId !== undefined &&
-    (typeof value.activeNpcId !== "string" || value.activeNpcId.length === 0)
-  ) {
-    return false;
-  }
+  if (isInvalidOptionalString(value.currentStoryletId)) return false;
+  if (isInvalidOptionalString(value.activeNpcId)) return false;
   if (value.cast !== undefined && !isValidCastRecord(value.cast)) {
     return false;
   }
@@ -1048,12 +1042,7 @@ export function isValidGameState(value: unknown): value is GameState {
   ) {
     return false;
   }
-  if (
-    value.activeFocusId !== undefined &&
-    (typeof value.activeFocusId !== "string" || value.activeFocusId.length === 0)
-  ) {
-    return false;
-  }
+  if (isInvalidOptionalString(value.activeFocusId)) return false;
   if (value.age !== undefined && !isNonNegativeInt(value.age)) {
     return false;
   }

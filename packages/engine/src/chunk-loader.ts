@@ -234,6 +234,23 @@ export class ChunkLoader {
     return map;
   }
 
+  private async loadOptionalAsset<T>(
+    path: string,
+    assert: (raw: unknown) => T,
+    assetKind: string,
+    extra?: Record<string, unknown>,
+  ): Promise<T | null> {
+    try {
+      const raw = await this.fetchJsonWithRetry(this.buildUrl(path));
+      return assert(raw);
+    } catch (err) {
+      const globalConsole = (globalThis as { console?: { error?: (...args: unknown[]) => void } })
+        .console;
+      globalConsole?.error?.("[zerostory]", { assetKind, path, err, ...extra });
+      return null;
+    }
+  }
+
   async init(preferredLocale?: string): Promise<{
     manifest: WorldManifest;
     globalChunk: GlobalChunk;
@@ -265,60 +282,29 @@ export class ChunkLoader {
         : manifest.defaultLocale;
 
     const identityPoolPromise: Promise<IdentityPool | null> = manifest.identityPool?.path
-      ? this.fetchJsonWithRetry(this.buildUrl(manifest.identityPool.path))
-          .then((raw) => assertIdentityPool(raw))
-          .catch((err) => {
-            const globalConsole = (
-              globalThis as { console?: { error?: (...args: unknown[]) => void } }
-            ).console;
-            globalConsole?.error?.("[zerostory]", {
-              assetKind: "identity-pool",
-              path: manifest.identityPool?.path,
-              err,
-            });
-            return null;
-          })
+      ? this.loadOptionalAsset(manifest.identityPool.path, assertIdentityPool, "identity-pool")
       : Promise.resolve(null);
 
     const characterPackPromise: Promise<AnyCharacterAssetManifest | null> = manifest.characterPack
       ?.path
-      ? this.fetchJsonWithRetry(this.buildUrl(manifest.characterPack.path))
-          .then((raw) => assertCharacterAssetManifest(raw))
-          .catch((err) => {
-            const globalConsole = (
-              globalThis as { console?: { error?: (...args: unknown[]) => void } }
-            ).console;
-            globalConsole?.error?.("[zerostory]", {
-              assetKind: "character-pack",
-              path: manifest.characterPack?.path,
-              err,
-            });
-            return null;
-          })
+      ? this.loadOptionalAsset(
+          manifest.characterPack.path,
+          assertCharacterAssetManifest,
+          "character-pack",
+        )
       : Promise.resolve(null);
 
     const characterPacksEntries = Object.entries(manifest.characterPacks ?? {});
     const characterPacksPromise: Promise<Array<[string, AnyCharacterAssetManifest | null]>> =
       Promise.all(
         characterPacksEntries.map(async ([profileId, ref]) => {
-          try {
-            const raw = await this.fetchJsonWithRetry(this.buildUrl(ref.path));
-            return [profileId, assertCharacterAssetManifest(raw)] as [
-              string,
-              AnyCharacterAssetManifest | null,
-            ];
-          } catch (err) {
-            const globalConsole = (
-              globalThis as { console?: { error?: (...args: unknown[]) => void } }
-            ).console;
-            globalConsole?.error?.("[zerostory]", {
-              assetKind: "character-pack",
-              profileId,
-              path: ref.path,
-              err,
-            });
-            return [profileId, null] as [string, AnyCharacterAssetManifest | null];
-          }
+          const pack = await this.loadOptionalAsset(
+            ref.path,
+            assertCharacterAssetManifest,
+            "character-pack",
+            { profileId },
+          );
+          return [profileId, pack] as [string, AnyCharacterAssetManifest | null];
         }),
       );
 
