@@ -21,7 +21,7 @@ import {
   probeAudioBuffer,
   probeImageBuffer,
 } from "./image-probe.ts";
-import { sanitizeSvg } from "./svg-sanitizer.ts";
+import { type SanitizeSvgResult, sanitizeSvg } from "./svg-sanitizer.ts";
 
 const IMAGE_EXTS: Record<string, CharacterFormat> = {
   ".svg": "svg",
@@ -74,6 +74,54 @@ function claimAssetTag(
   return true;
 }
 
+function pushAssetError(
+  diagnostics: HarnessDiagnostic[],
+  code: string,
+  file: string,
+  err: unknown,
+  entityId?: string,
+): void {
+  diagnostics.push({
+    severity: "error",
+    tier: 1,
+    code,
+    ...(entityId !== undefined ? { entityId } : {}),
+    file,
+    message: err instanceof Error ? err.message : String(err),
+  });
+}
+
+function resolveRasterOutput(
+  rawBuf: Buffer,
+  fmt: CharacterFormat,
+  media: SceneMediaConfig,
+): { outBuf: Buffer; width: number; height: number } {
+  const probed = probeImageBuffer(rawBuf, fmt as ProbedImageFormat, {
+    maxBytes: media.maxRasterBytes,
+    maxDimension: media.maxImageDimension,
+    maxPixels: media.maxImagePixels,
+  });
+  return { outBuf: rawBuf, width: probed.width, height: probed.height };
+}
+
+function pushSvgWarnings(
+  diagnostics: HarnessDiagnostic[],
+  sanitized: Extract<SanitizeSvgResult, { ok: true }>,
+  entityId: string,
+  file: string,
+): void {
+  for (const warn of sanitized.warnings) {
+    diagnostics.push({
+      severity: "warning",
+      tier: 1,
+      code: warn.code,
+      entityId,
+      file,
+      message: warn.message,
+    });
+  }
+}
+
 export function bundleWorldAssets(
   worldDir: string,
   world: WorldSourceConfig,
@@ -123,28 +171,12 @@ export function bundleWorldAssets(
             });
             continue;
           }
-          for (const warn of sanitized.warnings) {
-            diagnostics.push({
-              severity: "warning",
-              tier: 1,
-              code: warn.code,
-              entityId: tag,
-              file: relSource,
-              message: warn.message,
-            });
-          }
+          pushSvgWarnings(diagnostics, sanitized, tag, relSource);
           outBuf = Buffer.from(sanitized.svg, "utf8");
           width = sanitized.width;
           height = sanitized.height;
         } else {
-          const probed = probeImageBuffer(rawBuf, format as ProbedImageFormat, {
-            maxBytes: media.maxRasterBytes,
-            maxDimension: media.maxImageDimension,
-            maxPixels: media.maxImagePixels,
-          });
-          outBuf = rawBuf;
-          width = probed.width;
-          height = probed.height;
+          ({ outBuf, width, height } = resolveRasterOutput(rawBuf, format, media));
         }
 
         const actualAspect = width / height;
@@ -174,14 +206,7 @@ export function bundleWorldAssets(
         };
         files.set(outPath, outBuf);
       } catch (err) {
-        diagnostics.push({
-          severity: "error",
-          tier: 1,
-          code: "INVALID_IMAGE_ASSET",
-          entityId: tag,
-          file: relSource,
-          message: err instanceof Error ? err.message : String(err),
-        });
+        pushAssetError(diagnostics, "INVALID_IMAGE_ASSET", relSource, err, tag);
       }
     }
   }
@@ -217,14 +242,7 @@ export function bundleWorldAssets(
         };
         files.set(outPath, rawBuf);
       } catch (err) {
-        diagnostics.push({
-          severity: "error",
-          tier: 1,
-          code: "INVALID_AUDIO_ASSET",
-          entityId: tag,
-          file: relSource,
-          message: err instanceof Error ? err.message : String(err),
-        });
+        pushAssetError(diagnostics, "INVALID_AUDIO_ASSET", relSource, err, tag);
       }
     }
   }
@@ -263,28 +281,17 @@ export function bundleWorldAssets(
             if (!sanitized.ok) {
               throw new Error(`Character "${label}" failed SVG sanitization: ${sanitized.reason}`);
             }
-            for (const warn of sanitized.warnings) {
-              diagnostics.push({
-                severity: "warning",
-                tier: 1,
-                code: warn.code,
-                entityId: `${labelPrefix}:${label}`,
-                file: `${charRelDir}/${relPath}`,
-                message: warn.message,
-              });
-            }
+            pushSvgWarnings(
+              diagnostics,
+              sanitized,
+              `${labelPrefix}:${label}`,
+              `${charRelDir}/${relPath}`,
+            );
             outBuf = Buffer.from(sanitized.svg, "utf8");
             width = sanitized.width;
             height = sanitized.height;
           } else {
-            const probed = probeImageBuffer(rawBuf, fmt as ProbedImageFormat, {
-              maxBytes: media.maxRasterBytes,
-              maxDimension: media.maxImageDimension,
-              maxPixels: media.maxImagePixels,
-            });
-            outBuf = rawBuf;
-            width = probed.width;
-            height = probed.height;
+            ({ outBuf, width, height } = resolveRasterOutput(rawBuf, fmt, media));
           }
           const outPath = `${outPrefix}/${relPath.replace(/^[/\\]+/, "")}`;
           files.set(outPath, outBuf);
@@ -389,13 +396,7 @@ export function bundleWorldAssets(
           }
         }
       } catch (err) {
-        diagnostics.push({
-          severity: "error",
-          tier: 1,
-          code: "INVALID_CHARACTER_PACK",
-          file: charRelDir,
-          message: err instanceof Error ? err.message : String(err),
-        });
+        pushAssetError(diagnostics, "INVALID_CHARACTER_PACK", charRelDir, err);
       }
     }
 
