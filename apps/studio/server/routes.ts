@@ -14,6 +14,7 @@ import {
   confinePath,
   exportWorld,
   generateDicebearCharacters,
+  getPreviewMimeType,
   loadWorldSource,
   serveVirtualPreviewRequest,
   writeFileAtomic,
@@ -52,23 +53,6 @@ import type { StudioEventHub } from "./events.ts";
 
 export const SESSION_COOKIE_NAME = "zerostory_session";
 export const MAX_SIMULATE_RUNS = 10_000;
-
-const MIME_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml; charset=utf-8",
-  ".webp": "image/webp",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-};
-
-function getMimeType(filePath: string): string {
-  const dot = filePath.lastIndexOf(".");
-  if (dot === -1) return "application/octet-stream";
-  return MIME_TYPES[filePath.slice(dot)] ?? "application/octet-stream";
-}
 
 export interface StudioContext {
   rootDir: string;
@@ -1652,7 +1636,7 @@ export async function handleStudioRequest(req: Request, ctx: StudioContext): Pro
       if (st.isFile() && !st.isSymbolicLink()) {
         return new Response(readFileSync(candidate), {
           headers: {
-            "Content-Type": getMimeType(candidate),
+            "Content-Type": getPreviewMimeType(candidate),
             "X-Content-Type-Options": "nosniff",
           },
         });
