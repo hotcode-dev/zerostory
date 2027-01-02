@@ -445,6 +445,18 @@ export class GameSession {
     }
   }
 
+  private commitFocusTickProgress(
+    stage1: { turnDelta: TurnDelta; journalEntry: JournalEntry },
+    globalChunk: GlobalChunk,
+  ): void {
+    this.turnDelta = stage1.turnDelta;
+    this.lastOutcomeTextKey = null;
+    this.lastDeflectionReason = null;
+    this.lastOutcomeNpcId = null;
+    this.choiceTraceLength += 1;
+    this.pushJournalEntry(stage1.journalEntry, globalChunk);
+  }
+
   async chooseAutopilot(personality: AutopilotPersonality): Promise<SessionView> {
     if (!this.state) {
       throw new Error("GameSession has not been initialized");
@@ -1038,12 +1050,7 @@ export class GameSession {
 
       if (stage1.triggeredEnding) {
         // choiceTraceLength must be bumped before the terminal run is recorded
-        this.turnDelta = stage1.turnDelta;
-        this.lastOutcomeTextKey = null;
-        this.lastDeflectionReason = null;
-        this.lastOutcomeNpcId = null;
-        this.choiceTraceLength += 1;
-        this.pushJournalEntry(stage1.journalEntry, globalChunk);
+        this.commitFocusTickProgress(stage1, globalChunk);
         this.enterTerminalState(stage1.candidateState, stage1.triggeredEnding, globalChunk);
         return {
           ok: true,
@@ -1076,12 +1083,7 @@ export class GameSession {
         ? (loadedStorylets.find((s) => s.id === stage2.storyletId) ?? null)
         : null;
       this.currentEnding = null;
-      this.turnDelta = stage1.turnDelta;
-      this.lastOutcomeTextKey = null;
-      this.lastDeflectionReason = null;
-      this.lastOutcomeNpcId = null;
-      this.choiceTraceLength += 1;
-      this.pushJournalEntry(stage1.journalEntry, globalChunk);
+      this.commitFocusTickProgress(stage1, globalChunk);
       this.persistState(stage2.state);
 
       return {
